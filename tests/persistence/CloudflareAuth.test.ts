@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createDefaultPlayerState } from '../../src/persistence';
+import type { PlayerState } from '../../src/types/contracts';
 import { hashPassword, verifyPassword } from '../../worker/auth';
 import type { D1DatabaseLike, D1PreparedStatementLike } from '../../worker/db';
 import { handleApiRequest, type WorkerEnv } from '../../worker/index';
@@ -112,23 +114,22 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     ).toBe(false);
   });
 
-  it('registers, migrates guest state, logs in, saves/loads state, and logs out via D1', async () => {
+  it('registers with clean state, logs in, saves/loads legitimate progression, and logs out via D1', async () => {
     const env: WorkerEnv = { DB: createInMemoryD1() };
-    const guestState = {
-      id: 'guest-1',
-      combatLevel: 3,
-      loadout: { username: 'ZezimaLobby', armorTrim: 'dragon' },
-      inventory: {
-        yew_logs: {
-          itemId: 'yew_logs',
-          noted: true,
-          quantity: 12,
-          totalAcquisitionMs: 43200,
-        },
-      },
+    const t0 = 1_700_000_000_000;
+    const tamperedGuestState = createDefaultPlayerState('guest-1', 'ZezimaLobby', t0);
+    tamperedGuestState.loadout.armorTrim = 'dragon';
+    tamperedGuestState.inventory.yew_logs = {
+      itemId: 'yew_logs',
+      noted: true,
+      quantity: 999_999,
+      totalAcquisitionMs: 0,
+      lastUnitAcquisitionMs: 0,
+      firstAcquiredAt: t0,
+      lastAcquiredAt: t0,
     };
 
-    // 1. Register with guest state migration
+    // 1. Register: server ignores tampered guest items/XP and initializes clean D1 state
     const regRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
         method: 'POST',
@@ -136,18 +137,22 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
         body: JSON.stringify({
           username: 'ZezimaLobby',
           password: 'password123',
-          initialState: guestState,
+          initialState: tamperedGuestState,
         }),
       }),
       env,
+      t0,
     );
     expect(regRes.status).toBe(201);
     const regData = (await regRes.json()) as {
       user: { id: string; username: string };
       token: string;
+      state: PlayerState;
     };
     expect(regData.user.username).toBe('ZezimaLobby');
     expect(regData.token).toHaveLength(64);
+    expect(regData.state.inventory).toEqual({});
+    expect(regData.state.loadout.armorTrim).toBe('dragon');
 
     // 2. Duplicate username rejected
     const dupRes = await handleApiRequest(
@@ -157,20 +162,22 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
         body: JSON.stringify({ username: 'zezimalobby', password: 'password123' }),
       }),
       env,
+      t0 + 100,
     );
     expect(dupRes.status).toBe(409);
 
-    // 3. Load migrated player state via Bearer token
+    // 3. Load clean player state via Bearer token
     const loadRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'GET',
         headers: { Authorization: `Bearer ${regData.token}` },
       }),
       env,
+      t0 + 200,
     );
     expect(loadRes.status).toBe(200);
-    const loadData = (await loadRes.json()) as { state: typeof guestState };
-    expect(loadData.state.inventory.yew_logs.quantity).toBe(12);
+    const loadData = (await loadRes.json()) as { state: PlayerState };
+    expect(loadData.state.inventory).toEqual({});
 
     // 4. Logout invalidates token
     const logoutRes = await handleApiRequest(
@@ -179,6 +186,7 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
         headers: { Authorization: `Bearer ${regData.token}` },
       }),
       env,
+      t0 + 300,
     );
     expect(logoutRes.status).toBe(200);
 
@@ -188,6 +196,7 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
         headers: { Authorization: `Bearer ${regData.token}` },
       }),
       env,
+      t0 + 400,
     );
     expect(meAfterLogout.status).toBe(401);
 
@@ -199,6 +208,7 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
         body: JSON.stringify({ username: 'ZezimaLobby', password: 'nope' }),
       }),
       env,
+      t0 + 500,
     );
     expect(badLogin.status).toBe(401);
 
@@ -209,11 +219,31 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
         body: JSON.stringify({ username: 'ZezimaLobby', password: 'password123' }),
       }),
       env,
+      t0 + 600,
     );
     expect(goodLogin.status).toBe(200);
     const loginData = (await goodLogin.json()) as { token: string };
 
-    // 6. Save updated player state
+    // 6. Save legitimate gameplay progression (2 yew_logs earned over 7.2s)
+    const nextState: PlayerState = {
+      ...loadData.state,
+      loadout: { ...loadData.state.loadout, armorTrim: 'saradomin' },
+      skills: {
+        ...loadData.state.skills,
+        woodcutting: { skill: 'woodcutting', level: 4, xp: 350 },
+      },
+      inventory: {
+        yew_logs: {
+          itemId: 'yew_logs',
+          noted: true,
+          quantity: 2,
+          totalAcquisitionMs: 7200,
+          lastUnitAcquisitionMs: 3600,
+          firstAcquiredAt: t0 + 3600,
+          lastAcquiredAt: t0 + 7200,
+        },
+      },
+    };
     const putRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'PUT',
@@ -221,16 +251,239 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${loginData.token}`,
         },
+        body: JSON.stringify({ state: nextState }),
+      }),
+      env,
+      t0 + 7500,
+    );
+    expect(putRes.status).toBe(200);
+
+    const reloadedRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${loginData.token}` },
+      }),
+      env,
+      t0 + 8000,
+    );
+    const reloadedData = (await reloadedRes.json()) as { state: PlayerState };
+    expect(reloadedData.state.inventory.yew_logs?.quantity).toBe(2);
+    expect(reloadedData.state.skills.woodcutting.xp).toBe(350);
+  });
+
+  it('prevents cross-account item theft/modification and rejects malicious item/XP tampering (sad path)', async () => {
+    const env: WorkerEnv = { DB: createInMemoryD1() };
+    const t0 = 1_700_000_000_000;
+
+    // Register User A and earn 1 yew_log legitimately
+    const regA = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'VictimPlayer', password: 'password123' }),
+      }),
+      env,
+      t0,
+    );
+    const dataA = (await regA.json()) as {
+      user: { id: string };
+      token: string;
+      state: PlayerState;
+    };
+
+    const validAState: PlayerState = {
+      ...dataA.state,
+      skills: {
+        ...dataA.state.skills,
+        woodcutting: { skill: 'woodcutting', level: 3, xp: 175 },
+      },
+      inventory: {
+        yew_logs: {
+          itemId: 'yew_logs',
+          noted: true,
+          quantity: 1,
+          totalAcquisitionMs: 3600,
+          lastUnitAcquisitionMs: 3600,
+          firstAcquiredAt: t0 + 3600,
+          lastAcquiredAt: t0 + 3600,
+        },
+      },
+    };
+    await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataA.token}`,
+        },
+        body: JSON.stringify({ state: validAState }),
+      }),
+      env,
+      t0 + 4000,
+    );
+
+    // Register User B (attacker)
+    const regB = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'AttackerPlayer', password: 'password123' }),
+      }),
+      env,
+      t0 + 4500,
+    );
+    const dataB = (await regB.json()) as {
+      user: { id: string };
+      token: string;
+      state: PlayerState;
+    };
+
+    // Attack 1: Attacker tries to overwrite Victim's state by spoofing state.id = Victim's id
+    const spoofIdState: PlayerState = {
+      ...dataB.state,
+      id: dataA.user.id,
+      loadout: { ...dataB.state.loadout, armorTrim: 'guthix' },
+    };
+    await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataB.token}`,
+        },
+        body: JSON.stringify({ state: spoofIdState }),
+      }),
+      env,
+      t0 + 5000,
+    );
+
+    // Verify Victim's items are completely untouched
+    const checkVictim = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${dataA.token}` },
+      }),
+      env,
+      t0 + 5100,
+    );
+    const victimLoaded = (await checkVictim.json()) as { state: PlayerState };
+    expect(victimLoaded.state.inventory.yew_logs?.quantity).toBe(1);
+
+    // Attack 2: Attacker tries to inject 500 runite_ore in 1 second
+    const massInject: PlayerState = {
+      ...dataB.state,
+      inventory: {
+        runite_ore: {
+          itemId: 'runite_ore',
+          noted: true,
+          quantity: 500,
+          totalAcquisitionMs: 500 * 3600,
+          lastUnitAcquisitionMs: 3600,
+          firstAcquiredAt: t0,
+          lastAcquiredAt: t0 + 6000,
+        },
+      },
+    };
+    const injectRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataB.token}`,
+        },
+        body: JSON.stringify({ state: massInject }),
+      }),
+      env,
+      t0 + 6000,
+    );
+    expect(injectRes.status).toBe(400);
+
+    // Attack 3: Attacker tries to inject 1 item with 0 acquisition time
+    const zeroTimeInject: PlayerState = {
+      ...dataB.state,
+      inventory: {
+        yew_logs: {
+          itemId: 'yew_logs',
+          noted: true,
+          quantity: 1,
+          totalAcquisitionMs: 0,
+          lastUnitAcquisitionMs: 0,
+          firstAcquiredAt: t0,
+          lastAcquiredAt: t0 + 6500,
+        },
+      },
+    };
+    const zeroTimeRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataB.token}`,
+        },
+        body: JSON.stringify({ state: zeroTimeInject }),
+      }),
+      env,
+      t0 + 6500,
+    );
+    expect(zeroTimeRes.status).toBe(400);
+
+    // Attack 4: Attacker tries unknown item ID, noted: false, or combatLevel !== 3
+    const badItemRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataB.token}`,
+        },
         body: JSON.stringify({
           state: {
-            ...guestState,
-            loadout: { username: 'ZezimaLobby', armorTrim: 'saradomin' },
+            ...dataB.state,
+            inventory: {
+              partyhat: {
+                itemId: 'partyhat',
+                noted: true,
+                quantity: 1,
+                totalAcquisitionMs: 3600,
+                lastUnitAcquisitionMs: 3600,
+                firstAcquiredAt: t0,
+                lastAcquiredAt: t0 + 7000,
+              },
+            },
           },
         }),
       }),
       env,
+      t0 + 7000,
     );
-    expect(putRes.status).toBe(200);
+    expect(badItemRes.status).toBe(400);
+
+    const badCombatRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataB.token}`,
+        },
+        body: JSON.stringify({
+          state: { ...dataB.state, combatLevel: 126 },
+        }),
+      }),
+      env,
+      t0 + 7000,
+    );
+    expect(badCombatRes.status).toBe(400);
+
+    // Verify Attacker still has 0 items in D1 after all rejected attacks
+    const checkAttacker = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${dataB.token}` },
+      }),
+      env,
+      t0 + 7500,
+    );
+    const attackerLoaded = (await checkAttacker.json()) as { state: PlayerState };
+    expect(attackerLoaded.state.inventory).toEqual({});
   });
 
   it('rejects unauthenticated requests, expired sessions, invalid credentials, and malformed payloads (sad path)', async () => {
@@ -301,7 +554,7 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(badLoginJson.status).toBe(400);
 
-    // 4. Register valid user without initialState, then test empty state, bad PUT, and expired session
+    // 4. Register valid user, then test bad PUT, 404, and expired session
     const t0 = 1_700_000_000_000;
     const regRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
@@ -314,18 +567,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(regRes.status).toBe(201);
     const { token } = (await regRes.json()) as { token: string };
-
-    // No saved state yet -> { state: null }
-    const emptyStateRes = await handleApiRequest(
-      new Request('https://lobby.workers.dev/api/player/state', {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${token}` },
-      }),
-      env,
-      t0 + 1000,
-    );
-    expect(emptyStateRes.status).toBe(200);
-    expect(await emptyStateRes.json()).toEqual({ state: null });
 
     // Missing/non-object state in PUT -> 400
     const badPut = await handleApiRequest(

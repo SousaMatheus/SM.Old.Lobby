@@ -1,4 +1,4 @@
-﻿import { ClockSyncedOSRSRadio, OSRS_RADIO_PLAYLIST, OSRSSoundEngine } from './audio';
+import { ClockSyncedOSRSRadio, OSRS_RADIO_PLAYLIST, OSRSSoundEngine } from './audio';
 import { OSRSCharacterAvatar, type CharacterActionType } from './character';
 import {
   GameEngine,
@@ -289,14 +289,28 @@ export class OldLobbyApp {
         },
         onRegister: async (username, password) => {
           const currentState = this.engine.getState();
-          currentState.loadout.username = username.trim();
           const result = await this.repository.register(
             username,
             password,
             currentState,
           );
           if (result.ok && result.user) {
-            this.applyLoadout(currentState.loadout);
+            const serverState = result.state ?? (await this.repository.loadPlayer());
+            if (serverState) {
+              const sanitized = sanitizePlayerState(serverState);
+              this.engine = new GameEngine({
+                initialState: sanitized,
+                nodes: this.world.getInteractableNodes(),
+                fires: this.engine.getFires(),
+              });
+              this.localAvatar.setLoadout(sanitized.loadout);
+              this.hud.updatePlayerState(this.engine.getState());
+            } else {
+              this.applyLoadout({
+                ...currentState.loadout,
+                username: result.user.username,
+              });
+            }
             this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
             this.authModal.close();
             this.creator.setLoadout(this.engine.getState().loadout);
@@ -311,6 +325,17 @@ export class OldLobbyApp {
         },
         onLogout: async () => {
           await this.repository.logout();
+          const guestSaved = await this.repository.loadPlayer();
+          const guestState = guestSaved
+            ? sanitizePlayerState(guestSaved)
+            : createInitialPlayerState(undefined, Date.now());
+          this.engine = new GameEngine({
+            initialState: guestState,
+            nodes: this.world.getInteractableNodes(),
+            fires: this.engine.getFires(),
+          });
+          this.localAvatar.setLoadout(guestState.loadout);
+          this.hud.updatePlayerState(this.engine.getState());
           this.hud.updateAccountStatus('Guest · Save', false);
         },
         onPlayUiClick: () => {
@@ -792,7 +817,9 @@ export class OldLobbyApp {
   }
 
   private persistNow(): void {
-    void this.repository.savePlayer(this.engine.getState());
+    void this.repository.savePlayer(this.engine.getState()).catch(() => {
+      // Avoid unhandled rejections during background autosave
+    });
   }
 
   private readonly handleBeforeUnload = (): void => {

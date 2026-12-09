@@ -69,11 +69,15 @@ export class BrowserPlayerRepository implements PlayerRepository {
 
   async loadPlayer(): Promise<PlayerState | null> {
     const idbResult = await this.readFromIndexedDB();
-    if (idbResult) {
-      return idbResult;
+    const lsResult = this.readFromLocalStorage();
+
+    if (idbResult && lsResult) {
+      return (lsResult.updatedAt ?? 0) > (idbResult.updatedAt ?? 0)
+        ? lsResult
+        : idbResult;
     }
 
-    return this.readFromLocalStorage();
+    return idbResult ?? lsResult;
   }
 
   async savePlayer(state: PlayerState): Promise<void> {

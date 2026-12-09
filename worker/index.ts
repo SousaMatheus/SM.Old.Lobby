@@ -7,6 +7,7 @@ import {
   validateCredentials,
   verifyPassword,
 } from './auth';
+import type { PlayerState } from '../src/types/contracts';
 import {
   createSession,
   createUser,
@@ -17,6 +18,10 @@ import {
   upsertPlayerStateJson,
   type D1DatabaseLike,
 } from './db';
+import {
+  createCleanAccountState,
+  validatePlayerStateTransition,
+} from './stateValidation';
 
 export interface AssetsFetcherLike {
   fetch(request: Request): Promise<Response>;
@@ -135,14 +140,13 @@ export async function handleApiRequest(
       created_at: nowMs,
     });
 
-    if (payload.initialState && typeof payload.initialState === 'object') {
-      await upsertPlayerStateJson(
-        env.DB,
-        userId,
-        JSON.stringify(payload.initialState),
-        nowMs,
-      );
-    }
+    const cleanState = createCleanAccountState(
+      userId,
+      check.username,
+      payload.initialState,
+      nowMs,
+    );
+    await upsertPlayerStateJson(env.DB, userId, JSON.stringify(cleanState), nowMs);
 
     const rawToken = generateSessionToken();
     const tokenHash = await sha256Hex(rawToken);
@@ -153,6 +157,7 @@ export async function handleApiRequest(
       {
         user: { id: userId, username: check.username },
         token: rawToken,
+        state: cleanState,
       },
       201,
       { 'Set-Cookie': makeSessionCookie(rawToken, Math.floor(SESSION_TTL_MS / 1000)) },
@@ -258,10 +263,30 @@ export async function handleApiRequest(
       return jsonResponse(request, { error: 'Missing player state object.' }, 400);
     }
 
+    const previousJson = await getPlayerStateJson(env.DB, session.user_id);
+    let previousState: PlayerState | null = null;
+    if (previousJson) {
+      try {
+        previousState = JSON.parse(previousJson) as PlayerState;
+      } catch {
+        previousState = null;
+      }
+    }
+
+    const validation = validatePlayerStateTransition(
+      previousState,
+      payload.state,
+      session.user_id,
+      nowMs,
+    );
+    if (!validation.ok) {
+      return jsonResponse(request, { error: validation.error }, 400);
+    }
+
     await upsertPlayerStateJson(
       env.DB,
       session.user_id,
-      JSON.stringify(payload.state),
+      JSON.stringify(validation.state),
       nowMs,
     );
     return jsonResponse(request, { ok: true, updatedAt: nowMs });

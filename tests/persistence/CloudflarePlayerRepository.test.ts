@@ -52,8 +52,13 @@ describe('CloudflarePlayerRepository', () => {
   });
 
   describe('happy path', () => {
-    it('registers an account with initial items, persists token, and restores session via checkSession', async () => {
-      const state = createPlayerWithItems();
+    it('registers an account returning clean server state and restores session via checkSession', async () => {
+      const guestState = createPlayerWithItems();
+      const cleanServerState = createDefaultPlayerState(
+        'user-1',
+        'OakSkiller',
+        1_700_000_000_000,
+      );
       const fetchMock = vi
         .spyOn(globalThis, 'fetch')
         .mockImplementation(async (input) => {
@@ -63,6 +68,7 @@ describe('CloudflarePlayerRepository', () => {
               JSON.stringify({
                 user: { id: 'user-1', username: 'OakSkiller' },
                 token: 'tok-abc-123',
+                state: cleanServerState,
               }),
               { status: 201, headers: { 'Content-Type': 'application/json' } },
             );
@@ -80,15 +86,15 @@ describe('CloudflarePlayerRepository', () => {
         createLocalRepo(),
         'https://api.test',
       );
-      const reg = await repo.register('OakSkiller', 'secret123', state);
+      const reg = await repo.register('OakSkiller', 'secret123', guestState);
 
       expect(reg.ok).toBe(true);
       expect(reg.user?.username).toBe('OakSkiller');
+      expect(reg.state?.inventory).toEqual({});
       expect(repo.isAuthenticated()).toBe(true);
       expect(repo.isBackendAvailable()).toBe(true);
       expect(localStorage.getItem('sm-old-lobby:session-token:v1')).toBe('tok-abc-123');
 
-      // New instance simulates page reload restoring session from localStorage token
       const reloadedRepo = new CloudflarePlayerRepository(
         createLocalRepo(),
         'https://api.test',
@@ -99,7 +105,7 @@ describe('CloudflarePlayerRepository', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
-    it('logs in, loads remote items into local cache, saves updated items remotely, and logs out', async () => {
+    it('uses D1 as single source of truth for authenticated load/save without touching local guest storage', async () => {
       const remoteState = createPlayerWithItems();
       const localRepo = createLocalRepo();
       let savedRemoteBody: string | null = null;
@@ -145,20 +151,29 @@ describe('CloudflarePlayerRepository', () => {
       expect(loaded?.inventory.yew_logs?.quantity).toBe(25);
       expect(loaded?.inventory.lobster?.quantity).toBe(10);
 
-      // Verify remote load mirrored into localRepo
-      const cached = await localRepo.loadPlayer();
-      expect(cached?.inventory.yew_logs?.quantity).toBe(25);
+      // Local guest repo stays untouched (no divergent local mirror)
+      expect(await localRepo.loadPlayer()).toBeNull();
 
-      // Update item quantity and save
       remoteState.inventory.yew_logs!.quantity = 30;
       await repo.savePlayer(remoteState);
       expect(savedRemoteBody).not.toBeNull();
       expect(JSON.parse(savedRemoteBody!).state.inventory.yew_logs.quantity).toBe(30);
+      expect(await localRepo.loadPlayer()).toBeNull();
 
       await repo.logout();
       expect(repo.isAuthenticated()).toBe(false);
       expect(repo.getCurrentUser()).toBeNull();
       expect(localStorage.getItem('sm-old-lobby:session-token:v1')).toBeNull();
+    });
+
+    it('uses local BrowserPlayerRepository when playing in unauthenticated Guest mode', async () => {
+      const localRepo = createLocalRepo();
+      const guestState = createPlayerWithItems();
+      const repo = new CloudflarePlayerRepository(localRepo, 'https://api.test');
+
+      await repo.savePlayer(guestState);
+      const loaded = await repo.loadPlayer();
+      expect(loaded?.inventory.yew_logs?.quantity).toBe(25);
     });
   });
 
@@ -220,7 +235,7 @@ describe('CloudflarePlayerRepository', () => {
       expect(repo.isAuthenticated()).toBe(false);
     });
 
-    it('degrades to local item cache when backend is unreachable or returns 500', async () => {
+    it('surfaces errors when authenticated D1 load/save fails instead of diverging with stale local cache', async () => {
       const localRepo = createLocalRepo();
       const localState = createPlayerWithItems();
       await localRepo.savePlayer(localState);
@@ -244,23 +259,25 @@ describe('CloudflarePlayerRepository', () => {
               headers: { 'Content-Type': 'application/json' },
             });
           }
+          if (url.endsWith('/api/player/state') && init?.method === 'PUT') {
+            return new Response(
+              JSON.stringify({ error: 'Impossible item gain rate' }),
+              { status: 400, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
           throw new Error('Network offline');
         });
 
       const repo = new CloudflarePlayerRepository(localRepo, 'https://api.test');
       await repo.login('OakSkiller', 'secret123');
 
-      // Remote GET 500 -> falls back to localRepo
-      const loaded = await repo.loadPlayer();
-      expect(loaded?.inventory.yew_logs?.quantity).toBe(25);
+      await expect(repo.loadPlayer()).rejects.toThrow(
+        'Failed to load account state (HTTP 500).',
+      );
+      await expect(repo.savePlayer(localState)).rejects.toThrow(
+        'Impossible item gain rate',
+      );
 
-      // Remote PUT throws network error -> still saves locally without throwing
-      localState.inventory.yew_logs!.quantity = 99;
-      await expect(repo.savePlayer(localState)).resolves.toBeUndefined();
-      const cachedAfterSave = await localRepo.loadPlayer();
-      expect(cachedAfterSave?.inventory.yew_logs?.quantity).toBe(99);
-
-      // Network failure on checkSession/register/logout -> graceful failure
       fetchSpy.mockRejectedValue(new Error('Network offline'));
       expect(await repo.checkSession()).toBeNull();
       expect(repo.isBackendAvailable()).toBe(false);

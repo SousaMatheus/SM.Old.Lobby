@@ -9,6 +9,7 @@ export interface AuthUser {
 export interface AuthResult {
   ok: boolean;
   user?: AuthUser;
+  state?: PlayerState;
   error?: string;
 }
 
@@ -16,9 +17,9 @@ const TOKEN_STORAGE_KEY = 'sm-old-lobby:session-token:v1';
 
 /**
  * Hybrid persistence & authentication repository for Cloudflare Workers + D1 SQLite.
- * - Uses same-origin `/api/*` when hosted on Cloudflare Workers, or `VITE_API_BASE_URL` if set.
- * - Always mirrors locally via `BrowserPlayerRepository` (IndexedDB + localStorage) so
- *   static GitHub Pages hosting and Guest mode work seamlessly with zero console errors.
+ * - Authenticated accounts use D1 (`/api/player/state`) as the single source of truth
+ *   so item quantities never diverge between browser storage and the database.
+ * - Unauthenticated Guest mode & static GitHub Pages hosting use `BrowserPlayerRepository`.
  */
 export class CloudflarePlayerRepository implements PlayerRepository {
   private readonly localRepo: BrowserPlayerRepository;
@@ -164,6 +165,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
       const data = (await res.json()) as {
         user?: AuthUser;
         token?: string;
+        state?: PlayerState;
         error?: string;
       };
 
@@ -175,7 +177,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         this.storeToken(data.token);
       }
       this.currentUser = data.user;
-      return { ok: true, user: data.user };
+      return { ok: true, user: data.user, state: data.state };
     } catch {
       this.backendReachable = false;
       return {
@@ -248,41 +250,44 @@ export class CloudflarePlayerRepository implements PlayerRepository {
 
   public async loadPlayer(): Promise<PlayerState | null> {
     if (this.currentUser) {
-      try {
-        const res = await fetch(this.apiUrl('/api/player/state'), {
-          method: 'GET',
-          credentials: 'include',
-          headers: this.buildHeaders(),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { state?: PlayerState | null };
-          if (data.state) {
-            await this.localRepo.savePlayer(data.state);
-            return data.state;
-          }
-        }
-      } catch {
-        // Fall back to local cache
+      const res = await fetch(this.apiUrl('/api/player/state'), {
+        method: 'GET',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to load account state (HTTP ${res.status}).`);
       }
+      const data = (await res.json()) as { state?: PlayerState | null };
+      return data.state ?? null;
     }
     return this.localRepo.loadPlayer();
   }
 
   public async savePlayer(state: PlayerState): Promise<void> {
-    await this.localRepo.savePlayer(state);
-
     if (this.currentUser) {
-      try {
-        await fetch(this.apiUrl('/api/player/state'), {
-          method: 'PUT',
-          credentials: 'include',
-          headers: this.buildHeaders(),
-          body: JSON.stringify({ state }),
-        });
-      } catch {
-        // Local mirror already persisted safely
+      const res = await fetch(this.apiUrl('/api/player/state'), {
+        method: 'PUT',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ state }),
+      });
+      if (!res.ok) {
+        let message = `Failed to save account state (HTTP ${res.status}).`;
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data.error) {
+            message = data.error;
+          }
+        } catch {
+          // Ignore non-JSON error body
+        }
+        throw new Error(message);
       }
+      return;
     }
+
+    await this.localRepo.savePlayer(state);
   }
 
   public exportSnapshot(state: PlayerState): string {
