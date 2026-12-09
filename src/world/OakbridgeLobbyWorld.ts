@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import type {
   PlayerState,
   SkillId,
@@ -180,7 +180,29 @@ export class OakbridgeLobbyWorld {
 
     this.overheadOverlay = new OverheadOverlayManager(this.container);
 
+    this.prewarmShaders();
+
     this.bindInputEvents();
+  }
+
+  /**
+   * Compiles every shader program the scene can need (including campfire flames and
+   * skill particles, which are not on screen at start-up) so the first Firemaking
+   * ignition never stalls the main thread on shader compilation.
+   */
+  private prewarmShaders(): void {
+    const prewarm = new THREE.Group();
+    prewarm.name = 'shader-prewarm';
+    prewarm.add(
+      this.campfires.createPrewarmVisual(),
+      this.skillParticles.createPrewarmGroup(),
+    );
+    this.scene.add(prewarm);
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } finally {
+      this.scene.remove(prewarm);
+    }
   }
 
   setCallbacks(callbacks: OakbridgeLobbyWorldCallbacks): void {
@@ -442,6 +464,7 @@ export class OakbridgeLobbyWorld {
     this.cameraController.dispose();
     this.overheadOverlay.dispose();
     this.skillParticles.dispose();
+    this.campfires.dispose();
     disposeMaterialPalette(this.palette);
     this.renderer.dispose();
     this.renderer.domElement.remove();

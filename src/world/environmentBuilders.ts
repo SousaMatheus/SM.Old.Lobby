@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import type { WorldFire, WorldInteractableNode } from '../types/contracts';
 import { tagInteractable, type WorldMaterialPalette } from './materials';
 import {
@@ -19,7 +19,8 @@ interface CampfireVisual {
   group: THREE.Group;
   outerFlame: THREE.Mesh;
   innerFlame: THREE.Mesh;
-  light: THREE.PointLight;
+  /** Pooled light borrowed from CampfireManager; null when the light budget is exhausted. */
+  light: THREE.PointLight | null;
   embers: Array<{ mesh: THREE.Mesh; phase: number; speed: number }>;
 }
 
@@ -986,27 +987,76 @@ function buildRuniteRock(
 }
 
 /**
+ * Maximum number of campfires that emit dynamic light at the same time.
+ * Fires beyond this budget still render flames/embers, just without a PointLight.
+ */
+export const CAMPFIRE_LIGHT_POOL_SIZE = 4;
+
+const CAMPFIRE_LIGHT_HEIGHT = 0.9;
+const CAMPFIRE_LIGHT_BASE_INTENSITY = 2.0;
+
+/**
  * Manages dynamic 3D Firemaking campfires synchronized with WorldFire[].
  * Every lit fire becomes a clickable 'campfire' node for Cooking.
+ *
+ * Performance notes (see ADR 004):
+ * - Three.js bakes the number of lights into every lit shader program, so adding or
+ *   removing a PointLight forces ALL lit materials in the scene to recompile, which
+ *   caused a massive frame hitch whenever a fire was lit or expired. Lights therefore
+ *   come from a fixed-size pool that is always in the scene (idle lights sit at
+ *   intensity 0), keeping the light count constant.
+ * - Campfire geometries are shared across all fires instead of being re-created
+ *   (and leaked) for every ignition.
  */
 export class CampfireManager {
   readonly root: THREE.Group;
+  /** Holds only the per-fire visual groups (one child per active fire). */
+  readonly firesGroup: THREE.Group;
+  /** Fixed pool of PointLights that never changes size after construction. */
+  readonly lightPool: readonly THREE.PointLight[];
+
   private readonly palette: WorldMaterialPalette;
   private readonly visuals = new Map<string, CampfireVisual>();
+  private readonly freeLights: THREE.PointLight[];
+  private readonly geometries = {
+    log: new THREE.CylinderGeometry(0.11, 0.12, 1.05, 6),
+    coals: new THREE.CylinderGeometry(0.42, 0.5, 0.12, 7),
+    outerFlame: new THREE.ConeGeometry(0.46, 1.05, 6),
+    innerFlame: new THREE.ConeGeometry(0.26, 0.72, 5),
+    ember: new THREE.OctahedronGeometry(0.065, 0),
+  };
 
   constructor(palette: WorldMaterialPalette) {
     this.palette = palette;
     this.root = new THREE.Group();
     this.root.name = 'dynamic-campfires';
+
+    this.firesGroup = new THREE.Group();
+    this.firesGroup.name = 'campfire-visuals';
+
+    const lightsGroup = new THREE.Group();
+    lightsGroup.name = 'campfire-light-pool';
+    const lights: THREE.PointLight[] = [];
+    for (let i = 0; i < CAMPFIRE_LIGHT_POOL_SIZE; i++) {
+      const light = new THREE.PointLight(0xff7b29, 0, 9.5, 1.8);
+      light.name = `campfire-light-${i}`;
+      lightsGroup.add(light);
+      lights.push(light);
+    }
+    this.lightPool = lights;
+    this.freeLights = [...lights].reverse();
+
+    this.root.add(this.firesGroup, lightsGroup);
   }
 
   syncFires(fires: readonly WorldFire[]): void {
     const activeIds = new Set(fires.map((f) => f.id));
 
-    // Remove expired/missing fires
+    // Remove expired/missing fires and return their lights to the pool
     for (const [id, visual] of this.visuals.entries()) {
       if (!activeIds.has(id)) {
-        this.root.remove(visual.group);
+        this.firesGroup.remove(visual.group);
+        this.releaseLight(visual.light);
         this.visuals.delete(id);
       }
     }
@@ -1017,13 +1067,59 @@ export class CampfireManager {
       if (existing) {
         existing.fire = fire;
         existing.group.position.set(fire.x, 0, fire.z);
+        existing.light?.position.set(fire.x, CAMPFIRE_LIGHT_HEIGHT, fire.z);
         continue;
       }
 
       const visual = this.createCampfireVisual(fire);
+      visual.light = this.acquireLight(fire);
       this.visuals.set(fire.id, visual);
-      this.root.add(visual.group);
+      this.firesGroup.add(visual.group);
     }
+  }
+
+  /**
+   * Builds a detached campfire visual (no light) so the renderer can pre-compile the
+   * campfire materials during world start-up instead of on the first ignition.
+   */
+  createPrewarmVisual(): THREE.Group {
+    const visual = this.createCampfireVisual({
+      id: 'campfire:prewarm',
+      x: 0,
+      z: 0,
+      litBy: 'prewarm',
+      createdAt: 0,
+      expiresAt: 0,
+    });
+    return visual.group;
+  }
+
+  dispose(): void {
+    for (const visual of this.visuals.values()) {
+      this.firesGroup.remove(visual.group);
+    }
+    this.visuals.clear();
+    for (const geometry of Object.values(this.geometries)) {
+      geometry.dispose();
+    }
+    for (const light of this.lightPool) {
+      light.dispose();
+    }
+  }
+
+  private acquireLight(fire: WorldFire): THREE.PointLight | null {
+    const light = this.freeLights.pop() ?? null;
+    if (light) {
+      light.position.set(fire.x, CAMPFIRE_LIGHT_HEIGHT, fire.z);
+      light.intensity = CAMPFIRE_LIGHT_BASE_INTENSITY;
+    }
+    return light;
+  }
+
+  private releaseLight(light: THREE.PointLight | null): void {
+    if (!light) return;
+    light.intensity = 0;
+    this.freeLights.push(light);
   }
 
   getActiveFires(): WorldFire[] {
@@ -1047,7 +1143,9 @@ export class CampfireManager {
       );
       visual.innerFlame.rotation.y = -elapsedSec * 3.1;
 
-      visual.light.intensity = 2.0 * flicker;
+      if (visual.light) {
+        visual.light.intensity = CAMPFIRE_LIGHT_BASE_INTENSITY * flicker;
+      }
 
       for (const ember of visual.embers) {
         const t = (((elapsedSec * ember.speed + ember.phase) % 1) + 1) % 1;
@@ -1068,10 +1166,7 @@ export class CampfireManager {
 
     // Crossed Yew logs
     for (let i = 0; i < 3; i++) {
-      const log = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.11, 0.12, 1.05, 6),
-        this.palette.yewBark,
-      );
+      const log = new THREE.Mesh(this.geometries.log, this.palette.yewBark);
       log.rotation.z = Math.PI / 2;
       log.rotation.y = (i / 3) * Math.PI;
       log.position.y = 0.12;
@@ -1080,23 +1175,20 @@ export class CampfireManager {
     }
 
     // Glowing coal bed
-    const coals = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.5, 0.12, 7),
-      this.palette.emberGlow,
-    );
+    const coals = new THREE.Mesh(this.geometries.coals, this.palette.emberGlow);
     coals.position.y = 0.08;
     group.add(coals);
 
     // Multi-layered low-poly OSRS flames
     const outerFlame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.46, 1.05, 6),
+      this.geometries.outerFlame,
       this.palette.flameOuter,
     );
     outerFlame.position.y = 0.58;
     group.add(outerFlame);
 
     const innerFlame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.26, 0.72, 5),
+      this.geometries.innerFlame,
       this.palette.flameInner,
     );
     innerFlame.position.y = 0.48;
@@ -1105,10 +1197,7 @@ export class CampfireManager {
     // Rising ember particles
     const embers: CampfireVisual['embers'] = [];
     for (let i = 0; i < 5; i++) {
-      const ember = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.065, 0),
-        this.palette.flameInner,
-      );
+      const ember = new THREE.Mesh(this.geometries.ember, this.palette.flameInner);
       group.add(ember);
       embers.push({
         mesh: ember,
@@ -1117,12 +1206,9 @@ export class CampfireManager {
       });
     }
 
-    const light = new THREE.PointLight(0xff7b29, 2.0, 9.5, 1.8);
-    light.position.y = 0.9;
-    group.add(light);
-
     tagInteractable(group, fire.id);
 
-    return { fire, group, outerFlame, innerFlame, light, embers };
+    // Light is assigned from the fixed pool by syncFires (never created per fire).
+    return { fire, group, outerFlame, innerFlame, light: null, embers };
   }
 }
