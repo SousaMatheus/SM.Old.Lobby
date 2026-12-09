@@ -148,7 +148,7 @@ export class CharacterCreatorModal {
             <p class="osrs-creator-subtitle">${
               this.isReturningPlayer
                 ? 'Welcome back! Customize your classic medieval loadout or enter Oakbridge.'
-                : 'Choose your Adventurer name and classic OSRS gear before entering Oakbridge.'
+                : 'Choose your Adventurer name and classic medieval gear before entering Oakbridge.'
             }</p>
           </div>
           <div class="osrs-combat-badge" data-testid="creator-combat-level">
