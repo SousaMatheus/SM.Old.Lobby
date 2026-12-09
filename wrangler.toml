@@ -9,5 +9,5 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "sm-old-lobby-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "0392799e-caa6-4084-8721-930d819e0841"
 migrations_dir = "worker/migrations"
