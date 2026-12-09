@@ -232,4 +232,136 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(putRes.status).toBe(200);
   });
+
+  it('rejects unauthenticated requests, expired sessions, invalid credentials, and malformed payloads (sad path)', async () => {
+    const env: WorkerEnv = { DB: createInMemoryD1() };
+
+    // 1. Unauthenticated access to protected routes
+    for (const [method, path] of [
+      ['GET', '/api/auth/me'],
+      ['GET', '/api/player/state'],
+      ['PUT', '/api/player/state'],
+    ] as const) {
+      const res = await handleApiRequest(
+        new Request(`https://lobby.workers.dev${path}`, { method }),
+        env,
+      );
+      expect(res.status).toBe(401);
+    }
+
+    // 2. Invalid registration credentials
+    const shortUser = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'ab', password: 'password123' }),
+      }),
+      env,
+    );
+    expect(shortUser.status).toBe(400);
+
+    const invalidChars = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'bad@user!', password: 'password123' }),
+      }),
+      env,
+    );
+    expect(invalidChars.status).toBe(400);
+
+    const shortPass = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'ValidUser', password: '123' }),
+      }),
+      env,
+    );
+    expect(shortPass.status).toBe(400);
+
+    // 3. Malformed JSON bodies
+    const badRegJson = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{broken',
+      }),
+      env,
+    );
+    expect(badRegJson.status).toBe(400);
+
+    const badLoginJson = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{broken',
+      }),
+      env,
+    );
+    expect(badLoginJson.status).toBe(400);
+
+    // 4. Register valid user without initialState, then test empty state, bad PUT, and expired session
+    const t0 = 1_700_000_000_000;
+    const regRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'EmptyStateUser', password: 'password123' }),
+      }),
+      env,
+      t0,
+    );
+    expect(regRes.status).toBe(201);
+    const { token } = (await regRes.json()) as { token: string };
+
+    // No saved state yet -> { state: null }
+    const emptyStateRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+      t0 + 1000,
+    );
+    expect(emptyStateRes.status).toBe(200);
+    expect(await emptyStateRes.json()).toEqual({ state: null });
+
+    // Missing/non-object state in PUT -> 400
+    const badPut = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ state: 'not-an-object' }),
+      }),
+      env,
+      t0 + 1000,
+    );
+    expect(badPut.status).toBe(400);
+
+    // Unknown authenticated route -> 404
+    const notFoundRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/unknown/route', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+      t0 + 1000,
+    );
+    expect(notFoundRes.status).toBe(404);
+
+    // Expired session (> 30 days later) -> 401
+    const expiredRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+      t0 + 1000 * 60 * 60 * 24 * 31,
+    );
+    expect(expiredRes.status).toBe(401);
+  });
 });

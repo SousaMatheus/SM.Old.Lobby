@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   CharacterLoadout,
   NotedItemStack,
   PlayerState,
@@ -130,7 +130,7 @@ export function sanitizePlayerState(state: PlayerState, now = Date.now()): Playe
   const inventory: Partial<Record<ResourceItemId, NotedItemStack>> = {};
   if (state.inventory) {
     for (const [key, stack] of Object.entries(state.inventory)) {
-      if (!stack || stack.quantity <= 0) {
+      if (!stack || !Number.isFinite(stack.quantity) || stack.quantity <= 0) {
         continue;
       }
       const itemId = key as ResourceItemId;
