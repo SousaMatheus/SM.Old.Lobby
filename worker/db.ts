@@ -1,0 +1,126 @@
+export interface D1PreparedStatementLike {
+  bind(...values: unknown[]): D1PreparedStatementLike;
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
+  run<T = unknown>(): Promise<{ success: boolean; results?: T[] }>;
+}
+
+export interface D1DatabaseLike {
+  prepare(query: string): D1PreparedStatementLike;
+}
+
+export interface UserRow {
+  id: string;
+  username: string;
+  password_hash: string;
+  password_salt: string;
+  created_at: number;
+}
+
+export interface SessionJoinRow {
+  token_hash: string;
+  user_id: string;
+  username: string;
+  expires_at: number;
+}
+
+export interface PlayerStateRow {
+  user_id: string;
+  state_json: string;
+  updated_at: number;
+}
+
+export async function findUserByUsername(
+  db: D1DatabaseLike,
+  username: string,
+): Promise<UserRow | null> {
+  return db
+    .prepare(
+      'SELECT id, username, password_hash, password_salt, created_at FROM users WHERE username = ?1',
+    )
+    .bind(username)
+    .first<UserRow>();
+}
+
+export async function createUser(db: D1DatabaseLike, user: UserRow): Promise<void> {
+  await db
+    .prepare(
+      'INSERT INTO users (id, username, password_hash, password_salt, created_at) VALUES (?1, ?2, ?3, ?4, ?5)',
+    )
+    .bind(
+      user.id,
+      user.username,
+      user.password_hash,
+      user.password_salt,
+      user.created_at,
+    )
+    .run();
+}
+
+export async function createSession(
+  db: D1DatabaseLike,
+  tokenHash: string,
+  userId: string,
+  expiresAt: number,
+  createdAt: number,
+): Promise<void> {
+  await db
+    .prepare(
+      'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)',
+    )
+    .bind(tokenHash, userId, expiresAt, createdAt)
+    .run();
+}
+
+export async function findValidSession(
+  db: D1DatabaseLike,
+  tokenHash: string,
+  nowMs: number,
+): Promise<SessionJoinRow | null> {
+  return db
+    .prepare(
+      `SELECT s.token_hash, s.user_id, u.username, s.expires_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?1 AND s.expires_at > ?2`,
+    )
+    .bind(tokenHash, nowMs)
+    .first<SessionJoinRow>();
+}
+
+export async function deleteSession(
+  db: D1DatabaseLike,
+  tokenHash: string,
+): Promise<void> {
+  await db.prepare('DELETE FROM sessions WHERE token_hash = ?1').bind(tokenHash).run();
+}
+
+export async function getPlayerStateJson(
+  db: D1DatabaseLike,
+  userId: string,
+): Promise<string | null> {
+  const row = await db
+    .prepare(
+      'SELECT user_id, state_json, updated_at FROM player_states WHERE user_id = ?1',
+    )
+    .bind(userId)
+    .first<PlayerStateRow>();
+  return row ? row.state_json : null;
+}
+
+export async function upsertPlayerStateJson(
+  db: D1DatabaseLike,
+  userId: string,
+  stateJson: string,
+  updatedAt: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO player_states (user_id, state_json, updated_at)
+       VALUES (?1, ?2, ?3)
+       ON CONFLICT(user_id) DO UPDATE SET
+         state_json = excluded.state_json,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(userId, stateJson, updatedAt)
+    .run();
+}

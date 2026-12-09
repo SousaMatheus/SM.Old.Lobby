@@ -1,0 +1,832 @@
+﻿import { ClockSyncedOSRSRadio, OSRS_RADIO_PLAYLIST, OSRSSoundEngine } from './audio';
+import { OSRSCharacterAvatar, type CharacterActionType } from './character';
+import {
+  GameEngine,
+  createInitialPlayerState,
+  sanitizePlayerState,
+  type EngineEvent,
+} from './engine';
+import { LobbyNetworkClient } from './network';
+import { BrowserPlayerRepository, CloudflarePlayerRepository } from './persistence';
+import type {
+  CharacterLoadout,
+  PlayerState,
+  RemotePlayerPresence,
+  SkillId,
+  WorldInteractableNode,
+} from './types/contracts';
+import {
+  AuthModal,
+  CharacterCreatorModal,
+  GameHUD,
+  MinimapWidget,
+  type ContextMenuOption,
+} from './ui';
+import {
+  OakbridgeLobbyWorld,
+  PLAYER_SPAWN_POSITION,
+  type WorldRaycastHit,
+} from './world';
+
+const ACTION_LABELS: Record<
+  WorldInteractableNode['kind'],
+  { action: string; color: string }
+> = {
+  yew_tree: { action: 'Chop down', color: '#ffff00' },
+  runite_rock: { action: 'Mine', color: '#00ffff' },
+  fishing_spot_cage: { action: 'Cage', color: '#00ffff' },
+  fishing_spot_harpoon: { action: 'Harpoon', color: '#00ffff' },
+  campfire: { action: 'Cook-at', color: '#ff981f' },
+  cooking_range: { action: 'Cook-at', color: '#ff981f' },
+  bench: { action: 'Sit-on', color: '#00ff00' },
+  radio_booth: { action: 'Tune', color: '#00ffff' },
+  verdant_dragon: { action: 'Examine', color: '#ff3b30' },
+};
+
+const SKILL_BADGE_LABELS: Record<SkillId, string> = {
+  woodcutting: 'Woodcutting',
+  fishing: 'Fishing',
+  cooking: 'Cooking',
+  firemaking: 'Firemaking',
+  mining: 'Mining',
+};
+
+interface RemotePlayerEntry {
+  presence: RemotePlayerPresence;
+  avatar: OSRSCharacterAvatar;
+}
+
+export class OldLobbyApp {
+  private readonly canvasHost: HTMLElement;
+  private readonly uiRoot: HTMLElement;
+  private readonly repository: CloudflarePlayerRepository;
+  private readonly sound: OSRSSoundEngine;
+  private readonly radio: ClockSyncedOSRSRadio;
+
+  private world!: OakbridgeLobbyWorld;
+  private engine!: GameEngine;
+  private localAvatar!: OSRSCharacterAvatar;
+  private hud!: GameHUD;
+  private minimap!: MinimapWidget;
+  private authModal!: AuthModal;
+  private creator!: CharacterCreatorModal;
+  private network: LobbyNetworkClient | null = null;
+
+  private readonly remotePlayers = new Map<string, RemotePlayerEntry>();
+  private rafId: number | null = null;
+  private afkHeartbeatId: number | null = null;
+  private lastFrameTime = 0;
+  private lastEngineTickMs = Date.now();
+  private elapsedSec = 0;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastNetworkSyncAt = 0;
+  private lastCindermawRoarAt = 0;
+  private isDisposed = false;
+
+  constructor(canvasHost: HTMLElement, uiRoot: HTMLElement) {
+    this.canvasHost = canvasHost;
+    this.uiRoot = uiRoot;
+    this.repository = new CloudflarePlayerRepository(new BrowserPlayerRepository());
+    this.sound = new OSRSSoundEngine();
+    this.radio = new ClockSyncedOSRSRadio();
+  }
+
+  public async start(): Promise<void> {
+    const existingUser = await this.repository.checkSession();
+    const saved = await this.repository.loadPlayer();
+    const isReturning = saved !== null;
+    const initialState: PlayerState = saved
+      ? sanitizePlayerState(saved)
+      : createInitialPlayerState(undefined, Date.now());
+
+    if (!isReturning) {
+      initialState.position = {
+        x: PLAYER_SPAWN_POSITION.x,
+        y: PLAYER_SPAWN_POSITION.y,
+        z: PLAYER_SPAWN_POSITION.z,
+        rotationY: 0,
+      };
+    }
+
+    this.world = new OakbridgeLobbyWorld(this.canvasHost, {
+      onHoverChange: (hit) => this.handleWorldHover(hit),
+      onLeftClick: (hit) => this.handleWorldLeftClick(hit),
+      onRightClick: (hit) => this.handleWorldRightClick(hit),
+    });
+
+    const clamped = this.world.clampToWalkable(
+      initialState.position.x,
+      initialState.position.z,
+    );
+    initialState.position.x = clamped.x;
+    initialState.position.z = clamped.z;
+    initialState.position.y = this.world.getTerrainHeight(clamped.x, clamped.z);
+
+    this.engine = new GameEngine({
+      initialState,
+      nodes: this.world.getInteractableNodes(),
+    });
+
+    this.localAvatar = new OSRSCharacterAvatar(initialState.loadout);
+    this.localAvatar.group.position.set(
+      initialState.position.x,
+      initialState.position.y,
+      initialState.position.z,
+    );
+    this.localAvatar.group.rotation.y = initialState.position.rotationY;
+    this.world.setLocalPlayerObject(this.localAvatar.group);
+    this.world.setCameraTarget(
+      initialState.position.x,
+      initialState.position.y,
+      initialState.position.z,
+      true,
+    );
+
+    this.hud = new GameHUD({
+      container: this.uiRoot,
+      playlist: OSRS_RADIO_PLAYLIST,
+      initialMusicVolume: this.radio.getVolume(),
+      initialSfxVolume: this.sound.getVolume(),
+      callbacks: {
+        onLightFire: () => this.handleLightFireAction(),
+        onCookItem: (itemId) => this.handleCookFromInventory(itemId),
+        onOpenCharacterCreator: () => {
+          this.sound.unlock();
+          this.sound.playUiClick();
+          this.creator.setLoadout(this.engine.getState().loadout);
+          this.creator.open();
+        },
+        onSendChat: (text) => this.handleSendChat(text),
+        onRadioTogglePlay: () => {
+          this.sound.unlock();
+          this.radio.togglePlay();
+        },
+        onRadioToggleMute: () => {
+          this.sound.unlock();
+          this.radio.setMuted(!this.radio.isMuted());
+        },
+        onRadioSelectTrack: (trackIndex) => {
+          this.sound.unlock();
+          this.radio.selectTrack(trackIndex);
+        },
+        onRadioNextTrack: () => {
+          this.sound.unlock();
+          this.radio.nextTrack();
+        },
+        onRadioPrevTrack: () => {
+          this.sound.unlock();
+          this.radio.prevTrack();
+        },
+        onMusicVolumeChange: (volume) => {
+          this.radio.setVolume(volume);
+        },
+        onSfxVolumeChange: (volume) => {
+          this.sound.setVolume(volume);
+        },
+        onPlayUiClick: () => {
+          this.sound.unlock();
+          this.sound.playUiClick();
+        },
+        onOpenAuth: () => {
+          this.sound.unlock();
+          this.sound.playUiClick();
+          const user = this.repository.getCurrentUser();
+          this.authModal.open(user ? 'login' : 'register', user?.username ?? null);
+        },
+      },
+    });
+
+    this.minimap = new MinimapWidget({
+      container: this.uiRoot,
+      onCompassClick: () => {
+        this.sound.unlock();
+        this.sound.playUiClick();
+        this.world.snapCameraNorth();
+      },
+      onToggleAudioMute: () => {
+        this.sound.unlock();
+        this.sound.setMuted(!this.sound.isMuted());
+        this.radio.setMuted(this.sound.isMuted());
+      },
+    });
+
+    this.radio.subscribe((radioState) => {
+      this.hud.updateRadioState(radioState);
+    });
+    this.hud.updateRadioState(this.radio.getState());
+    this.hud.updatePlayerState(this.engine.getState());
+    this.hud.updateOnlineCount(1);
+    this.hud.updateAccountStatus(
+      existingUser ? `Conta: ${existingUser.username}` : 'Guest · Save',
+      existingUser !== null,
+    );
+
+    this.hud.addGameMessage(
+      'Welcome to SM Old Lobby — Oakbridge & Lofi Social Plaza! All 5 skills start at Level 1 (Combat Level 3).',
+      'success',
+    );
+    this.hud.addGameMessage(
+      'Click Yew trees, Runite rocks, or Fishing spots to gather infinite Noted resources. Hover any Noted item to inspect time spent acquiring!',
+      'normal',
+    );
+
+    this.creator = new CharacterCreatorModal({
+      container: this.uiRoot,
+      initialLoadout: initialState.loadout,
+      isReturningPlayer: isReturning,
+      onLoadoutChange: (loadout) => this.applyLoadout(loadout),
+      onConfirm: (loadout) => {
+        this.sound.unlock();
+        if (!this.radio.isPlaying()) {
+          this.radio.start();
+        }
+        this.applyLoadout(loadout);
+        this.persistNow();
+        this.creator.close();
+        this.hud.addGameMessage(
+          `Equipped ${loadout.username} (level-3). Enjoy Oakbridge!`,
+          'success',
+        );
+      },
+      onPlayUiSound: (type) => {
+        this.sound.unlock();
+        if (type === 'equip') {
+          this.sound.playEquip();
+        } else {
+          this.sound.playUiClick();
+        }
+      },
+    });
+
+    this.authModal = new AuthModal({
+      container: this.uiRoot,
+      callbacks: {
+        onLogin: async (username, password) => {
+          const result = await this.repository.login(username, password);
+          if (result.ok && result.user) {
+            const remoteState = await this.repository.loadPlayer();
+            if (remoteState) {
+              const sanitized = sanitizePlayerState(remoteState);
+              this.engine = new GameEngine({
+                initialState: sanitized,
+                nodes: this.world.getInteractableNodes(),
+                fires: this.engine.getFires(),
+              });
+              this.localAvatar.setLoadout(sanitized.loadout);
+              this.hud.updatePlayerState(this.engine.getState());
+            } else {
+              this.applyLoadout({
+                ...this.engine.getState().loadout,
+                username: result.user.username,
+              });
+            }
+            this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
+            this.authModal.close();
+            this.creator.setLoadout(this.engine.getState().loadout);
+            this.creator.open();
+          }
+          return result;
+        },
+        onRegister: async (username, password) => {
+          const currentState = this.engine.getState();
+          currentState.loadout.username = username.trim();
+          const result = await this.repository.register(
+            username,
+            password,
+            currentState,
+          );
+          if (result.ok && result.user) {
+            this.applyLoadout(currentState.loadout);
+            this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
+            this.authModal.close();
+            this.creator.setLoadout(this.engine.getState().loadout);
+            this.creator.open();
+          }
+          return result;
+        },
+        onPlayAsGuest: () => {
+          this.hud.updateAccountStatus('Guest · Save', false);
+          this.creator.setLoadout(this.engine.getState().loadout);
+          this.creator.open();
+        },
+        onLogout: async () => {
+          await this.repository.logout();
+          this.hud.updateAccountStatus('Guest · Save', false);
+        },
+        onPlayUiClick: () => {
+          this.sound.unlock();
+          this.sound.playUiClick();
+        },
+      },
+    });
+
+    if (existingUser) {
+      this.creator.open();
+    } else {
+      this.authModal.open('login', null);
+    }
+
+    this.initNetwork(initialState);
+
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+    this.lastFrameTime = performance.now();
+    this.lastEngineTickMs = Date.now();
+    this.afkHeartbeatId = window.setInterval(() => {
+      if (this.isDisposed) return;
+      const now = Date.now();
+      const elapsed = now - this.lastEngineTickMs;
+      if (document.hidden || elapsed >= 300) {
+        const dtMs = Math.min(5000, Math.max(16, elapsed));
+        this.lastEngineTickMs = now;
+        const events = this.engine.step(dtMs, now);
+        this.processEngineEvents(events);
+      }
+    }, 250);
+    this.rafId = window.requestAnimationFrame(this.tick);
+  }
+
+  private initNetwork(initialState: PlayerState): void {
+    const isLocalHost =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
+    this.network = new LobbyNetworkClient({
+      maxReconnectAttempts: isLocalHost ? 1 : 0,
+      callbacks: {
+        onWelcome: ({ players, fires, radio, recentChat }) => {
+          this.radio.setClockOffsetMs(radio.serverNowMs - Date.now());
+          for (const fire of fires) {
+            this.engine.addExternalFire(fire);
+          }
+          this.world.syncFires(this.engine.getFires());
+          for (const remote of players) {
+            if (remote.id !== initialState.id) {
+              this.upsertRemotePlayer(remote);
+            }
+          }
+          for (const msg of recentChat) {
+            this.hud.addChatMessage(msg.username, msg.text);
+          }
+          this.hud.updateOnlineCount(1 + this.remotePlayers.size);
+        },
+        onPlayerJoined: (player) => {
+          if (player.id !== this.engine.getState().id) {
+            this.upsertRemotePlayer(player);
+            this.hud.updateOnlineCount(1 + this.remotePlayers.size);
+          }
+        },
+        onPlayerUpdated: (player) => {
+          if (player.id !== this.engine.getState().id) {
+            this.upsertRemotePlayer(player);
+          }
+        },
+        onPlayerLeft: (playerId) => {
+          this.removeRemotePlayer(playerId);
+          this.hud.updateOnlineCount(1 + this.remotePlayers.size);
+        },
+        onChatMessage: (message) => {
+          if (message.senderId !== this.engine.getState().id) {
+            this.hud.addChatMessage(message.username, message.text);
+            this.world.showOverheadChat(message.senderId, message.text);
+          }
+        },
+        onFireLit: (fire) => {
+          this.engine.addExternalFire(fire);
+          this.world.syncFires(this.engine.getFires());
+        },
+        onRadioSync: (radio) => {
+          this.radio.setClockOffsetMs(radio.serverNowMs - Date.now());
+        },
+      },
+    });
+
+    if (isLocalHost) {
+      this.network.connect({
+        id: initialState.id,
+        combatLevel: 3,
+        loadout: initialState.loadout,
+        position: initialState.position,
+        activeAction: initialState.activeAction,
+        lastSeenAt: Date.now(),
+      });
+    }
+  }
+
+  private upsertRemotePlayer(presence: RemotePlayerPresence): void {
+    const existing = this.remotePlayers.get(presence.id);
+    if (existing) {
+      existing.presence = presence;
+      existing.avatar.setLoadout(presence.loadout);
+      existing.avatar.group.position.set(
+        presence.position.x,
+        this.world.getTerrainHeight(presence.position.x, presence.position.z),
+        presence.position.z,
+      );
+      existing.avatar.group.rotation.y = presence.position.rotationY;
+      return;
+    }
+
+    const avatar = new OSRSCharacterAvatar(presence.loadout);
+    avatar.group.position.set(
+      presence.position.x,
+      this.world.getTerrainHeight(presence.position.x, presence.position.z),
+      presence.position.z,
+    );
+    avatar.group.rotation.y = presence.position.rotationY;
+    this.world.setRemotePlayerObject(presence.id, avatar.group);
+    this.remotePlayers.set(presence.id, { presence, avatar });
+  }
+
+  private removeRemotePlayer(playerId: string): void {
+    const existing = this.remotePlayers.get(playerId);
+    if (!existing) return;
+    this.world.removeRemotePlayerObject(playerId);
+    this.world.removePlayerOverhead(playerId);
+    existing.avatar.dispose();
+    this.remotePlayers.delete(playerId);
+  }
+
+  private applyLoadout(loadout: CharacterLoadout): void {
+    this.engine.updateLoadout(loadout, Date.now());
+    this.localAvatar.setLoadout(loadout);
+    this.hud.updatePlayerState(this.engine.getState());
+    this.scheduleSave();
+  }
+
+  private handleWorldHover(hit: WorldRaycastHit): void {
+    if (hit.node) {
+      const meta = ACTION_LABELS[hit.node.kind];
+      this.hud.setHoverAction(meta.action, hit.node.label, meta.color);
+    } else {
+      this.hud.setHoverAction(null);
+    }
+  }
+
+  private handleWorldLeftClick(hit: WorldRaycastHit): void {
+    this.sound.unlock();
+    this.hud.hideContextMenu();
+
+    if (hit.node) {
+      this.world.spawnClickMarker(hit.node.position.x, hit.node.position.z, 'interact');
+      this.interactWithWorldNode(hit.node);
+      return;
+    }
+
+    if (hit.groundPoint) {
+      const target = this.world.clampToWalkable(hit.groundPoint.x, hit.groundPoint.z);
+      this.world.spawnClickMarker(target.x, target.z, 'walk');
+      this.engine.walkTo(target.x, target.z, Date.now());
+    }
+  }
+
+  private handleWorldRightClick(hit: WorldRaycastHit): void {
+    this.sound.unlock();
+    const options: ContextMenuOption[] = [];
+
+    if (hit.node) {
+      const node = hit.node;
+      const meta = ACTION_LABELS[node.kind];
+      options.push({
+        action: meta.action,
+        target: node.label,
+        targetColor: meta.color,
+        onSelect: () => this.interactWithWorldNode(node),
+      });
+      options.push({
+        action: 'Examine',
+        target: node.label,
+        targetColor: '#00ffff',
+        onSelect: () => this.examineNode(node),
+      });
+    }
+
+    if (hit.groundPoint) {
+      const target = this.world.clampToWalkable(hit.groundPoint.x, hit.groundPoint.z);
+      options.push({
+        action: 'Walk here',
+        onSelect: () => {
+          this.world.spawnClickMarker(target.x, target.z, 'walk');
+          this.engine.walkTo(target.x, target.z, Date.now());
+        },
+      });
+    }
+
+    options.push({
+      action: 'Cancel',
+      onSelect: () => this.hud.hideContextMenu(),
+    });
+
+    this.hud.showContextMenu(hit.screenX, hit.screenY, options);
+  }
+
+  private interactWithWorldNode(node: WorldInteractableNode): void {
+    const now = Date.now();
+    this.lastEngineTickMs = now;
+    if (node.kind === 'verdant_dragon') {
+      this.examineNode(node);
+      return;
+    }
+
+    if (node.kind === 'radio_booth') {
+      this.hud.setActiveTab('radio');
+      this.radio.togglePlay();
+      this.hud.addGameMessage(
+        this.radio.isPlaying()
+          ? 'Tuned into the clock-synced Oakbridge Lofi Radio!'
+          : 'Paused the Oakbridge Lofi Radio.',
+        'normal',
+      );
+      return;
+    }
+
+    if (node.kind === 'bench') {
+      const seat = this.world.getBenchSeatTransform(node.id);
+      const events = this.engine.sitOnBench(node.id, now);
+      if (seat) {
+        const state = this.engine.getState();
+        state.position.x = seat.seatX;
+        state.position.z = seat.seatZ;
+        state.position.rotationY = seat.facingY;
+      }
+      this.processEngineEvents(events);
+      return;
+    }
+
+    if (node.kind === 'campfire') {
+      const fireId = node.id.replace(/^campfire:/, '');
+      const events = this.engine.interactWithFire(fireId, now);
+      this.processEngineEvents(events);
+      return;
+    }
+
+    const events = this.engine.interactWithNode(node.id, now);
+    this.processEngineEvents(events);
+  }
+
+  private examineNode(node: WorldInteractableNode): void {
+    this.hud.addGameMessage(node.examineText, 'normal');
+    if (node.kind === 'verdant_dragon') {
+      this.world.triggerCindermawBreath();
+      this.sound.playCindermawRoar();
+      this.lastCindermawRoarAt = Date.now();
+    }
+  }
+
+  private handleLightFireAction(): void {
+    this.sound.unlock();
+    const events = this.engine.startFiremaking(Date.now());
+    this.processEngineEvents(events);
+  }
+
+  private handleCookFromInventory(itemId: 'raw_lobster' | 'raw_swordfish'): void {
+    this.sound.unlock();
+    const events = this.engine.startCooking(undefined, itemId, Date.now());
+    this.processEngineEvents(events);
+  }
+
+  private handleSendChat(text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const state = this.engine.getState();
+    this.hud.addChatMessage(state.loadout.username, trimmed);
+    this.world.showOverheadChat(state.id, trimmed);
+    this.network?.sendChat(trimmed);
+  }
+
+  private processEngineEvents(events: EngineEvent[]): void {
+    if (events.length === 0) return;
+
+    let shouldPersist = false;
+    let shouldSyncFires = false;
+
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'xp_gained':
+          this.hud.pushXpDrop(ev.skill, ev.amount);
+          shouldPersist = true;
+          break;
+        case 'level_up':
+          this.hud.showLevelUp(ev.skill, ev.newLevel);
+          this.sound.playLevelUp();
+          this.hud.addGameMessage(
+            `Congratulations! You advanced a ${SKILL_BADGE_LABELS[ev.skill]} level! You are now level ${ev.newLevel}.`,
+            'success',
+          );
+          shouldPersist = true;
+          break;
+        case 'item_acquired':
+          this.sound.playSkillTick(ev.skill, true);
+          this.spawnSkillParticlesAtActionTarget(ev.skill);
+          shouldPersist = true;
+          break;
+        case 'item_consumed':
+          shouldPersist = true;
+          break;
+        case 'fire_lit':
+          this.sound.playFireLit();
+          this.world.spawnSkillEffect('firemaking', {
+            x: ev.fire.x,
+            y: this.world.getTerrainHeight(ev.fire.x, ev.fire.z),
+            z: ev.fire.z,
+          });
+          this.network?.sendLightFire(ev.fire.x, ev.fire.z);
+          shouldSyncFires = true;
+          shouldPersist = true;
+          break;
+        case 'fire_expired':
+          shouldSyncFires = true;
+          break;
+        case 'fish_cooked':
+          this.sound.playCookingSizzle();
+          this.spawnSkillParticlesAtActionTarget('cooking');
+          shouldPersist = true;
+          break;
+        case 'skill_sound_tick':
+          this.sound.playSkillTick(ev.skill, false);
+          this.spawnSkillParticlesAtActionTarget(ev.skill);
+          break;
+        case 'game_message': {
+          const tone =
+            ev.category === 'warning'
+              ? 'warning'
+              : ev.category === 'level_up'
+                ? 'success'
+                : 'normal';
+          this.hud.addGameMessage(ev.text, tone);
+          break;
+        }
+      }
+    }
+
+    if (shouldSyncFires) {
+      this.world.syncFires(this.engine.getFires());
+      this.engine.setNodes(this.world.getInteractableNodes());
+    }
+
+    this.hud.updatePlayerState(this.engine.getState());
+    if (shouldPersist) {
+      this.scheduleSave();
+    }
+  }
+
+  private spawnSkillParticlesAtActionTarget(skill: SkillId): void {
+    const state = this.engine.getState();
+    const targetId = state.activeAction.targetNodeId;
+    const node = targetId ? this.world.getNodeById(targetId) : undefined;
+    const pos = node ? node.position : state.position;
+    this.world.spawnSkillEffect(skill, pos);
+  }
+
+  private readonly tick = (frameTime: number): void => {
+    if (this.isDisposed) return;
+
+    const dtSec = Math.min(
+      0.1,
+      Math.max(0.001, (frameTime - this.lastFrameTime) / 1000),
+    );
+    this.lastFrameTime = frameTime;
+    this.elapsedSec += dtSec;
+
+    const now = Date.now();
+    this.lastEngineTickMs = now;
+
+    // WASD movement overrides click-to-walk smoothly
+    if (!this.creator.isOpen() && !this.authModal.isOpen()) {
+      const move = this.world.getMovementInput();
+      if (move.dx !== 0 || move.dz !== 0) {
+        const state = this.engine.getState();
+        const speed = 5.4;
+        const nextX = state.position.x + move.dx * speed * dtSec;
+        const nextZ = state.position.z + move.dz * speed * dtSec;
+        if (this.world.isWalkable(nextX, nextZ)) {
+          this.engine.stopAction(now);
+          state.position.x = nextX;
+          state.position.z = nextZ;
+          state.position.rotationY = Math.atan2(move.dx, move.dz);
+          state.activeAction = {
+            type: 'walking',
+            startedAt: now,
+            elapsedSkillMs: 0,
+          };
+        }
+      }
+    }
+
+    this.lastEngineTickMs = now;
+    const events = this.engine.step(dtSec * 1000, now);
+    this.processEngineEvents(events);
+
+    const state = this.engine.getState();
+    const clamped = this.world.clampToWalkable(state.position.x, state.position.z);
+    state.position.x = clamped.x;
+    state.position.z = clamped.z;
+    state.position.y = this.world.getTerrainHeight(clamped.x, clamped.z);
+
+    this.localAvatar.group.position.set(
+      state.position.x,
+      state.position.y,
+      state.position.z,
+    );
+    this.localAvatar.group.rotation.y = state.position.rotationY;
+
+    const actionType = state.activeAction.type as CharacterActionType;
+    this.localAvatar.updateAnimation(actionType, this.elapsedSec);
+
+    this.world.syncPlayerOverhead(state);
+
+    // Update remote players
+    for (const entry of this.remotePlayers.values()) {
+      const remoteAction = entry.presence.activeAction.type as CharacterActionType;
+      entry.avatar.updateAnimation(remoteAction, this.elapsedSec);
+      this.world.syncPlayerOverhead(entry.presence);
+    }
+
+    // Subtle Cindermaw proximity roar when walking close to the Embercrag overlook
+    const cindermawPos = this.world.getCindermawPosition();
+    const distToCindermaw = Math.hypot(
+      state.position.x - cindermawPos.x,
+      state.position.z - cindermawPos.z,
+    );
+    if (distToCindermaw < 11 && now - this.lastCindermawRoarAt > 18000) {
+      this.lastCindermawRoarAt = now;
+      this.world.triggerCindermawBreath();
+      this.sound.playCindermawRoar();
+    }
+
+    // Throttled multiplayer presence sync
+    if (this.network && now - this.lastNetworkSyncAt > 120) {
+      this.lastNetworkSyncAt = now;
+      this.network.sendStateUpdate(state.position, state.activeAction, state.loadout);
+    }
+
+    this.world.setCameraTarget(
+      state.position.x,
+      state.position.y,
+      state.position.z,
+      false,
+    );
+    this.minimap.update({
+      playerX: state.position.x,
+      playerZ: state.position.z,
+      cameraYaw: this.world.getCameraYaw(),
+      nodes: this.world.getInteractableNodes(),
+      remotePlayers: Array.from(this.remotePlayers.values()).map((r) => ({
+        x: r.presence.position.x,
+        z: r.presence.position.z,
+      })),
+      activeSkillLabel: state.activeAction.type,
+      isMuted: this.sound.isMuted(),
+    });
+    this.world.update(dtSec);
+    this.world.render();
+
+    this.rafId = window.requestAnimationFrame(this.tick);
+  };
+
+  private scheduleSave(): void {
+    if (this.saveTimer !== null) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.persistNow();
+    }, 350);
+  }
+
+  private persistNow(): void {
+    void this.repository.savePlayer(this.engine.getState());
+  }
+
+  private readonly handleBeforeUnload = (): void => {
+    this.persistNow();
+  };
+
+  public dispose(): void {
+    this.isDisposed = true;
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.afkHeartbeatId !== null) {
+      window.clearInterval(this.afkHeartbeatId);
+      this.afkHeartbeatId = null;
+    }
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    this.persistNow();
+    this.network?.disconnect();
+    for (const entry of this.remotePlayers.values()) {
+      entry.avatar.dispose();
+    }
+    this.remotePlayers.clear();
+    this.localAvatar?.dispose();
+    this.authModal?.destroy();
+    this.creator?.destroy();
+    this.minimap?.destroy();
+    this.hud?.destroy();
+    this.radio.dispose();
+    this.sound.dispose();
+    this.world?.dispose();
+  }
+}
