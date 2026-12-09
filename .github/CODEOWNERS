@@ -1,0 +1,11 @@
+# Default repository ownership
+* @SousaMatheus
+
+# Explicit governance, CI, and architecture ownership
+/.github/ @SousaMatheus
+/.husky/ @SousaMatheus
+/AGENTS.md @SousaMatheus
+/CLAUDE.md @SousaMatheus
+/.agents/ @SousaMatheus
+/docs/ @SousaMatheus
+/src/types/contracts.ts @SousaMatheus

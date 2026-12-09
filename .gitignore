@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build & coverage
+dist/
+coverage/
+
+# Local server runtime data
+server/data/*.json
+
+# Logs
+npm-debug.log*
+*.log
+
+# Editor & OS
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.local
+.env
+.env.*
+!.env.example
