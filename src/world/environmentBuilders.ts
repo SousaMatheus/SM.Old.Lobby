@@ -1,0 +1,1128 @@
+﻿import * as THREE from 'three';
+import type { WorldFire, WorldInteractableNode } from '../types/contracts';
+import { tagInteractable, type WorldMaterialPalette } from './materials';
+import {
+  BENCH_SEATS,
+  RIVER_OAK,
+  STATIC_WORLD_NODES,
+  WALKABLE_WATER_BRIDGES,
+} from './worldLayout';
+
+export interface AnimatedEnvironmentHandles {
+  root: THREE.Group;
+  groundMesh: THREE.Mesh;
+  update: (elapsedSec: number, deltaSec: number) => void;
+}
+
+interface CampfireVisual {
+  fire: WorldFire;
+  group: THREE.Group;
+  outerFlame: THREE.Mesh;
+  innerFlame: THREE.Mesh;
+  light: THREE.PointLight;
+  embers: Array<{ mesh: THREE.Mesh; phase: number; speed: number }>;
+}
+
+/**
+ * Builds the non-pixelated 3D Oakbridge + Lofi Lobby Hybrid environment:
+ * Castle Courtyard, Kitchen Cooking Range, Lofi Plaza Benches & Radio Booth,
+ * River Oak + Wooden Bridge + Fishing Pier + Fishing Spots, Yew Grove, and Runite Outcrop.
+ * Strictly ZERO animals/creatures here (Cindermaw is built separately as the sole creature).
+ */
+export function buildOakbridgeEnvironment(
+  palette: WorldMaterialPalette,
+): AnimatedEnvironmentHandles {
+  const root = new THREE.Group();
+  root.name = 'oakbridge-lofi-environment';
+
+  const swayCanopies: Array<{ group: THREE.Object3D; phase: number }> = [];
+  const wavingFlags: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+  const rippleRings: Array<{ mesh: THREE.Mesh; phase: number; baseScale: number }> = [];
+  const bubbles: Array<{ mesh: THREE.Mesh; phase: number; baseY: number }> = [];
+  const noteParticles: Array<{
+    mesh: THREE.Mesh;
+    phase: number;
+    origin: THREE.Vector3;
+  }> = [];
+  const equalizerBars: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+  const runiteVeins: THREE.Mesh[] = [];
+  let fountainJet: THREE.Mesh | null = null;
+  let riverSurface: THREE.Mesh | null = null;
+  let rangeEmberLight: THREE.PointLight | null = null;
+
+  // -------------------------------------------------------------------------
+  // 1. Ground Terrain (vertex-colored non-pixelated faceted Oakbridge grass)
+  // -------------------------------------------------------------------------
+  const groundGeo = new THREE.PlaneGeometry(84, 84, 42, 42);
+  groundGeo.rotateX(-Math.PI / 2);
+
+  const posAttr = groundGeo.attributes.position;
+  const colors = new Float32Array(posAttr.count * 3);
+  const cLight = new THREE.Color(0x63983f);
+  const cMid = new THREE.Color(0x528334);
+  const cDark = new THREE.Color(0x3f6b29);
+  const cRiverbed = new THREE.Color(0x284e57);
+  const cScorched = new THREE.Color(0x3a3234);
+  const tempColor = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i);
+    const vz = posAttr.getZ(i);
+
+    // Carve River Oak channel on the east side
+    if (vx > RIVER_OAK.minX && vx < RIVER_OAK.maxX) {
+      const distFromCenter = Math.abs(vx - (RIVER_OAK.minX + RIVER_OAK.maxX) * 0.5);
+      const halfWidth = (RIVER_OAK.maxX - RIVER_OAK.minX) * 0.5;
+      const depthFactor = Math.max(0, 1 - distFromCenter / halfWidth);
+      posAttr.setY(i, -1.25 * depthFactor);
+      tempColor.copy(cRiverbed);
+    } else if (vx < -11.5 && vz < -14.5) {
+      // Scorched earth around Cindermaw's volcanic crag
+      tempColor.copy(cScorched);
+    } else {
+      // Gentle rolling meadow outside the flat playable center
+      const dist = Math.hypot(vx, vz);
+      if (dist > 33) {
+        const edgeHill =
+          (dist - 33) * 0.25 + Math.sin(vx * 0.25) * 0.4 + Math.cos(vz * 0.25) * 0.4;
+        posAttr.setY(i, Math.max(0, edgeHill));
+      }
+      const noise = Math.sin(vx * 0.31) * Math.cos(vz * 0.27);
+      if (noise > 0.25) {
+        tempColor.copy(cLight);
+      } else if (noise < -0.25) {
+        tempColor.copy(cDark);
+      } else {
+        tempColor.copy(cMid);
+      }
+    }
+
+    colors[i * 3] = tempColor.r;
+    colors[i * 3 + 1] = tempColor.g;
+    colors[i * 3 + 2] = tempColor.b;
+  }
+
+  groundGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  groundGeo.computeVertexNormals();
+
+  const groundMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.02,
+    flatShading: true,
+  });
+
+  const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+  groundMesh.name = 'oakbridge-ground';
+  groundMesh.receiveShadow = true;
+  root.add(groundMesh);
+
+  // -------------------------------------------------------------------------
+  // 2. Oakbridge Dirt Paths & Courtyard Cobblestone Paving
+  // -------------------------------------------------------------------------
+  const addPathStrip = (
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    mat: THREE.Material,
+    rotY = 0,
+  ): void => {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), mat);
+    strip.position.set(x, 0.01, z);
+    strip.rotation.y = rotY;
+    strip.receiveShadow = true;
+    root.add(strip);
+  };
+
+  // Courtyard cobblestone plaza in front of Oakbridge Castle
+  addPathStrip(-11.8, 0, 12.2, 16.5, palette.cobblestone);
+  // Lofi Social Hangout Plaza central cobble pad
+  addPathStrip(0.2, 0.4, 11.4, 13.6, palette.cobblestone);
+  // Main East-West road from Castle Gate -> Lofi Plaza -> Wooden Bridge -> East Bank
+  addPathStrip(6.8, 0, 13.0, 3.6, palette.dirtPath);
+  addPathStrip(26.5, 0, 9.0, 3.4, palette.dirtPath);
+  // South footpath to Ancient Yew Grove
+  addPathStrip(1.5, 13.5, 3.2, 14.5, palette.dirtPath);
+  // North footpath to Runite Mining Outcrop
+  addPathStrip(4.5, -12.2, 3.2, 12.5, palette.dirtPath);
+  // Path to Cindermaw Overlook
+  addPathStrip(-7.5, -11.8, 3.0, 7.2, palette.dirtPath, -0.35);
+  // Path from plaza south-east to Fishing Pier
+  addPathStrip(8.5, 9.6, 8.2, 2.8, palette.dirtPath, 0.28);
+
+  // -------------------------------------------------------------------------
+  // 3. Oakbridge Castle Courtyard, Twin Towers, Fountain & Kitchen Range
+  // -------------------------------------------------------------------------
+  const castleGroup = new THREE.Group();
+  castleGroup.name = 'oakbridge-castle';
+
+  // Main keep facade wall
+  const keepWall = new THREE.Mesh(
+    new THREE.BoxGeometry(10.5, 8.2, 20.5),
+    palette.castleStone,
+  );
+  keepWall.position.set(-23.8, 4.1, 0);
+  keepWall.castShadow = true;
+  keepWall.receiveShadow = true;
+  castleGroup.add(keepWall);
+
+  // Gatehouse archway frame facing East (+X)
+  const gateLeft = new THREE.Mesh(
+    new THREE.BoxGeometry(2.6, 5.8, 2.6),
+    palette.castleStoneDark,
+  );
+  gateLeft.position.set(-18.6, 2.9, -2.5);
+  gateLeft.castShadow = true;
+  castleGroup.add(gateLeft);
+
+  const gateRight = gateLeft.clone();
+  gateRight.position.z = 2.5;
+  castleGroup.add(gateRight);
+
+  const gateLintel = new THREE.Mesh(
+    new THREE.BoxGeometry(2.8, 2.2, 7.8),
+    palette.castleStone,
+  );
+  gateLintel.position.set(-18.6, 6.6, 0);
+  gateLintel.castShadow = true;
+  castleGroup.add(gateLintel);
+
+  // Courtyard flanking battlement walls
+  for (const wz of [-8.8, 8.8]) {
+    const flankWall = new THREE.Mesh(
+      new THREE.BoxGeometry(6.8, 4.2, 1.15),
+      palette.castleStone,
+    );
+    flankWall.position.set(-14.2, 2.1, wz);
+    flankWall.castShadow = true;
+    flankWall.receiveShadow = true;
+    castleGroup.add(flankWall);
+
+    for (let wx = -16.8; wx <= -11.4; wx += 1.8) {
+      const wallMerlon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.75, 1.25),
+        palette.castleStoneDark,
+      );
+      wallMerlon.position.set(wx, 4.55, wz);
+      wallMerlon.castShadow = true;
+      castleGroup.add(wallMerlon);
+    }
+  }
+
+  // Gatehouse iron portcullis bars + torch sconces
+  for (let bz = -1.3; bz <= 1.3; bz += 0.52) {
+    const bar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, 4.4, 5),
+      palette.ironDark,
+    );
+    bar.position.set(-18.1, 2.8, bz);
+    castleGroup.add(bar);
+  }
+
+  for (const tz of [-2.5, 2.5]) {
+    const torch = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.24, 0),
+      palette.emberGlow,
+    );
+    torch.position.set(-17.1, 3.6, tz);
+    castleGroup.add(torch);
+  }
+
+  // Recessed dark oak castle doors
+  const castleDoor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.4, 4.4, 3.4),
+    palette.woodDark,
+  );
+  castleDoor.position.set(-18.5, 2.2, 0);
+  castleGroup.add(castleDoor);
+
+  // Battlement crenellations along keep roof
+  for (let z = -9.2; z <= 9.2; z += 2.3) {
+    const merlon = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 1.0, 1.2),
+      palette.castleStoneDark,
+    );
+    merlon.position.set(-18.8, 8.7, z);
+    merlon.castShadow = true;
+    castleGroup.add(merlon);
+  }
+
+  // Twin iconic cylindrical front towers with blue conical roofs & Oakbridge flags
+  for (const tz of [-7.5, 7.5]) {
+    const tower = new THREE.Group();
+    tower.position.set(-17.6, 0, tz);
+
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.45, 2.65, 10.6, 10),
+      palette.castleStone,
+    );
+    shaft.position.y = 5.3;
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    tower.add(shaft);
+
+    const trimRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.72, 2.72, 0.6, 10),
+      palette.castleStoneDark,
+    );
+    trimRing.position.y = 10.4;
+    tower.add(trimRing);
+
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(2.95, 3.8, 10),
+      palette.castleRoofBlue,
+    );
+    roof.position.y = 12.5;
+    roof.castShadow = true;
+    tower.add(roof);
+
+    // Flagpole + waving Oakbridge blue/gold banner
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, 2.8, 6),
+      palette.ironDark,
+    );
+    pole.position.y = 15.1;
+    tower.add(pole);
+
+    const flag = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.9, 0.95, 4, 1),
+      palette.bannerBlue,
+    );
+    flag.position.set(0.98, 15.9, 0);
+    tower.add(flag);
+    wavingFlags.push({ mesh: flag, phase: tz });
+
+    const emblem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.24, 0),
+      palette.bannerGold,
+    );
+    emblem.position.set(0, 16.55, 0);
+    tower.add(emblem);
+
+    castleGroup.add(tower);
+  }
+
+  // Courtyard Stone Fountain
+  const fountain = new THREE.Group();
+  fountain.position.set(-10.5, 0, 0);
+  const basinOuter = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.05, 2.2, 0.72, 10),
+    palette.castleStone,
+  );
+  basinOuter.position.y = 0.36;
+  basinOuter.castShadow = true;
+  basinOuter.receiveShadow = true;
+  fountain.add(basinOuter);
+
+  const basinWater = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.72, 1.72, 0.14, 10),
+    palette.waterLum,
+  );
+  basinWater.position.y = 0.68;
+  fountain.add(basinWater);
+
+  const fountainPillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32, 0.48, 1.65, 8),
+    palette.castleStoneDark,
+  );
+  fountainPillar.position.y = 1.1;
+  fountainPillar.castShadow = true;
+  fountain.add(fountainPillar);
+
+  fountainJet = new THREE.Mesh(
+    new THREE.ConeGeometry(0.42, 0.95, 7),
+    palette.waterRipple,
+  );
+  fountainJet.position.y = 2.15;
+  fountain.add(fountainJet);
+  castleGroup.add(fountain);
+
+  // Accessible Oakbridge Castle Kitchen Corner + Cooking Range
+  const cookingNode = STATIC_WORLD_NODES.find((n) => n.kind === 'cooking_range');
+  if (cookingNode) {
+    const kitchen = new THREE.Group();
+    kitchen.name = 'oakbridge-kitchen-corner';
+    kitchen.position.set(cookingNode.position.x, 0, cookingNode.position.z);
+
+    // Stone back wall & chimney alcove
+    const backWall = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 3.6, 1.1),
+      palette.castleStone,
+    );
+    backWall.position.set(-0.6, 1.8, 1.4);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+    kitchen.add(backWall);
+
+    const rangeBody = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 1.15, 1.5),
+      palette.castleStoneDark,
+    );
+    rangeBody.position.set(0, 0.58, 0);
+    rangeBody.castShadow = true;
+    rangeBody.receiveShadow = true;
+    kitchen.add(rangeBody);
+
+    // Iron grill grate & glowing embers inside hearth
+    const hearthEmbers = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 0.25, 0.95),
+      palette.emberGlow,
+    );
+    hearthEmbers.position.set(0, 1.15, -0.05);
+    kitchen.add(hearthEmbers);
+
+    const grate = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 0.08, 1.15),
+      palette.ironDark,
+    );
+    grate.position.set(0, 1.28, -0.05);
+    kitchen.add(grate);
+
+    // Copper simmering pot
+    const pot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.38, 0.32, 0.45, 8),
+      palette.ironDark,
+    );
+    pot.position.set(0.35, 1.52, -0.05);
+    pot.castShadow = true;
+    kitchen.add(pot);
+
+    // Stone chimney hood
+    const chimney = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 1.15, 2.8, 4),
+      palette.castleStoneDark,
+    );
+    chimney.rotation.y = Math.PI / 4;
+    chimney.position.set(0, 3.4, 0.45);
+    chimney.castShadow = true;
+    kitchen.add(chimney);
+
+    rangeEmberLight = new THREE.PointLight(0xff6b24, 1.9, 9, 1.7);
+    rangeEmberLight.position.set(0, 1.65, -0.4);
+    kitchen.add(rangeEmberLight);
+
+    tagInteractable(kitchen, cookingNode.id);
+    castleGroup.add(kitchen);
+  }
+
+  root.add(castleGroup);
+
+  // -------------------------------------------------------------------------
+  // 4. Lofi Social Hangout Plaza — Benches, Warm Lanterns & Town Radio Booth
+  // -------------------------------------------------------------------------
+  const plazaGroup = new THREE.Group();
+  plazaGroup.name = 'lofi-social-plaza';
+
+  // Cozy Wooden Benches
+  for (const benchNode of STATIC_WORLD_NODES.filter((n) => n.kind === 'bench')) {
+    const seatSpec = BENCH_SEATS.find((s) => s.nodeId === benchNode.id);
+    const bench = new THREE.Group();
+    bench.position.set(benchNode.position.x, 0, benchNode.position.z);
+    bench.rotation.y = seatSpec ? seatSpec.facingY : 0;
+
+    const seatPlank = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 0.14, 0.68),
+      palette.woodWarm,
+    );
+    seatPlank.position.y = 0.48;
+    seatPlank.castShadow = true;
+    seatPlank.receiveShadow = true;
+    bench.add(seatPlank);
+
+    const backrest = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 0.48, 0.12),
+      palette.woodWarm,
+    );
+    backrest.position.set(0, 0.84, -0.3);
+    backrest.rotation.x = -0.14;
+    backrest.castShadow = true;
+    bench.add(backrest);
+
+    for (const lx of [-1.02, 1.02]) {
+      const leg = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 0.48, 0.62),
+        palette.ironDark,
+      );
+      leg.position.set(lx, 0.24, 0);
+      leg.castShadow = true;
+      bench.add(leg);
+    }
+
+    tagInteractable(bench, benchNode.id);
+    plazaGroup.add(bench);
+  }
+
+  // Warm Medieval Street Lanterns around the plaza
+  const lanternCoords: Array<[number, number]> = [
+    [-4.8, -5.2],
+    [-4.8, 6.2],
+    [5.8, 5.8],
+    [10.2, -3.2],
+  ];
+  for (const [lx, lz] of lanternCoords) {
+    const lantern = new THREE.Group();
+    lantern.position.set(lx, 0, lz);
+
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.14, 3.2, 6),
+      palette.ironDark,
+    );
+    post.position.y = 1.6;
+    post.castShadow = true;
+    lantern.add(post);
+
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.1, 0.1), palette.ironDark);
+    arm.position.set(0.32, 3.05, 0);
+    lantern.add(arm);
+
+    const lampBox = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.26, 0),
+      palette.lanternGlow,
+    );
+    lampBox.position.set(0.62, 2.75, 0);
+    lantern.add(lampBox);
+
+    const light = new THREE.PointLight(0xffb85c, 1.4, 11, 1.8);
+    light.position.set(0.62, 2.75, 0);
+    lantern.add(light);
+
+    plazaGroup.add(lantern);
+  }
+
+  // Medieval-Lofi Town Radio / Music Booth
+  const radioNode = STATIC_WORLD_NODES.find((n) => n.kind === 'radio_booth');
+  if (radioNode) {
+    const booth = new THREE.Group();
+    booth.name = 'town-radio-booth';
+    booth.position.set(radioNode.position.x, 0, radioNode.position.z);
+
+    // Timber counter desk
+    const counter = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 1.15, 2.1),
+      palette.woodWarm,
+    );
+    counter.position.y = 0.58;
+    counter.castShadow = true;
+    counter.receiveShadow = true;
+    booth.add(counter);
+
+    // Four corner timber posts + medieval pitched roof
+    for (const px of [-1.1, 1.1]) {
+      for (const pz of [-0.9, 0.9]) {
+        const pillar = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, 2.55, 0.18),
+          palette.woodDark,
+        );
+        pillar.position.set(px, 1.35, pz);
+        pillar.castShadow = true;
+        booth.add(pillar);
+      }
+    }
+
+    const boothRoof = new THREE.Mesh(
+      new THREE.ConeGeometry(2.15, 1.25, 4),
+      palette.castleRoofBlue,
+    );
+    boothRoof.rotation.y = Math.PI / 4;
+    boothRoof.position.y = 3.25;
+    boothRoof.castShadow = true;
+    booth.add(boothRoof);
+
+    // Vinyl / Runic turntable & brass acoustic horn
+    const turntable = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.48, 0.12, 12),
+      palette.ironDark,
+    );
+    turntable.position.set(-0.35, 1.22, 0.1);
+    booth.add(turntable);
+
+    const horn = new THREE.Mesh(
+      new THREE.ConeGeometry(0.45, 0.85, 8, 1, true),
+      palette.bannerGold,
+    );
+    horn.position.set(0.55, 1.65, 0.1);
+    horn.rotation.z = -0.65;
+    booth.add(horn);
+
+    // Pulsing lofi equalizer crystals across the front fascia
+    for (let i = 0; i < 5; i++) {
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.45, 0.14),
+        palette.lanternGlow,
+      );
+      bar.position.set(-0.7 + i * 0.35, 1.38, 1.02);
+      booth.add(bar);
+      equalizerBars.push({ mesh: bar, phase: i * 0.9 });
+    }
+
+    // Animated rising musical note particles above the radio booth
+    for (let i = 0; i < 6; i++) {
+      const note = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.14, 0),
+        palette.noteParticle,
+      );
+      const origin = new THREE.Vector3(
+        radioNode.position.x + Math.cos(i * 1.1) * 0.8,
+        2.1,
+        radioNode.position.z + Math.sin(i * 1.1) * 0.8,
+      );
+      note.position.copy(origin);
+      root.add(note);
+      noteParticles.push({ mesh: note, phase: i * 1.05, origin });
+    }
+
+    const boothLight = new THREE.PointLight(0xffc966, 1.7, 10, 1.7);
+    boothLight.position.set(0, 2.35, 0.5);
+    booth.add(boothLight);
+
+    tagInteractable(booth, radioNode.id);
+    plazaGroup.add(booth);
+  }
+
+  root.add(plazaGroup);
+
+  // -------------------------------------------------------------------------
+  // 5. River Oak, Wooden Bridge, Fishing Pier & Infinite Fishing Spots
+  // -------------------------------------------------------------------------
+  const riverWidth = RIVER_OAK.maxX - RIVER_OAK.minX;
+  const riverCenterX = (RIVER_OAK.minX + RIVER_OAK.maxX) * 0.5;
+  const riverGeo = new THREE.PlaneGeometry(riverWidth, 84, 8, 36);
+  riverGeo.rotateX(-Math.PI / 2);
+  riverSurface = new THREE.Mesh(riverGeo, palette.waterLum);
+  riverSurface.name = 'river-lum-water';
+  riverSurface.position.set(riverCenterX, RIVER_OAK.waterY, 0);
+  riverSurface.receiveShadow = true;
+  root.add(riverSurface);
+
+  // Oakbridge Arched Wooden Bridge
+  const bridgeBox = WALKABLE_WATER_BRIDGES[0];
+  const bridgeGroup = new THREE.Group();
+  bridgeGroup.name = 'oakbridge-wooden-bridge';
+  const bridgeLen = bridgeBox.maxX - bridgeBox.minX;
+  const bridgeMidX = (bridgeBox.minX + bridgeBox.maxX) * 0.5;
+  const plankCount = 12;
+  for (let i = 0; i < plankCount; i++) {
+    const t = (i + 0.5) / plankCount;
+    const px = bridgeBox.minX + t * bridgeLen;
+    const archY = 0.1 + Math.sin(t * Math.PI) * 0.42;
+    const plank = new THREE.Mesh(
+      new THREE.BoxGeometry(bridgeLen / plankCount - 0.08, 0.22, 4.9),
+      i % 2 === 0 ? palette.woodWarm : palette.woodDark,
+    );
+    plank.position.set(px, archY, 0);
+    plank.castShadow = true;
+    plank.receiveShadow = true;
+    bridgeGroup.add(plank);
+  }
+  // Bridge side railings & support posts
+  for (const rz of [-2.35, 2.35]) {
+    const rail = new THREE.Mesh(
+      new THREE.BoxGeometry(bridgeLen, 0.16, 0.18),
+      palette.woodDark,
+    );
+    rail.position.set(bridgeMidX, 1.32, rz);
+    rail.castShadow = true;
+    bridgeGroup.add(rail);
+
+    for (let px = bridgeBox.minX + 0.6; px <= bridgeBox.maxX - 0.4; px += 2.4) {
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 1.5, 0.22),
+        palette.woodDark,
+      );
+      post.position.set(px, 0.68, rz);
+      post.castShadow = true;
+      bridgeGroup.add(post);
+    }
+  }
+  root.add(bridgeGroup);
+
+  // Wooden Fishing Pier jutting out over River Oak
+  const pierBox = WALKABLE_WATER_BRIDGES[1];
+  const pierGroup = new THREE.Group();
+  pierGroup.name = 'oakbridge-fishing-pier';
+  const pierW = pierBox.maxX - pierBox.minX;
+  const pierD = pierBox.maxZ - pierBox.minZ;
+  const pierDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(pierW, 0.22, pierD),
+    palette.woodWarm,
+  );
+  pierDeck.position.set(
+    (pierBox.minX + pierBox.maxX) * 0.5,
+    0.1,
+    (pierBox.minZ + pierBox.maxZ) * 0.5,
+  );
+  pierDeck.castShadow = true;
+  pierDeck.receiveShadow = true;
+  pierGroup.add(pierDeck);
+
+  // Pier wooden pilings in water
+  for (const px of [pierBox.minX + 0.4, pierBox.maxX - 0.3]) {
+    for (const pz of [pierBox.minZ + 0.4, pierBox.maxZ - 0.4]) {
+      const piling = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.2, 1.6, 6),
+        palette.woodDark,
+      );
+      piling.position.set(px, -0.35, pz);
+      pierGroup.add(piling);
+    }
+  }
+  root.add(pierGroup);
+
+  // Infinite Cage & Harpoon Fishing Spots (animated ripples & bubbles ONLY — zero fish animals!)
+  const fishingNodes = STATIC_WORLD_NODES.filter(
+    (n) => n.kind === 'fishing_spot_cage' || n.kind === 'fishing_spot_harpoon',
+  );
+  for (let i = 0; i < fishingNodes.length; i++) {
+    const fNode = fishingNodes[i];
+    const spotGroup = new THREE.Group();
+    spotGroup.position.set(fNode.position.x, RIVER_OAK.waterY + 0.05, fNode.position.z);
+
+    // Clickable invisible hit cylinder over water ripples
+    const hitDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.15, 0.45, 8),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    hitDisc.position.y = 0.2;
+    spotGroup.add(hitDisc);
+
+    // Two expanding concentric water ripple rings
+    for (let r = 0; r < 2; r++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.45, 0.62, 14),
+        palette.waterRipple,
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      spotGroup.add(ring);
+      rippleRings.push({ mesh: ring, phase: i * 1.3 + r * Math.PI, baseScale: 1 });
+    }
+
+    // Floating wooden cage buoy for Cage spots, or swirling foam crest for Harpoon spots
+    if (fNode.kind === 'fishing_spot_cage') {
+      const buoy = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.28, 0.26, 7),
+        palette.woodWarm,
+      );
+      buoy.position.y = 0.06;
+      spotGroup.add(buoy);
+    }
+
+    // Rising water bubbles
+    for (let b = 0; b < 3; b++) {
+      const bubble = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.11, 0),
+        palette.waterRipple,
+      );
+      bubble.position.set((b - 1) * 0.35, 0.05, (b % 2 === 0 ? 1 : -1) * 0.28);
+      spotGroup.add(bubble);
+      bubbles.push({ mesh: bubble, phase: i * 1.7 + b * 2.1, baseY: 0.04 });
+    }
+
+    tagInteractable(spotGroup, fNode.id);
+    root.add(spotGroup);
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. Ancient Yew Grove — Infinite Yew Trees with Wind Sway
+  // -------------------------------------------------------------------------
+  const yewNodes = STATIC_WORLD_NODES.filter((n) => n.kind === 'yew_tree');
+  for (let i = 0; i < yewNodes.length; i++) {
+    const node = yewNodes[i];
+    const tree = buildYewTree(palette, node, i);
+    tagInteractable(tree.group, node.id);
+    root.add(tree.group);
+    swayCanopies.push({ group: tree.canopy, phase: i * 1.4 });
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. Runite Mining Outcrop — Craggy Dark Rocks with Glowing Cyan Runite Veins
+  // -------------------------------------------------------------------------
+  const runiteNodes = STATIC_WORLD_NODES.filter((n) => n.kind === 'runite_rock');
+  for (let i = 0; i < runiteNodes.length; i++) {
+    const node = runiteNodes[i];
+    const rock = buildRuniteRock(palette, node, i);
+    tagInteractable(rock.group, node.id);
+    root.add(rock.group);
+    runiteVeins.push(...rock.veins);
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. Decorative Perimeter Pine/Oak Silhouettes & Low Fences (non-interactable framing)
+  // -------------------------------------------------------------------------
+  const borderCoords: Array<[number, number]> = [
+    [-26, 20],
+    [-19, 25],
+    [-11, 26],
+    [16, 28],
+    [29, 22],
+    [30, 1],
+    [29, -24],
+    [18, -28],
+    [-4, -28],
+  ];
+  for (let i = 0; i < borderCoords.length; i++) {
+    const [bx, bz] = borderCoords[i];
+    const deco = new THREE.Group();
+    deco.position.set(bx, 0, bz);
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.45, 2.2, 6),
+      palette.yewBark,
+    );
+    trunk.position.y = 1.1;
+    trunk.castShadow = true;
+    deco.add(trunk);
+
+    const crown = new THREE.Mesh(
+      new THREE.ConeGeometry(1.85, 3.6, 7),
+      i % 2 === 0 ? palette.grassDark : palette.yewLeavesDark,
+    );
+    crown.position.y = 3.6;
+    crown.castShadow = true;
+    deco.add(crown);
+    root.add(deco);
+  }
+
+  // -------------------------------------------------------------------------
+  // Per-frame environment animation update
+  // -------------------------------------------------------------------------
+  const update = (elapsedSec: number, _deltaSec: number): void => {
+    // Gentle wind sway on Yew tree canopies
+    for (const item of swayCanopies) {
+      item.group.rotation.z = Math.sin(elapsedSec * 1.15 + item.phase) * 0.035;
+      item.group.rotation.x = Math.cos(elapsedSec * 0.85 + item.phase) * 0.025;
+    }
+
+    // Castle banners waving
+    for (const flag of wavingFlags) {
+      flag.mesh.rotation.y = Math.sin(elapsedSec * 2.8 + flag.phase) * 0.22;
+    }
+
+    // Courtyard fountain water jet pulse
+    if (fountainJet) {
+      fountainJet.scale.y = 0.85 + Math.sin(elapsedSec * 6.5) * 0.2;
+      fountainJet.rotation.y = elapsedSec * 1.8;
+    }
+
+    // Cooking range hearth light flicker
+    if (rangeEmberLight) {
+      rangeEmberLight.intensity = 1.75 + Math.sin(elapsedSec * 11.0) * 0.28;
+    }
+
+    // River Oak subtle surface shimmer
+    if (riverSurface) {
+      riverSurface.position.y = RIVER_OAK.waterY + Math.sin(elapsedSec * 1.8) * 0.025;
+    }
+
+    // Fishing spot expanding ripples & rising bubbles
+    for (const r of rippleRings) {
+      const cycle = (((elapsedSec * 0.75 + r.phase) % 1) + 1) % 1;
+      const scale = r.baseScale * (0.55 + cycle * 1.35);
+      r.mesh.scale.set(scale, scale, 1);
+    }
+    for (const b of bubbles) {
+      const cycle = (((elapsedSec * 1.1 + b.phase) % 1) + 1) % 1;
+      b.mesh.position.y = b.baseY + cycle * 0.52;
+      const s = Math.sin(cycle * Math.PI);
+      b.mesh.scale.setScalar(0.4 + s * 0.85);
+    }
+
+    // Lofi Radio Booth pulsing equalizer & floating musical note particles
+    for (const eq of equalizerBars) {
+      const pulse = 0.4 + Math.abs(Math.sin(elapsedSec * 4.2 + eq.phase)) * 1.15;
+      eq.mesh.scale.y = pulse;
+    }
+    for (const n of noteParticles) {
+      const cycle = (((elapsedSec * 0.45 + n.phase) % 1) + 1) % 1;
+      n.mesh.position.set(
+        n.origin.x + Math.sin(elapsedSec * 2.0 + n.phase) * 0.35,
+        n.origin.y + cycle * 2.6,
+        n.origin.z + Math.cos(elapsedSec * 1.7 + n.phase) * 0.35,
+      );
+      n.mesh.rotation.y = elapsedSec * 2.4 + n.phase;
+      n.mesh.scale.setScalar(Math.sin(cycle * Math.PI) * 1.05 + 0.15);
+    }
+
+    // Subtle Runite ore crystalline shimmer
+    const pulseEmissive = 0.82 + Math.sin(elapsedSec * 2.6) * 0.22;
+    if (runiteVeins.length > 0) {
+      palette.runiteVein.emissiveIntensity = pulseEmissive;
+    }
+  };
+
+  return { root, groundMesh, update };
+}
+
+function buildYewTree(
+  palette: WorldMaterialPalette,
+  node: WorldInteractableNode,
+  seed: number,
+): { group: THREE.Group; canopy: THREE.Group } {
+  const group = new THREE.Group();
+  group.name = node.id;
+  group.position.set(node.position.x, 0, node.position.z);
+  group.rotation.y = seed * 1.2;
+
+  // Iconic gnarled twisted dark-bark Yew trunk & exposed roots
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.42, 0.72, 2.75, 7),
+    palette.yewBark,
+  );
+  trunk.position.y = 1.35;
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  group.add(trunk);
+
+  for (let r = 0; r < 4; r++) {
+    const angle = (r / 4) * Math.PI * 2 + 0.4;
+    const rootBranch = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.26, 1.15, 5),
+      palette.yewBark,
+    );
+    rootBranch.position.set(Math.cos(angle) * 0.65, 0.35, Math.sin(angle) * 0.65);
+    rootBranch.rotation.z = -Math.cos(angle) * 0.75;
+    rootBranch.rotation.x = Math.sin(angle) * 0.75;
+    group.add(rootBranch);
+  }
+
+  // Gnarled upper trunk limbs branching into the Yew canopy
+  for (let b = 0; b < 3; b++) {
+    const angle = (b / 3) * Math.PI * 2 + 0.5;
+    const limb = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.28, 1.45, 5),
+      palette.yewBark,
+    );
+    limb.position.set(Math.cos(angle) * 0.42, 2.45, Math.sin(angle) * 0.42);
+    limb.rotation.z = -Math.cos(angle) * 0.55;
+    limb.rotation.x = Math.sin(angle) * 0.55;
+    limb.castShadow = true;
+    group.add(limb);
+  }
+
+  // Layered OSRS olive-green low-poly canopy clusters
+  const canopy = new THREE.Group();
+  canopy.position.y = 2.65;
+  group.add(canopy);
+
+  const puffSpecs: Array<[number, number, number, number, boolean]> = [
+    [0, 1.05, 0, 1.95, false],
+    [-1.15, 0.45, 0.55, 1.35, true],
+    [1.15, 0.55, -0.45, 1.4, true],
+    [0.25, 0.5, 1.15, 1.25, false],
+    [-0.35, 0.65, -1.05, 1.3, true],
+    [0, 2.15, 0, 1.25, true],
+  ];
+  for (const [px, py, pz, radius, isLight] of puffSpecs) {
+    const puff = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(radius, 0),
+      isLight ? palette.yewLeavesLight : palette.yewLeavesDark,
+    );
+    puff.position.set(px, py, pz);
+    puff.scale.y = 0.78;
+    puff.castShadow = true;
+    puff.receiveShadow = true;
+    canopy.add(puff);
+  }
+
+  return { group, canopy };
+}
+
+function buildRuniteRock(
+  palette: WorldMaterialPalette,
+  node: WorldInteractableNode,
+  seed: number,
+): { group: THREE.Group; veins: THREE.Mesh[] } {
+  const group = new THREE.Group();
+  group.name = node.id;
+  group.position.set(node.position.x, 0, node.position.z);
+  group.rotation.y = seed * 1.5;
+
+  const boulder = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(1.35, 0),
+    palette.runiteRock,
+  );
+  boulder.position.y = 0.85;
+  boulder.scale.set(1.1, 0.85, 1.0);
+  boulder.castShadow = true;
+  boulder.receiveShadow = true;
+  group.add(boulder);
+
+  const sideRock = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.75, 0),
+    palette.runiteRock,
+  );
+  sideRock.position.set(0.82, 0.45, 0.45);
+  sideRock.castShadow = true;
+  group.add(sideRock);
+
+  const shardRock = new THREE.Mesh(
+    new THREE.ConeGeometry(0.68, 1.35, 5),
+    palette.runiteRock,
+  );
+  shardRock.position.set(-0.62, 0.58, -0.45);
+  shardRock.rotation.z = 0.32;
+  shardRock.castShadow = true;
+  group.add(shardRock);
+
+  const veins: THREE.Mesh[] = [];
+  const veinOffsets: Array<[number, number, number, number]> = [
+    [-0.45, 1.25, 0.78, 0.34],
+    [0.52, 1.18, -0.58, 0.32],
+    [0.12, 1.68, 0.15, 0.28],
+    [-0.82, 0.82, -0.42, 0.26],
+  ];
+  for (const [vx, vy, vz, radius] of veinOffsets) {
+    const vein = new THREE.Mesh(
+      new THREE.OctahedronGeometry(radius, 0),
+      palette.runiteVein,
+    );
+    vein.position.set(vx, vy, vz);
+    vein.rotation.set(vx, vy, vz);
+    group.add(vein);
+    veins.push(vein);
+  }
+
+  return { group, veins };
+}
+
+/**
+ * Manages dynamic 3D Firemaking campfires synchronized with WorldFire[].
+ * Every lit fire becomes a clickable 'campfire' node for Cooking.
+ */
+export class CampfireManager {
+  readonly root: THREE.Group;
+  private readonly palette: WorldMaterialPalette;
+  private readonly visuals = new Map<string, CampfireVisual>();
+
+  constructor(palette: WorldMaterialPalette) {
+    this.palette = palette;
+    this.root = new THREE.Group();
+    this.root.name = 'dynamic-campfires';
+  }
+
+  syncFires(fires: readonly WorldFire[]): void {
+    const activeIds = new Set(fires.map((f) => f.id));
+
+    // Remove expired/missing fires
+    for (const [id, visual] of this.visuals.entries()) {
+      if (!activeIds.has(id)) {
+        this.root.remove(visual.group);
+        this.visuals.delete(id);
+      }
+    }
+
+    // Add or update active fires
+    for (const fire of fires) {
+      const existing = this.visuals.get(fire.id);
+      if (existing) {
+        existing.fire = fire;
+        existing.group.position.set(fire.x, 0, fire.z);
+        continue;
+      }
+
+      const visual = this.createCampfireVisual(fire);
+      this.visuals.set(fire.id, visual);
+      this.root.add(visual.group);
+    }
+  }
+
+  getActiveFires(): WorldFire[] {
+    return Array.from(this.visuals.values()).map((v) => v.fire);
+  }
+
+  update(elapsedSec: number): void {
+    for (const visual of this.visuals.values()) {
+      const flicker = 0.88 + Math.sin(elapsedSec * 18 + visual.fire.x) * 0.16;
+      visual.outerFlame.scale.set(
+        0.92 + Math.cos(elapsedSec * 14) * 0.1,
+        flicker * 1.12,
+        0.92 + Math.sin(elapsedSec * 16) * 0.1,
+      );
+      visual.outerFlame.rotation.y = elapsedSec * 2.2;
+
+      visual.innerFlame.scale.set(
+        0.9 + Math.sin(elapsedSec * 21) * 0.12,
+        flicker,
+        0.9 + Math.cos(elapsedSec * 19) * 0.12,
+      );
+      visual.innerFlame.rotation.y = -elapsedSec * 3.1;
+
+      visual.light.intensity = 2.0 * flicker;
+
+      for (const ember of visual.embers) {
+        const t = (((elapsedSec * ember.speed + ember.phase) % 1) + 1) % 1;
+        ember.mesh.position.set(
+          Math.sin(elapsedSec * 3 + ember.phase * 5) * 0.28,
+          0.35 + t * 1.35,
+          Math.cos(elapsedSec * 2.6 + ember.phase * 4) * 0.28,
+        );
+        ember.mesh.scale.setScalar((1 - t) * 0.9 + 0.15);
+      }
+    }
+  }
+
+  private createCampfireVisual(fire: WorldFire): CampfireVisual {
+    const group = new THREE.Group();
+    group.name = `campfire-${fire.id}`;
+    group.position.set(fire.x, 0, fire.z);
+
+    // Crossed Yew logs
+    for (let i = 0; i < 3; i++) {
+      const log = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.12, 1.05, 6),
+        this.palette.yewBark,
+      );
+      log.rotation.z = Math.PI / 2;
+      log.rotation.y = (i / 3) * Math.PI;
+      log.position.y = 0.12;
+      log.castShadow = true;
+      group.add(log);
+    }
+
+    // Glowing coal bed
+    const coals = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.5, 0.12, 7),
+      this.palette.emberGlow,
+    );
+    coals.position.y = 0.08;
+    group.add(coals);
+
+    // Multi-layered low-poly OSRS flames
+    const outerFlame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.46, 1.05, 6),
+      this.palette.flameOuter,
+    );
+    outerFlame.position.y = 0.58;
+    group.add(outerFlame);
+
+    const innerFlame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.26, 0.72, 5),
+      this.palette.flameInner,
+    );
+    innerFlame.position.y = 0.48;
+    group.add(innerFlame);
+
+    // Rising ember particles
+    const embers: CampfireVisual['embers'] = [];
+    for (let i = 0; i < 5; i++) {
+      const ember = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.065, 0),
+        this.palette.flameInner,
+      );
+      group.add(ember);
+      embers.push({
+        mesh: ember,
+        phase: i * 0.23,
+        speed: 0.75 + (i % 3) * 0.22,
+      });
+    }
+
+    const light = new THREE.PointLight(0xff7b29, 2.0, 9.5, 1.8);
+    light.position.y = 0.9;
+    group.add(light);
+
+    tagInteractable(group, fire.id);
+
+    return { fire, group, outerFlame, innerFlame, light, embers };
+  }
+}

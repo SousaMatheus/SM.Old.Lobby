@@ -1,0 +1,204 @@
+﻿import { describe, expect, it } from 'vitest';
+import type { WorldFire } from '../../src/types/contracts';
+import {
+  BENCH_SEATS,
+  buildCindermawLairAndDragon,
+  buildOakbridgeEnvironment,
+  CampfireManager,
+  clampToWalkable,
+  createWorldMaterialPalette,
+  disposeMaterialPalette,
+  getBenchSeatTransform,
+  getInteractableNodes,
+  getTerrainHeight,
+  isWalkable,
+  PLAYER_SPAWN_POSITION,
+  STATIC_WORLD_NODES,
+  WORLD_BOUNDS,
+  WORLD_CREATURES,
+} from '../../src/world';
+
+const FORBIDDEN_ANIMALS = [
+  'cow',
+  'chicken',
+  'goblin',
+  'cat',
+  'capybara',
+  'duck',
+  'bird',
+  'sheep',
+  'dog',
+  'rat',
+  'spider',
+  'frog',
+];
+
+describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
+  it('registers all required OSRS + Lofi Lobby interactable node kinds', () => {
+    const kinds = new Set(STATIC_WORLD_NODES.map((n) => n.kind));
+
+    expect(kinds.has('yew_tree')).toBe(true);
+    expect(kinds.has('runite_rock')).toBe(true);
+    expect(kinds.has('fishing_spot_cage')).toBe(true);
+    expect(kinds.has('fishing_spot_harpoon')).toBe(true);
+    expect(kinds.has('cooking_range')).toBe(true);
+    expect(kinds.has('bench')).toBe(true);
+    expect(kinds.has('radio_booth')).toBe(true);
+    expect(kinds.has('verdant_dragon')).toBe(true);
+  });
+
+  it('marks every gathering and skilling station node as infinite: true', () => {
+    const skillNodeKinds = new Set([
+      'yew_tree',
+      'runite_rock',
+      'fishing_spot_cage',
+      'fishing_spot_harpoon',
+      'cooking_range',
+    ]);
+    const skillNodes = STATIC_WORLD_NODES.filter((n) => skillNodeKinds.has(n.kind));
+
+    expect(skillNodes.length).toBeGreaterThanOrEqual(10);
+    for (const node of skillNodes) {
+      expect(node.infinite, `Expected ${node.id} to be infinite`).toBe(true);
+    }
+  });
+
+  it('strictly enforces Cindermaw as the SOLE animal/creature in the entire world', () => {
+    expect(WORLD_CREATURES).toEqual(['cindermaw-dragon']);
+
+    const cindermawNodes = STATIC_WORLD_NODES.filter(
+      (n) => n.kind === 'verdant_dragon',
+    );
+    expect(cindermawNodes).toHaveLength(1);
+    expect(cindermawNodes[0].label).toContain('Cindermaw');
+    expect(cindermawNodes[0].label).toContain('level-83');
+
+    for (const node of STATIC_WORLD_NODES) {
+      const hay = `${node.id} ${node.label} ${node.examineText}`.toLowerCase();
+      for (const animal of FORBIDDEN_ANIMALS) {
+        expect(hay).not.toContain(animal);
+      }
+    }
+  });
+
+  it('provides valid bench seat transforms for every plaza bench', () => {
+    const benchNodes = STATIC_WORLD_NODES.filter((n) => n.kind === 'bench');
+    expect(benchNodes.length).toBe(BENCH_SEATS.length);
+
+    for (const bench of benchNodes) {
+      const seat = getBenchSeatTransform(bench.id);
+      expect(seat).not.toBeNull();
+      expect(seat?.nodeId).toBe(bench.id);
+    }
+  });
+
+  it('merges dynamic WorldFire campfires into interactable nodes and syncs 3D meshes', () => {
+    const now = Date.now();
+    const fires: WorldFire[] = [
+      {
+        id: 'fire-1',
+        x: 1.5,
+        z: 3.0,
+        litBy: 'Zezima',
+        createdAt: now,
+        expiresAt: now + 60_000,
+      },
+      {
+        id: 'fire-2',
+        x: -2.0,
+        z: 4.5,
+        litBy: 'Hans',
+        createdAt: now,
+        expiresAt: now + 60_000,
+      },
+    ];
+
+    const nodes = getInteractableNodes(fires);
+    const campfires = nodes.filter((n) => n.kind === 'campfire');
+    expect(campfires).toHaveLength(2);
+    expect(campfires[0].id).toBe('fire-1');
+    expect(campfires[0].examineText).toContain('Zezima');
+
+    const palette = createWorldMaterialPalette();
+    const manager = new CampfireManager(palette);
+    manager.syncFires(fires);
+    expect(manager.root.children).toHaveLength(2);
+    expect(manager.root.children[0].userData.nodeId).toBe('fire-1');
+
+    manager.update(1.25);
+
+    // Expire one fire and confirm removal
+    manager.syncFires([fires[0]]);
+    expect(manager.root.children).toHaveLength(1);
+    expect(manager.getActiveFires()).toHaveLength(1);
+
+    disposeMaterialPalette(palette);
+  });
+});
+
+describe('Walkability & Collision Bounds', () => {
+  it('allows walking on spawn, courtyard, plaza, wooden bridge, and fishing pier', () => {
+    expect(isWalkable(PLAYER_SPAWN_POSITION.x, PLAYER_SPAWN_POSITION.z)).toBe(true);
+    expect(isWalkable(-7.5, 0)).toBe(true); // Castle courtyard
+    expect(isWalkable(2.0, 1.0)).toBe(true); // Lofi plaza
+    expect(isWalkable(17.5, 0)).toBe(true); // Oakbridge wooden bridge over River Oak
+    expect(isWalkable(14.5, 10.0)).toBe(true); // Wooden fishing pier
+    expect(getTerrainHeight(17.5, 0)).toBeGreaterThan(0.3); // Arched bridge elevation
+  });
+
+  it('blocks River Oak open water, castle keep, Cindermaw crag lair, trees, rocks, and out-of-bounds', () => {
+    expect(isWalkable(17.5, -10)).toBe(false); // River Oak water north of bridge
+    expect(isWalkable(17.5, 20)).toBe(false); // River Oak water south of pier
+    expect(isWalkable(-23, 0)).toBe(false); // Inside Oakbridge Castle Keep
+    expect(isWalkable(-17.6, -7.5)).toBe(false); // Inside North Castle Tower
+    expect(isWalkable(-10.5, 0)).toBe(false); // Inside Courtyard Fountain
+    expect(isWalkable(-19, -22)).toBe(false); // Inside Cindermaw's volcanic crag lair
+    expect(isWalkable(-3.2, 17.2)).toBe(false); // Inside Yew tree trunk
+    expect(isWalkable(3.2, -18.2)).toBe(false); // Inside Runite rock
+    expect(isWalkable(WORLD_BOUNDS.maxX + 5, 0)).toBe(false); // Out of bounds
+    expect(isWalkable(0, WORLD_BOUNDS.minZ - 5)).toBe(false); // Out of bounds
+  });
+
+  it('clamps unwalkable destinations to the nearest walkable point', () => {
+    const clamped = clampToWalkable(-10.5, 0);
+    expect(isWalkable(clamped.x, clamped.z)).toBe(true);
+
+    const clampedOut = clampToWalkable(999, -999);
+    expect(isWalkable(clampedOut.x, clampedOut.z)).toBe(true);
+  });
+});
+
+describe('Procedural 3D Environment & Cindermaw Dragon Rig', () => {
+  it('constructs Oakbridge environment and Cindermaw rig with zero non-Cindermaw animals and animates cleanly', () => {
+    const palette = createWorldMaterialPalette();
+    const env = buildOakbridgeEnvironment(palette);
+    const cindermaw = buildCindermawLairAndDragon(palette, 'cindermaw-dragon', {
+      x: -19,
+      y: 2.6,
+      z: -22,
+    });
+
+    // Verify scene graph contains zero forbidden animal names
+    const allNames: string[] = [];
+    env.root.traverse((obj) => {
+      if (obj.name) allNames.push(obj.name.toLowerCase());
+    });
+    for (const name of allNames) {
+      for (const animal of FORBIDDEN_ANIMALS) {
+        expect(name).not.toContain(animal);
+      }
+    }
+
+    // Verify Cindermaw animations update smoothly
+    const initialWingZ = cindermaw.leftWingPivot.rotation.z;
+    cindermaw.triggerBreathBurst();
+    cindermaw.update(1.4, 0.016);
+    env.update(1.4, 0.016);
+
+    expect(cindermaw.leftWingPivot.rotation.z).not.toBe(initialWingZ);
+    expect(cindermaw.breathLight.intensity).toBeGreaterThan(0);
+    expect(cindermaw.dragonGroup.userData.nodeId).toBe('cindermaw-dragon');
+
+    disposeMaterialPalette(palette);
+  });
+});

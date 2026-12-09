@@ -1,0 +1,505 @@
+﻿import * as THREE from 'three';
+import type {
+  PlayerState,
+  SkillId,
+  WorldFire,
+  WorldInteractableNode,
+} from '../types/contracts';
+import { SkillParticleSystem } from './skillParticles';
+import { buildCindermawLairAndDragon, type CindermawRig } from './cindermawBuilder';
+import {
+  buildOakbridgeEnvironment,
+  CampfireManager,
+  type AnimatedEnvironmentHandles,
+} from './environmentBuilders';
+import {
+  createWorldMaterialPalette,
+  disposeMaterialPalette,
+  type WorldMaterialPalette,
+} from './materials';
+import { OSRSCameraController } from './osrsCameraController';
+import { OverheadOverlayManager } from './overheadOverlay';
+import {
+  clampToWalkable,
+  getBenchSeatTransform,
+  getInteractableNodes,
+  getTerrainHeight,
+  isWalkable,
+  PLAYER_SPAWN_POSITION,
+  STATIC_WORLD_NODES,
+  type BenchSeatTransform,
+} from './worldLayout';
+
+export interface WorldRaycastHit {
+  node: WorldInteractableNode | null;
+  groundPoint: { x: number; z: number } | null;
+  screenX: number;
+  screenY: number;
+}
+
+export interface OakbridgeLobbyWorldCallbacks {
+  onHoverChange?: (hit: WorldRaycastHit) => void;
+  onLeftClick?: (hit: WorldRaycastHit) => void;
+  onRightClick?: (hit: WorldRaycastHit) => void;
+}
+
+interface ClickMarkerEffect {
+  group: THREE.Group;
+  age: number;
+  maxAge: number;
+}
+
+/**
+ * Non-pixelated 3D Oakbridge + Lofi Lobby Hybrid World orchestrator.
+ * Manages Three.js scene, lighting, Oakbridge Castle, Lofi Plaza, River Oak,
+ * Yew Grove, Runite Outcrop, dynamic Firemaking campfires, Cindermaw (sole creature),
+ * OSRS orbit camera, raycasting, ground click markers, and overhead nametags/chat.
+ */
+export class OakbridgeLobbyWorld {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly renderer: THREE.WebGLRenderer;
+
+  private readonly container: HTMLElement;
+  private readonly palette: WorldMaterialPalette;
+  private readonly environment: AnimatedEnvironmentHandles;
+  private readonly cindermawRig: CindermawRig;
+  private readonly campfires: CampfireManager;
+  private readonly cameraController: OSRSCameraController;
+  private readonly overheadOverlay: OverheadOverlayManager;
+  private readonly skillParticles = new SkillParticleSystem();
+
+  private readonly playersGroup = new THREE.Group();
+  private readonly markersGroup = new THREE.Group();
+  private readonly remotePlayerObjects = new Map<string, THREE.Object3D>();
+  private localPlayerObject: THREE.Object3D | null = null;
+
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly clickMarkers: ClickMarkerEffect[] = [];
+
+  private callbacks: OakbridgeLobbyWorldCallbacks;
+  private elapsedSec = 0;
+  private lastHoverNodeId: string | null = null;
+
+  constructor(container: HTMLElement, callbacks: OakbridgeLobbyWorldCallbacks = {}) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    if (getComputedStyle(container).position === 'static') {
+      container.style.position = 'relative';
+    }
+
+    const width = Math.max(container.clientWidth || window.innerWidth, 1);
+    const height = Math.max(container.clientHeight || window.innerHeight, 1);
+
+    // 1. Scene & warm Oakbridge sky atmosphere
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x8bc1e3);
+    this.scene.fog = new THREE.Fog(0x9ecbe6, 46, 108);
+
+    // 2. Perspective Camera & Non-Pixelated Antialiased WebGLRenderer
+    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 180);
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(width, height);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    // 3. Warm Oakbridge Daylight + Hemisphere Sky/Grass Bounce Lighting
+    const hemiLight = new THREE.HemisphereLight(0xcbe8ff, 0x4c6e32, 0.9);
+    hemiLight.position.set(0, 35, 0);
+    this.scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.55);
+    sunLight.position.set(26, 38, 22);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.camera.near = 5;
+    sunLight.shadow.camera.far = 110;
+    const shadowBound = 38;
+    sunLight.shadow.camera.left = -shadowBound;
+    sunLight.shadow.camera.right = shadowBound;
+    sunLight.shadow.camera.top = shadowBound;
+    sunLight.shadow.camera.bottom = -shadowBound;
+    sunLight.shadow.bias = -0.0005;
+    this.scene.add(sunLight);
+
+    // 4. Build World Geometry
+    this.palette = createWorldMaterialPalette();
+    this.environment = buildOakbridgeEnvironment(this.palette);
+    this.scene.add(this.environment.root);
+
+    // Build Cindermaw (the SOLE animal/creature in the entire world)
+    const cindermawNode = STATIC_WORLD_NODES.find((n) => n.kind === 'verdant_dragon');
+    const cindermawPos = cindermawNode
+      ? cindermawNode.position
+      : { x: -19, y: 2.6, z: -22 };
+    this.cindermawRig = buildCindermawLairAndDragon(
+      this.palette,
+      cindermawNode?.id ?? 'cindermaw-dragon',
+      cindermawPos,
+    );
+    this.scene.add(this.cindermawRig.root);
+
+    // Dynamic Firemaking Campfires
+    this.campfires = new CampfireManager(this.palette);
+    this.scene.add(this.campfires.root);
+
+    // Player avatars & click markers groups
+    this.playersGroup.name = 'world-players';
+    this.markersGroup.name = 'click-markers';
+    this.scene.add(this.playersGroup, this.markersGroup, this.skillParticles.root);
+
+    // 5. Camera Controller & Overhead Nametags/Chat Overlay
+    this.cameraController = new OSRSCameraController(
+      this.camera,
+      this.renderer.domElement,
+      {
+        initialYaw: -Math.PI * 0.22,
+        initialPitch: 0.56,
+        initialDistance: 17.5,
+      },
+    );
+    this.cameraController.snapToTarget(
+      PLAYER_SPAWN_POSITION.x,
+      PLAYER_SPAWN_POSITION.y,
+      PLAYER_SPAWN_POSITION.z,
+    );
+
+    this.overheadOverlay = new OverheadOverlayManager(this.container);
+
+    this.bindInputEvents();
+  }
+
+  setCallbacks(callbacks: OakbridgeLobbyWorldCallbacks): void {
+    this.callbacks = callbacks;
+  }
+
+  setLocalPlayerObject(object: THREE.Object3D): void {
+    if (this.localPlayerObject) {
+      this.playersGroup.remove(this.localPlayerObject);
+    }
+    this.localPlayerObject = object;
+    this.playersGroup.add(object);
+  }
+
+  setRemotePlayerObject(playerId: string, object: THREE.Object3D): void {
+    const existing = this.remotePlayerObjects.get(playerId);
+    if (existing) {
+      this.playersGroup.remove(existing);
+    }
+    this.remotePlayerObjects.set(playerId, object);
+    this.playersGroup.add(object);
+  }
+
+  removeRemotePlayerObject(playerId: string): void {
+    const existing = this.remotePlayerObjects.get(playerId);
+    if (existing) {
+      this.playersGroup.remove(existing);
+      this.remotePlayerObjects.delete(playerId);
+    }
+    this.overheadOverlay.removePlayer(playerId);
+  }
+
+  syncPlayerOverhead(
+    player: Pick<
+      PlayerState,
+      'id' | 'combatLevel' | 'loadout' | 'position' | 'activeAction'
+    >,
+  ): void {
+    this.overheadOverlay.upsertPlayer({
+      id: player.id,
+      username: player.loadout.username,
+      combatLevel: player.combatLevel,
+      position: player.position,
+      activeActionType: player.activeAction.type,
+    });
+  }
+
+  showOverheadChat(playerId: string, message: string, durationMs = 5500): void {
+    this.overheadOverlay.showChatMessage(playerId, message, durationMs);
+  }
+
+  removePlayerOverhead(playerId: string): void {
+    this.overheadOverlay.removePlayer(playerId);
+  }
+
+  setCameraTarget(x: number, y: number, z: number, snap = false): void {
+    if (snap) {
+      this.cameraController.snapToTarget(x, y, z);
+    } else {
+      this.cameraController.setTarget(x, y, z);
+    }
+  }
+
+  getMovementInput(): { dx: number; dz: number } {
+    return this.cameraController.getMovementInput();
+  }
+
+  syncFires(fires: readonly WorldFire[]): void {
+    this.campfires.syncFires(fires);
+  }
+
+  getInteractableNodes(): WorldInteractableNode[] {
+    return getInteractableNodes(this.campfires.getActiveFires());
+  }
+
+  getNodeById(nodeId: string): WorldInteractableNode | null {
+    return this.getInteractableNodes().find((n) => n.id === nodeId) ?? null;
+  }
+
+  isWalkable(x: number, z: number): boolean {
+    return isWalkable(x, z);
+  }
+
+  clampToWalkable(x: number, z: number): { x: number; z: number } {
+    return clampToWalkable(x, z);
+  }
+
+  getTerrainHeight(x: number, z: number): number {
+    return getTerrainHeight(x, z);
+  }
+
+  getBenchSeatTransform(nodeId: string): BenchSeatTransform | null {
+    return getBenchSeatTransform(nodeId);
+  }
+
+  getCindermawPosition(): { x: number; y: number; z: number } {
+    const cindermaw = STATIC_WORLD_NODES.find((n) => n.kind === 'verdant_dragon');
+    return cindermaw ? { ...cindermaw.position } : { x: -19, y: 2.6, z: -22 };
+  }
+
+  triggerCindermawBreath(): void {
+    this.cindermawRig.triggerBreathBurst();
+  }
+
+  /**
+   * Renders a classic OSRS ground click indicator:
+   * - Yellow X/ring when clicking ground to walk
+   * - Red X/ring when clicking an interactable node
+   */
+  spawnClickMarker(x: number, z: number, kind: 'walk' | 'interact'): void {
+    const color = kind === 'interact' ? 0xff3b30 : 0xffe600;
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+    });
+
+    const group = new THREE.Group();
+    const y = getTerrainHeight(x, z) + 0.08;
+    group.position.set(x, y, z);
+
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.34, 16), mat);
+    ring.rotation.x = -Math.PI / 2;
+    group.add(ring);
+
+    const bar1 = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.1), mat);
+    bar1.rotation.x = -Math.PI / 2;
+    bar1.rotation.z = Math.PI / 4;
+    group.add(bar1);
+
+    const bar2 = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.1), mat);
+    bar2.rotation.x = -Math.PI / 2;
+    bar2.rotation.z = -Math.PI / 4;
+    group.add(bar2);
+
+    this.markersGroup.add(group);
+    this.clickMarkers.push({ group, age: 0, maxAge: 0.45 });
+  }
+
+  /**
+   * Raycasts from client screen coordinates against interactable 3D nodes and ground.
+   */
+  raycastAtClientPoint(clientX: number, clientY: number): WorldRaycastHit {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const screenX = clientX - rect.left;
+    const screenY = clientY - rect.top;
+
+    this.pointerNdc.x = (screenX / Math.max(rect.width, 1)) * 2 - 1;
+    this.pointerNdc.y = -(screenY / Math.max(rect.height, 1)) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    // 1. Check interactable nodes (environment landmarks, campfires, Cindermaw)
+    const interactTargets: THREE.Object3D[] = [
+      this.environment.root,
+      this.cindermawRig.root,
+      this.campfires.root,
+    ];
+    const hits = this.raycaster.intersectObjects(interactTargets, true);
+
+    let matchedNode: WorldInteractableNode | null = null;
+    for (const hit of hits) {
+      const nodeId = this.findNodeIdUpwards(hit.object);
+      if (nodeId) {
+        matchedNode = this.getNodeById(nodeId);
+        if (matchedNode) break;
+      }
+    }
+
+    // 2. Intersect ground plane for walk destination
+    let groundPoint: { x: number; z: number } | null = null;
+    const planeHit = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, planeHit)) {
+      groundPoint = { x: planeHit.x, z: planeHit.z };
+    }
+
+    return {
+      node: matchedNode,
+      groundPoint,
+      screenX,
+      screenY,
+    };
+  }
+
+  update(deltaSec: number): void {
+    const dt = Math.min(deltaSec, 0.1);
+    this.elapsedSec += dt;
+
+    this.environment.update(this.elapsedSec, dt);
+    this.cindermawRig.update(this.elapsedSec, dt);
+    this.campfires.update(this.elapsedSec);
+    this.skillParticles.update(dt);
+    this.cameraController.update(dt);
+
+    // Animate & clean up click markers
+    for (let i = this.clickMarkers.length - 1; i >= 0; i--) {
+      const marker = this.clickMarkers[i];
+      marker.age += dt;
+      if (marker.age >= marker.maxAge) {
+        this.markersGroup.remove(marker.group);
+        marker.group.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.geometry.dispose();
+            if (child.material instanceof THREE.Material) {
+              child.material.dispose();
+            }
+          }
+        });
+        this.clickMarkers.splice(i, 1);
+        continue;
+      }
+      const progress = marker.age / marker.maxAge;
+      marker.group.scale.setScalar(0.65 + progress * 0.95);
+      marker.group.traverse((child) => {
+        if (
+          child instanceof THREE.Mesh &&
+          child.material instanceof THREE.MeshBasicMaterial
+        ) {
+          child.material.opacity = 1 - progress;
+        }
+      });
+    }
+
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.overheadOverlay.update(this.camera, width, height);
+  }
+
+  getCameraYaw(): number {
+    return this.cameraController.getYaw();
+  }
+
+  snapCameraNorth(): void {
+    this.cameraController.snapNorth();
+  }
+
+  spawnSkillEffect(
+    skill: SkillId,
+    position: { x: number; y?: number; z: number },
+  ): void {
+    this.skillParticles.spawn(skill, position);
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  resize(): void {
+    const width = Math.max(this.container.clientWidth || window.innerWidth, 1);
+    const height = Math.max(this.container.clientHeight || window.innerHeight, 1);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  }
+
+  dispose(): void {
+    this.unbindInputEvents();
+    this.cameraController.dispose();
+    this.overheadOverlay.dispose();
+    this.skillParticles.dispose();
+    disposeMaterialPalette(this.palette);
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+
+  private findNodeIdUpwards(object: THREE.Object3D | null): string | null {
+    let curr: THREE.Object3D | null = object;
+    while (curr) {
+      if (typeof curr.userData.nodeId === 'string') {
+        return curr.userData.nodeId;
+      }
+      curr = curr.parent;
+    }
+    return null;
+  }
+
+  private readonly onPointerMove = (event: MouseEvent): void => {
+    const hit = this.raycastAtClientPoint(event.clientX, event.clientY);
+    const currentId = hit.node?.id ?? null;
+    this.renderer.domElement.style.cursor = hit.node ? 'pointer' : 'default';
+    if (currentId !== this.lastHoverNodeId || hit.node !== null) {
+      this.lastHoverNodeId = currentId;
+      this.callbacks.onHoverChange?.(hit);
+    }
+  };
+
+  private readonly onMouseUp = (event: MouseEvent): void => {
+    if (event.button !== 0 || event.altKey) return;
+    const hit = this.raycastAtClientPoint(event.clientX, event.clientY);
+    if (hit.node) {
+      this.spawnClickMarker(hit.node.position.x, hit.node.position.z, 'interact');
+    } else if (hit.groundPoint) {
+      this.spawnClickMarker(hit.groundPoint.x, hit.groundPoint.z, 'walk');
+    }
+    this.callbacks.onLeftClick?.(hit);
+  };
+
+  private readonly onContextMenu = (event: MouseEvent): void => {
+    event.preventDefault();
+    const hit = this.raycastAtClientPoint(event.clientX, event.clientY);
+    this.callbacks.onRightClick?.(hit);
+  };
+
+  private readonly onWindowResize = (): void => {
+    this.resize();
+  };
+
+  private bindInputEvents(): void {
+    this.renderer.domElement.addEventListener('mousemove', this.onPointerMove);
+    this.renderer.domElement.addEventListener('mouseup', this.onMouseUp);
+    this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('resize', this.onWindowResize);
+  }
+
+  private unbindInputEvents(): void {
+    this.renderer.domElement.removeEventListener('mousemove', this.onPointerMove);
+    this.renderer.domElement.removeEventListener('mouseup', this.onMouseUp);
+    this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('resize', this.onWindowResize);
+  }
+}
