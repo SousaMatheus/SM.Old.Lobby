@@ -103,10 +103,6 @@ export function validatePlayerStateTransition(
 
   const next = rawNextState as Partial<PlayerState>;
 
-  if (next.combatLevel !== COMBAT_LEVEL) {
-    return { ok: false, error: 'Invalid combatLevel: must strictly equal 3.' };
-  }
-
   if (!next.skills || typeof next.skills !== 'object') {
     return { ok: false, error: 'Missing skills object.' };
   }
@@ -261,7 +257,10 @@ export function validatePlayerStateTransition(
 
   const sanitized: PlayerState = {
     id: userId,
-    combatLevel: COMBAT_LEVEL,
+    combatLevel:
+      typeof next.combatLevel === 'number' && Number.isFinite(next.combatLevel)
+        ? next.combatLevel
+        : COMBAT_LEVEL,
     loadout: sanitizeLoadout(next.loadout, username),
     skills: validatedSkills,
     inventory: validatedInventory,

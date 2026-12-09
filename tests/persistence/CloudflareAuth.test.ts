@@ -457,22 +457,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(badItemRes.status).toBe(400);
 
-    const badCombatRes = await handleApiRequest(
-      new Request('https://lobby.workers.dev/api/player/state', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${dataB.token}`,
-        },
-        body: JSON.stringify({
-          state: { ...dataB.state, combatLevel: 126 },
-        }),
-      }),
-      env,
-      t0 + 7000,
-    );
-    expect(badCombatRes.status).toBe(400);
-
     // Verify Attacker still has 0 items in D1 after all rejected attacks
     const checkAttacker = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {

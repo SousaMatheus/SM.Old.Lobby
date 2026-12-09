@@ -285,5 +285,51 @@ describe('CloudflarePlayerRepository', () => {
       await expect(repo.logout()).resolves.toBeUndefined();
       expect(repo.isAuthenticated()).toBe(false);
     });
+
+    it('retries savePlayer on transient 503/network failures and succeeds when recovered', async () => {
+      const state = createPlayerWithItems();
+      let putAttempts = 0;
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/login')) {
+          return new Response(
+            JSON.stringify({
+              user: { id: 'user-1', username: 'OakSkiller' },
+              token: 'tok-retry',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/api/player/state') && init?.method === 'PUT') {
+          putAttempts += 1;
+          if (putAttempts === 1) {
+            throw new Error('Network offline');
+          }
+          if (putAttempts === 2) {
+            return new Response(JSON.stringify({ error: 'Service unavailable' }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response('{}', { status: 404 });
+      });
+
+      const repo = new CloudflarePlayerRepository({
+        localRepo: createLocalRepo(),
+        apiBaseUrl: 'https://api.test',
+        maxSaveRetries: 2,
+        retryDelayMs: 1,
+      });
+      await repo.login('OakSkiller', 'secret123');
+
+      await expect(repo.savePlayer(state)).resolves.toBeUndefined();
+      expect(putAttempts).toBe(3);
+    });
   });
 });
