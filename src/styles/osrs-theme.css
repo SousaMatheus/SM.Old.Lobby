@@ -1,0 +1,1321 @@
+:root {
+  --osrs-stone-darkest: #1b1712;
+  --osrs-stone-dark: #2c261f;
+  --osrs-stone-panel: #3e3529;
+  --osrs-stone-panel-hover: #4c4133;
+  --osrs-stone-border: #5a4e3e;
+  --osrs-stone-border-light: #766752;
+  --osrs-stone-border-dark: #1d1914;
+  --osrs-parchment: #d6c59c;
+  --osrs-parchment-dark: #b39f72;
+  --osrs-gold: #ff981f;
+  --osrs-gold-soft: #f5b942;
+  --osrs-yellow: #ffff00;
+  --osrs-green: #00ff00;
+  --osrs-cyan: #00ffff;
+  --osrs-red: #ff3b30;
+  --osrs-text: #f3ead8;
+  --osrs-text-muted: #c2b59b;
+  --osrs-shadow: 0 8px 28px rgba(0, 0, 0, 0.58);
+  --osrs-font-ui:
+    'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --osrs-font-display: Georgia, 'Times New Roman', serif;
+  --osrs-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #16130f;
+  color: var(--osrs-text);
+  font-family: var(--osrs-font-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#app {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  user-select: none;
+}
+
+#canvas-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+#canvas-host canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+#ui-root,
+.osrs-hud-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+/* Buttons & Inputs */
+.osrs-btn {
+  cursor: pointer;
+  pointer-events: auto;
+  font-family: var(--osrs-font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--osrs-text);
+  background: linear-gradient(180deg, #5a4d3c 0%, #3d3327 100%);
+  border: 1px solid var(--osrs-stone-border-light);
+  border-radius: 4px;
+  padding: 6px 12px;
+  text-shadow: 1px 1px 1px #000;
+  transition:
+    filter 0.12s ease,
+    transform 0.08s ease;
+}
+
+.osrs-btn:hover {
+  filter: brightness(1.14);
+}
+
+.osrs-btn:active {
+  transform: translateY(1px);
+}
+
+.osrs-btn-primary {
+  background: linear-gradient(180deg, #e0891c 0%, #9b5608 100%);
+  border-color: #f5b942;
+  color: #fff9ec;
+}
+
+.osrs-btn-small {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.osrs-input,
+.osrs-select,
+.osrs-chat-input {
+  pointer-events: auto;
+  user-select: text;
+  font-family: var(--osrs-font-ui);
+  font-size: 13px;
+  color: var(--osrs-text);
+  background: #231d16;
+  border: 1px solid #6b5e4c;
+  border-radius: 4px;
+  padding: 7px 10px;
+  outline: none;
+}
+
+.osrs-input:focus,
+.osrs-select:focus,
+.osrs-chat-input:focus {
+  border-color: var(--osrs-gold);
+  box-shadow: 0 0 0 2px rgba(255, 152, 31, 0.25);
+}
+
+/* =========================================================
+   Character Creator Modal
+   ========================================================= */
+.osrs-creator-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(12, 10, 7, 0.78);
+  backdrop-filter: blur(5px);
+  pointer-events: auto;
+}
+
+.osrs-creator-panel {
+  width: 100%;
+  max-width: 880px;
+  max-height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 1px 0 var(--osrs-stone-border-light),
+    inset 0 -2px 0 var(--osrs-stone-border-dark),
+    0 20px 60px rgba(0, 0, 0, 0.78);
+  overflow: hidden;
+}
+
+.osrs-creator-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: linear-gradient(180deg, #322a20 0%, #262018 100%);
+  border-bottom: 2px solid var(--osrs-stone-border);
+}
+
+.osrs-creator-title {
+  margin: 0;
+  font-family: var(--osrs-font-display);
+  font-size: 20px;
+  letter-spacing: 0.02em;
+  text-shadow: 1px 1px 2px #000;
+}
+
+.osrs-creator-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--osrs-text-muted);
+}
+
+.osrs-combat-badge {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  background: #1d1812;
+  border: 1px solid var(--osrs-gold);
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--osrs-green);
+  text-shadow: 1px 1px 1px #000;
+}
+
+.osrs-creator-body {
+  display: grid;
+  grid-template-columns: 1fr 250px;
+  gap: 18px;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+.osrs-creator-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.osrs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.osrs-field-label {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  text-shadow: 1px 1px 1px #000;
+}
+
+.osrs-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.osrs-chip {
+  cursor: pointer;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-family: var(--osrs-font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  color: #efe3cb;
+  background: #2b241c;
+  border: 1px solid #5a4e3e;
+  border-radius: 5px;
+  text-shadow: 1px 1px 1px #000;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.osrs-chip:hover {
+  background: #483d2f;
+  border-color: #8f7c62;
+}
+
+.osrs-chip.is-selected {
+  background: linear-gradient(180deg, #6b491c 0%, #4b3110 100%);
+  border-color: var(--osrs-gold);
+  color: #fff6d6;
+  box-shadow: 0 0 0 1px rgba(255, 152, 31, 0.45);
+}
+
+.osrs-creator-preview {
+  display: flex;
+  flex-direction: column;
+}
+
+.osrs-preview-card {
+  height: 100%;
+  padding: 14px;
+  background: linear-gradient(180deg, #2b241c 0%, #201a14 100%);
+  border: 2px solid var(--osrs-stone-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.osrs-preview-figure {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 152, 31, 0.16) 0%,
+    rgba(20, 16, 12, 0.9) 72%
+  );
+  border: 2px solid var(--osrs-stone-border-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.osrs-preview-summary {
+  width: 100%;
+  font-size: 12px;
+}
+
+.osrs-preview-name {
+  text-align: center;
+  font-weight: 700;
+  font-size: 14px;
+  margin-bottom: 8px;
+  text-shadow: 1px 1px 1px #000;
+}
+
+.osrs-preview-dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 10px;
+}
+
+.osrs-preview-dl dt {
+  color: var(--osrs-text-muted);
+}
+
+.osrs-preview-dl dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  color: #fff3d6;
+}
+
+.osrs-creator-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  background: #262018;
+  border-top: 2px solid var(--osrs-stone-border);
+}
+
+.osrs-creator-note {
+  font-size: 12px;
+  color: var(--osrs-text-muted);
+}
+
+/* =========================================================
+   Top-Left Hover Banner & Top-Right XP Tracker
+   ========================================================= */
+.osrs-hover-banner {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 35;
+  padding: 6px 12px;
+  background: rgba(18, 15, 11, 0.84);
+  border: 1px solid rgba(134, 117, 92, 0.72);
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  text-shadow: 1px 1px 1px #000;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.osrs-hover-action {
+  color: #ffffff;
+  margin-right: 4px;
+}
+
+.osrs-xp-tracker {
+  position: fixed;
+  top: 14px;
+  right: 224px;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.osrs-total-xp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: rgba(30, 25, 19, 0.9);
+  border: 2px solid var(--osrs-stone-border);
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  font-size: 12.5px;
+}
+
+.osrs-total-xp-label {
+  color: var(--osrs-gold);
+  font-weight: 700;
+}
+
+.osrs-total-xp-val {
+  color: #ffffff;
+  font-family: var(--osrs-font-mono);
+}
+
+.osrs-xp-drops {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+@keyframes osrsXpFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(4px) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-20px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-34px) scale(0.96);
+  }
+}
+
+.osrs-xp-drop {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: rgba(20, 16, 12, 0.85);
+  border: 1px solid rgba(255, 152, 31, 0.55);
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 1px 1px 1px #000;
+  animation: osrsXpFloat 1.8s ease-out forwards;
+}
+
+.osrs-levelup-banner {
+  position: fixed;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  pointer-events: auto;
+  background: linear-gradient(180deg, #e2d2ab 0%, var(--osrs-parchment) 100%);
+  color: #241c13;
+  border: 3px solid #6b5635;
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+  padding: 10px 16px;
+}
+
+.osrs-levelup-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.osrs-levelup-text {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.osrs-levelup-close {
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  font-size: 15px;
+  font-weight: 700;
+  color: #493822;
+}
+
+/* =========================================================
+   Right-Side OSRS Stone HUD Panel (Inventory, Gear, Skills, Radio)
+   ========================================================= */
+.osrs-stone-panel {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  width: 282px;
+  z-index: 30;
+  pointer-events: auto;
+  background: linear-gradient(
+    180deg,
+    #473d2f 0%,
+    var(--osrs-stone-panel) 55%,
+    #30281f 100%
+  );
+  border: 2px solid var(--osrs-stone-border);
+  border-radius: 8px;
+  box-shadow:
+    inset 0 1px 0 var(--osrs-stone-border-light),
+    inset 0 -2px 0 var(--osrs-stone-border-dark),
+    var(--osrs-shadow);
+  overflow: hidden;
+}
+
+.osrs-tab-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: #282119;
+  border-bottom: 2px solid var(--osrs-stone-border);
+}
+
+.osrs-tab-btn {
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 7px 4px;
+  background: transparent;
+  border: none;
+  border-right: 1px solid #3c3327;
+  color: var(--osrs-text-muted);
+  font-family: var(--osrs-font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.osrs-tab-btn:last-child {
+  border-right: none;
+}
+
+.osrs-tab-btn:hover {
+  background: #3d3327;
+  color: #fff;
+}
+
+.osrs-tab-btn.is-active {
+  background: linear-gradient(180deg, #6c4a1d 0%, #493112 100%);
+  color: var(--osrs-gold);
+}
+
+.osrs-tab-content {
+  padding: 10px;
+}
+
+.osrs-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--osrs-gold);
+  text-shadow: 1px 1px 1px #000;
+}
+
+.osrs-panel-sub,
+.osrs-combat-inline {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--osrs-text-muted);
+}
+
+/* 28-Slot OSRS Inventory Grid (4x7) */
+.osrs-inventory-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.osrs-inv-slot {
+  position: relative;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #2b241b;
+  border: 1px solid #4e4334;
+  border-radius: 4px;
+  padding: 2px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    border-color 0.1s ease,
+    background 0.1s ease;
+}
+
+.osrs-inv-slot:hover:not(.is-empty) {
+  background: #3d3326;
+  border-color: var(--osrs-gold);
+}
+
+.osrs-inv-slot.is-empty {
+  cursor: default;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.osrs-inv-slot.is-armed {
+  border-color: var(--osrs-yellow);
+  box-shadow: 0 0 0 2px rgba(255, 255, 0, 0.35);
+  background: #4e3f1c;
+}
+
+.osrs-inv-qty {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-shadow: 1px 1px 1px #000;
+  line-height: 1;
+}
+
+/* Worn Equipment Tab */
+.osrs-equipment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.osrs-equip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background: #2b241b;
+  border: 1px solid #4d4233;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.osrs-equip-slot-label {
+  color: var(--osrs-text-muted);
+}
+
+.osrs-equip-val {
+  color: #fff3d6;
+}
+
+.osrs-equip-edit-btn {
+  width: 100%;
+}
+
+/* Skills Tab */
+.osrs-skills-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.osrs-skill-tile {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  background: #2b241b;
+  border: 1px solid #4d4233;
+  border-radius: 4px;
+  cursor: default;
+  pointer-events: auto;
+}
+
+.osrs-skill-tile:hover {
+  border-color: var(--osrs-gold);
+  background: #3a3024;
+}
+
+.osrs-skill-summary {
+  background: #241e16;
+  border-color: #6b5839;
+}
+
+.osrs-skill-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.osrs-skill-name {
+  font-size: 11px;
+  color: var(--osrs-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.osrs-skill-lvl {
+  font-size: 12.5px;
+  color: var(--osrs-yellow);
+  text-shadow: 1px 1px 1px #000;
+}
+
+/* Radio Tab */
+.osrs-radio-card {
+  padding: 10px;
+  background: #262018;
+  border: 1px solid #4f4435;
+  border-radius: 6px;
+  margin-bottom: 10px;
+}
+
+.osrs-radio-track-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff4d6;
+}
+
+.osrs-radio-track-sub {
+  font-size: 11px;
+  color: var(--osrs-text-muted);
+  margin-top: 2px;
+}
+
+.osrs-radio-progress {
+  height: 5px;
+  background: #17130e;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.osrs-radio-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--osrs-gold) 0%, var(--osrs-yellow) 100%);
+}
+
+.osrs-radio-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.osrs-radio-select-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--osrs-text-muted);
+  margin-bottom: 8px;
+}
+
+.osrs-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--osrs-text-muted);
+  margin-top: 6px;
+}
+
+.osrs-slider-row input[type='range'] {
+  width: 135px;
+  accent-color: var(--osrs-gold);
+  pointer-events: auto;
+}
+
+/* =========================================================
+   Top-Right Circular Minimap, Compass & Side Orbs
+   ========================================================= */
+.osrs-minimap-wrap {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 34;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.osrs-minimap-orbs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.osrs-orb {
+  width: 44px;
+  height: 36px;
+  border-radius: 18px;
+  background: radial-gradient(circle at 35% 30%, #4b4032 0%, #241e17 100%);
+  border: 2px solid #766752;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.05;
+  color: #f3ead8;
+  pointer-events: auto;
+}
+
+.osrs-orb-btn {
+  cursor: pointer;
+}
+
+.osrs-orb-btn:hover {
+  border-color: var(--osrs-gold);
+}
+
+.osrs-orb-afk.is-active {
+  border-color: #22c55e;
+  background: radial-gradient(circle at 35% 30%, #24472c 0%, #162619 100%);
+}
+
+.osrs-orb-val {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--osrs-yellow);
+}
+
+.osrs-orb-label {
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #c2b59b;
+  letter-spacing: 0.04em;
+}
+
+.osrs-minimap-frame {
+  position: relative;
+  width: 152px;
+  height: 152px;
+  border-radius: 50%;
+  padding: 4px;
+  background: linear-gradient(145deg, #6b5e4c 0%, #3a3126 55%, #1e1914 100%);
+  border: 2px solid #8c7a62;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.65),
+    0 8px 24px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+
+.osrs-minimap-canvas {
+  display: block;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  border: 1px solid #1d1914;
+}
+
+.osrs-compass-btn {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #5c4e3c 0%, #29221a 100%);
+  border: 2px solid #b59e7a;
+  color: #ff453a;
+  font-family: var(--osrs-font-display);
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
+}
+
+.osrs-compass-btn:hover {
+  border-color: var(--osrs-gold);
+}
+
+.osrs-compass-needle {
+  display: inline-block;
+  transition: transform 0.06s linear;
+}
+
+/* =========================================================
+   Bottom-Left Classic Parchment Chatbox
+   ========================================================= */
+.osrs-chatbox {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  width: 450px;
+  max-width: calc(100vw - 320px);
+  z-index: 30;
+  pointer-events: auto;
+  background: linear-gradient(180deg, #dfd0aa 0%, #cdb88c 65%, #bfa878 100%);
+  color: #1d150b;
+  border: 3px solid #4d4132;
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 235, 0.55),
+    inset 0 -2px 0 rgba(90, 72, 46, 0.45),
+    var(--osrs-shadow);
+  overflow: hidden;
+}
+
+.osrs-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: linear-gradient(180deg, #4a3e2f 0%, #362d22 100%);
+  border-bottom: 2px solid #241d15;
+  font-size: 12px;
+}
+
+.osrs-chat-title {
+  font-weight: 700;
+  color: var(--osrs-gold);
+}
+
+.osrs-chat-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.osrs-account-pill {
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #9b5608;
+  border: 1px solid #f5b942;
+  color: #fff9ec;
+}
+
+.osrs-account-pill.is-authenticated {
+  background: #1d4d2c;
+  border-color: #4ade80;
+  color: #ecfdf5;
+}
+
+.osrs-activity-badge,
+.osrs-online-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #1a1510;
+  border: 1px solid #544838;
+  color: var(--osrs-text-muted);
+}
+
+.osrs-online-badge {
+  color: var(--osrs-green);
+}
+
+.osrs-chat-log {
+  height: 124px;
+  overflow-y: auto;
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 1.42;
+  color: #1f170d;
+  user-select: text;
+}
+
+.osrs-chat-line {
+  margin-bottom: 3px;
+  word-break: break-word;
+}
+
+.osrs-chat-line.tone-success {
+  color: #12581d;
+  font-weight: 600;
+}
+
+.osrs-chat-line.tone-warning {
+  color: #8a3c00;
+  font-weight: 600;
+}
+
+.osrs-chat-line.tone-danger {
+  color: #991b1b;
+  font-weight: 700;
+}
+
+.osrs-chat-sender {
+  color: #0b3b75;
+}
+
+.osrs-chat-form {
+  display: flex;
+  gap: 6px;
+  padding: 5px 8px;
+  background: rgba(74, 62, 47, 0.14);
+  border-top: 1px solid rgba(90, 72, 46, 0.35);
+}
+
+.osrs-chat-input {
+  flex: 1;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: #f3ead3;
+  color: #1d150b;
+  border: 1px solid #756244;
+  border-radius: 4px;
+}
+
+.osrs-chat-filters {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px;
+  background: #332b20;
+  border-top: 1px solid #1e1812;
+}
+
+.osrs-chat-filter-btn {
+  cursor: pointer;
+  padding: 2px 10px;
+  border-radius: 3px;
+  border: 1px solid #5a4e3e;
+  background: #272018;
+  color: #d7cab2;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.osrs-chat-filter-btn.is-active {
+  background: #7c4d14;
+  border-color: var(--osrs-gold);
+  color: #fff6e5;
+}
+
+/* =========================================================
+   Inventory / Skill Hover Tooltip & Context Menu
+   ========================================================= */
+.osrs-item-tooltip {
+  position: fixed;
+  z-index: 120;
+  min-width: 225px;
+  max-width: 310px;
+  padding: 10px 12px;
+  background: rgba(20, 16, 12, 0.97);
+  border: 2px solid var(--osrs-gold);
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.78);
+  color: var(--osrs-text);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.osrs-tooltip-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--osrs-gold);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 152, 31, 0.28);
+}
+
+.osrs-tooltip-noted {
+  font-size: 11px;
+  color: var(--osrs-parchment);
+}
+
+.osrs-tooltip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.osrs-tooltip-row strong {
+  color: var(--osrs-yellow);
+}
+
+.osrs-tooltip-hint {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  color: var(--osrs-text-muted);
+}
+
+.osrs-context-menu {
+  position: fixed;
+  z-index: 115;
+  min-width: 180px;
+  background: #2f281f;
+  border: 2px solid #6b5e4c;
+  border-radius: 4px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.78);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.osrs-context-title {
+  background: #14110d;
+  color: #b8aa93;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 9px;
+  border-bottom: 1px solid #494034;
+}
+
+.osrs-context-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: #f4ebd9;
+  padding: 6px 10px;
+  font-family: var(--osrs-font-ui);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-shadow: 1px 1px 1px #000;
+}
+
+.osrs-context-item:hover {
+  background: #4e4233;
+  color: var(--osrs-yellow);
+}
+
+/* =========================================================
+   Overhead 3D Nametags & Yellow OSRS Chat
+   ========================================================= */
+.osrs-overhead-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.osrs-overhead-anchor {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.osrs-overhead-chat {
+  color: var(--osrs-yellow);
+  font-size: 13px;
+  font-weight: 700;
+  text-shadow:
+    1px 1px 0 #000,
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000;
+}
+
+.osrs-overhead-skill-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(20, 16, 12, 0.8);
+  border: 1px solid var(--osrs-gold);
+  color: var(--osrs-gold);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.osrs-overhead-nametag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(16, 13, 10, 0.62);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  text-shadow: 1px 1px 1px #000;
+}
+
+/* Custom thin OSRS scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #231e18;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #615443;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #7b6b55;
+}
+
+/* =========================================================
+   Cloudflare Auth Modal (Login / Register / Guest)
+   ========================================================= */
+.osrs-auth-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(12, 10, 7, 0.78);
+  backdrop-filter: blur(5px);
+  pointer-events: auto;
+}
+
+.osrs-auth-panel {
+  width: min(440px, 95vw);
+  padding: 20px 22px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #473d2f 0%, #342b20 100%);
+  border: 3px solid #6b5d49;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 20px 55px rgba(0, 0, 0, 0.78);
+  color: var(--osrs-text);
+}
+
+.osrs-auth-title {
+  margin: 0 0 4px;
+  font-family: var(--osrs-font-display);
+  font-size: 20px;
+  color: var(--osrs-gold);
+}
+
+.osrs-auth-sub {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: var(--osrs-text-muted);
+}
+
+.osrs-auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.osrs-auth-tab {
+  cursor: pointer;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid #5f5240;
+  background: #272018;
+  color: var(--osrs-text-muted);
+  font-weight: 700;
+  font-size: 12.5px;
+}
+
+.osrs-auth-tab.is-active {
+  background: linear-gradient(180deg, #745121 0%, #523916 100%);
+  border-color: var(--osrs-gold);
+  color: #fff6dc;
+}
+
+.osrs-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.osrs-auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--osrs-gold-soft);
+}
+
+.osrs-auth-error {
+  padding: 7px 10px;
+  border-radius: 4px;
+  background: rgba(153, 27, 27, 0.35);
+  border: 1px solid #ef4444;
+  color: #fecaca;
+  font-size: 12px;
+}
+
+.osrs-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+  color: var(--osrs-text-muted);
+  font-size: 11.5px;
+}
+
+.osrs-auth-divider::before,
+.osrs-auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #5a4e3e;
+}
+
+@media (max-width: 760px) {
+  .osrs-creator-body {
+    grid-template-columns: 1fr;
+  }
+
+  .osrs-chatbox {
+    display: none;
+  }
+}

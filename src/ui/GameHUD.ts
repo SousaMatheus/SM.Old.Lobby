@@ -1,0 +1,1072 @@
+﻿import type { RadioState, RadioTrack } from '../audio/ClockSyncedOSRSRadio';
+import type {
+  CharacterLoadout,
+  NotedItemStack,
+  PlayerState,
+  ResourceItemId,
+  SkillId,
+} from '../types/contracts';
+import {
+  RESOURCE_ORDER,
+  SKILL_ORDER,
+  formatDuration,
+  formatOSRSStackCount,
+  getAmuletLabel,
+  getArmorTrimLabel,
+  getResourceDisplayName,
+  getSkillDisplayName,
+  getSkillIconSvg,
+  getSkillcapeLabel,
+  getTabIconSvg,
+  getTinderboxSvg,
+  getToolLabel,
+  renderNotedItemSvg,
+  xpForLevel,
+} from './icons';
+
+export type HUDTabId = 'inventory' | 'equipment' | 'skills' | 'radio';
+
+export interface ContextMenuOption {
+  action: string;
+  target?: string;
+  targetColor?: string;
+  onSelect: () => void;
+}
+
+export interface ChatMessage {
+  id: string;
+  kind: 'game' | 'public' | 'system';
+  sender?: string;
+  text: string;
+  timestamp: number;
+  tone?: 'normal' | 'success' | 'warning' | 'danger';
+}
+
+export interface GameHUDCallbacks {
+  onLightFire: () => void;
+  onCookItem: (itemId: 'raw_lobster' | 'raw_swordfish') => void;
+  onOpenCharacterCreator: () => void;
+  onOpenAuth?: () => void;
+  onSendChat: (text: string) => void;
+  onRadioTogglePlay: () => void;
+  onRadioToggleMute: () => void;
+  onRadioSelectTrack: (trackIndex: number | null) => void;
+  onRadioNextTrack: () => void;
+  onRadioPrevTrack: () => void;
+  onMusicVolumeChange: (volume: number) => void;
+  onSfxVolumeChange: (volume: number) => void;
+  onPlayUiClick?: () => void;
+  /** Optional custom icon provider (e.g. from src/character) for noted items */
+  getItemIconSvg?: (itemId: ResourceItemId) => string;
+}
+
+export interface GameHUDOptions {
+  container: HTMLElement;
+  callbacks: GameHUDCallbacks;
+  playlist?: readonly RadioTrack[];
+  initialMusicVolume?: number;
+  initialSfxVolume?: number;
+}
+
+/**
+ * Classic classic early-2000s medieval MMORPG HUD:
+ * - Top-left Action Hover Banner
+ * - Top-right classic skilling HUD XP Tracker + Floating XP Drops + Level-Up Celebration Banner
+ * - Right-side Stone Panel (28-slot Noted Inventory + Hover Acquisition Timer Tooltip, Equipment, Skills, Radio)
+ * - Classic black-bar Right-Click Context Menu ("Choose Option")
+ * - Bottom-left Old Lobby Chatbox & Lobby Chat
+ */
+export class GameHUD {
+  private readonly container: HTMLElement;
+  private readonly callbacks: GameHUDCallbacks;
+  private readonly playlist: readonly RadioTrack[];
+
+  private rootEl: HTMLDivElement | null = null;
+  private hoverBannerEl: HTMLDivElement | null = null;
+  private totalXpEl: HTMLElement | null = null;
+  private xpDropsContainerEl: HTMLDivElement | null = null;
+  private levelUpBannerEl: HTMLDivElement | null = null;
+  private tabContentEl: HTMLDivElement | null = null;
+  private tooltipEl: HTMLDivElement | null = null;
+  private contextMenuEl: HTMLDivElement | null = null;
+  private chatLogEl: HTMLDivElement | null = null;
+  private onlineBadgeEl: HTMLElement | null = null;
+  private activityBadgeEl: HTMLElement | null = null;
+  private accountBtnEl: HTMLButtonElement | null = null;
+  private chatFilter: 'all' | 'game' | 'public' = 'all';
+
+  private activeTab: HUDTabId = 'inventory';
+  private tinderboxArmed = false;
+  private playerState: PlayerState | null = null;
+  private radioState: RadioState | null = null;
+  private musicVolume: number;
+  private sfxVolume: number;
+  private onlineCount = 1;
+  private levelUpTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly boundDocClick: (event: MouseEvent) => void;
+  private readonly boundDocKeydown: (event: KeyboardEvent) => void;
+
+  public constructor(options: GameHUDOptions) {
+    this.container = options.container;
+    this.callbacks = options.callbacks;
+    this.playlist = options.playlist ?? [];
+    this.musicVolume = options.initialMusicVolume ?? 0.35;
+    this.sfxVolume = options.initialSfxVolume ?? 0.65;
+
+    this.boundDocClick = (event: MouseEvent) => {
+      if (
+        this.contextMenuEl &&
+        !this.contextMenuEl.hidden &&
+        !this.contextMenuEl.contains(event.target as Node)
+      ) {
+        this.hideContextMenu();
+      }
+    };
+    this.boundDocKeydown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        this.hideContextMenu();
+        if (this.tinderboxArmed) {
+          this.setTinderboxArmed(false);
+        }
+      }
+    };
+
+    this.mount();
+    document.addEventListener('click', this.boundDocClick);
+    document.addEventListener('keydown', this.boundDocKeydown);
+  }
+
+  public updatePlayerState(state: PlayerState): void {
+    this.playerState = state;
+    this.updateTotalXpDisplay();
+    this.updateActivityBadge();
+    if (
+      this.activeTab === 'inventory' ||
+      this.activeTab === 'equipment' ||
+      this.activeTab === 'skills'
+    ) {
+      this.renderActiveTab();
+    }
+  }
+
+  public updateRadioState(state: RadioState): void {
+    this.radioState = state;
+    this.musicVolume = state.volume;
+    if (this.activeTab === 'radio') {
+      this.renderActiveTab();
+    }
+  }
+
+  public updateOnlineCount(count: number): void {
+    this.onlineCount = Math.max(1, Math.floor(count));
+    if (this.onlineBadgeEl) {
+      this.onlineBadgeEl.textContent = `Online: ${this.onlineCount}`;
+    }
+  }
+
+  public updateAccountStatus(label: string, isAuthenticated: boolean): void {
+    if (!this.accountBtnEl) return;
+    this.accountBtnEl.textContent = label;
+    this.accountBtnEl.classList.toggle('is-authenticated', isAuthenticated);
+  }
+
+  public setActiveTab(tab: HUDTabId): void {
+    if (this.activeTab !== tab) {
+      this.activeTab = tab;
+      this.hideTooltip();
+    }
+    this.syncTabButtons();
+    this.renderActiveTab();
+  }
+
+  public getActiveTab(): HUDTabId {
+    return this.activeTab;
+  }
+
+  public isTinderboxArmed(): boolean {
+    return this.tinderboxArmed;
+  }
+
+  public setTinderboxArmed(armed: boolean): void {
+    this.tinderboxArmed = armed;
+    if (armed) {
+      this.setHoverAction('Use', 'Tinderbox ->', '#ff981f');
+    } else {
+      this.setHoverAction(null);
+    }
+    if (this.activeTab === 'inventory') {
+      this.renderActiveTab();
+    }
+  }
+
+  /** Top-left classic Classic / classic skilling HUD hover action banner */
+  public setHoverAction(
+    actionText: string | null,
+    targetName?: string,
+    targetColor = '#00ffff',
+  ): void {
+    if (!this.hoverBannerEl) return;
+    if (!actionText) {
+      if (this.tinderboxArmed) {
+        this.hoverBannerEl.hidden = false;
+        this.hoverBannerEl.innerHTML = `<span class="osrs-hover-action">Use</span> <span style="color:#ff981f;">Tinderbox -&gt;</span>`;
+        return;
+      }
+      this.hoverBannerEl.hidden = true;
+      this.hoverBannerEl.innerHTML = '';
+      return;
+    }
+    this.hoverBannerEl.hidden = false;
+    const safeAction = this.escapeHtml(actionText);
+    const safeTarget = targetName
+      ? ` <span style="color:${this.escapeHtml(targetColor)};">${this.escapeHtml(targetName)}</span>`
+      : '';
+    this.hoverBannerEl.innerHTML = `<span class="osrs-hover-action">${safeAction}</span>${safeTarget}`;
+  }
+
+  /** classic skilling HUD-style floating XP drop in top-right */
+  public pushXpDrop(skill: SkillId, amount: number): void {
+    if (!this.xpDropsContainerEl || amount <= 0) return;
+
+    const drop = document.createElement('div');
+    drop.className = 'osrs-xp-drop';
+    drop.dataset.skill = skill;
+    drop.innerHTML = `
+      <span class="osrs-xp-drop-icon">${getSkillIconSvg(skill, 18)}</span>
+      <span class="osrs-xp-drop-value">+${Math.round(amount).toLocaleString('en-US')}</span>
+    `;
+    this.xpDropsContainerEl.appendChild(drop);
+
+    setTimeout(() => {
+      if (drop.parentElement) {
+        drop.parentElement.removeChild(drop);
+      }
+    }, 2200);
+  }
+
+  /** Celebratory OSRS Level-Up Banner */
+  public showLevelUp(skill: SkillId, newLevel: number): void {
+    if (!this.levelUpBannerEl) return;
+    const skillName = getSkillDisplayName(skill);
+    this.levelUpBannerEl.hidden = false;
+    this.levelUpBannerEl.innerHTML = `
+      <div class="osrs-levelup-inner">
+        <span class="osrs-levelup-icon">${getSkillIconSvg(skill, 28)}</span>
+        <div class="osrs-levelup-text">
+          <strong style="color:#ff981f;">Congratulations, you just advanced a ${this.escapeHtml(skillName)} level!</strong>
+          <span>Your ${this.escapeHtml(skillName)} level is now <strong>${newLevel}</strong>.</span>
+        </div>
+        <button type="button" class="osrs-levelup-close" aria-label="Dismiss level up">✕</button>
+      </div>
+    `;
+    const closeBtn = this.levelUpBannerEl.querySelector('.osrs-levelup-close');
+    closeBtn?.addEventListener('click', () => {
+      if (this.levelUpBannerEl) {
+        this.levelUpBannerEl.hidden = true;
+      }
+    });
+
+    if (this.levelUpTimer !== null) {
+      clearTimeout(this.levelUpTimer);
+    }
+    this.levelUpTimer = setTimeout(() => {
+      if (this.levelUpBannerEl) {
+        this.levelUpBannerEl.hidden = true;
+      }
+    }, 5500);
+  }
+
+  /** Classic OSRS Right-Click Context Menu ("Choose Option") */
+  public showContextMenu(x: number, y: number, options: ContextMenuOption[]): void {
+    if (!this.contextMenuEl) return;
+
+    const listEl = this.contextMenuEl.querySelector('.osrs-context-list');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+
+    const fullOptions: ContextMenuOption[] = [
+      ...options,
+      {
+        action: 'Cancel',
+        onSelect: () => {
+          this.hideContextMenu();
+        },
+      },
+    ];
+
+    for (const opt of fullOptions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'osrs-context-item';
+      const targetHtml = opt.target
+        ? ` <span style="color:${this.escapeHtml(opt.targetColor ?? '#00ffff')};">${this.escapeHtml(opt.target)}</span>`
+        : '';
+      btn.innerHTML = `<span>${this.escapeHtml(opt.action)}</span>${targetHtml}`;
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.callbacks.onPlayUiClick?.();
+        this.hideContextMenu();
+        opt.onSelect();
+      });
+      listEl.appendChild(btn);
+    }
+
+    const maxX =
+      typeof window !== 'undefined' ? Math.max(8, window.innerWidth - 230) : x;
+    const maxY =
+      typeof window !== 'undefined' ? Math.max(8, window.innerHeight - 240) : y;
+    this.contextMenuEl.style.left = `${Math.min(Math.max(8, x), maxX)}px`;
+    this.contextMenuEl.style.top = `${Math.min(Math.max(8, y), maxY)}px`;
+    this.contextMenuEl.hidden = false;
+  }
+
+  public hideContextMenu(): void {
+    if (this.contextMenuEl) {
+      this.contextMenuEl.hidden = true;
+    }
+  }
+
+  public addGameMessage(
+    text: string,
+    tone: 'normal' | 'success' | 'warning' | 'danger' = 'normal',
+  ): void {
+    this.appendChatLine({
+      id: `game-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'game',
+      text,
+      timestamp: Date.now(),
+      tone,
+    });
+  }
+
+  public addChatMessage(sender: string, text: string): void {
+    this.appendChatLine({
+      id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'public',
+      sender,
+      text,
+      timestamp: Date.now(),
+    });
+  }
+
+  public destroy(): void {
+    document.removeEventListener('click', this.boundDocClick);
+    document.removeEventListener('keydown', this.boundDocKeydown);
+    if (this.levelUpTimer !== null) {
+      clearTimeout(this.levelUpTimer);
+    }
+    if (this.rootEl && this.rootEl.parentElement) {
+      this.rootEl.parentElement.removeChild(this.rootEl);
+    }
+    this.rootEl = null;
+  }
+
+  private mount(): void {
+    const root = document.createElement('div');
+    root.className = 'osrs-hud-root';
+
+    root.innerHTML = `
+      <div class="osrs-hover-banner" data-testid="hover-action-banner" hidden></div>
+
+      <div class="osrs-xp-tracker">
+        <div class="osrs-total-xp-pill">
+          <span class="osrs-total-xp-label">Total XP</span>
+          <strong class="osrs-total-xp-val" data-role="total-xp">0</strong>
+        </div>
+        <div class="osrs-xp-drops" data-role="xp-drops"></div>
+      </div>
+
+      <div class="osrs-levelup-banner" data-testid="levelup-banner" hidden></div>
+
+      <aside class="osrs-stone-panel" aria-label="Old Lobby Side Panel">
+        <nav class="osrs-tab-bar" role="tablist">
+          <button type="button" class="osrs-tab-btn" role="tab" data-tab="inventory" title="Inventory">
+            ${getTabIconSvg('inventory')}
+            <span>Bag</span>
+          </button>
+          <button type="button" class="osrs-tab-btn" role="tab" data-tab="equipment" title="Worn Equipment">
+            ${getTabIconSvg('equipment')}
+            <span>Gear</span>
+          </button>
+          <button type="button" class="osrs-tab-btn" role="tab" data-tab="skills" title="Skills">
+            ${getTabIconSvg('skills')}
+            <span>Skills</span>
+          </button>
+          <button type="button" class="osrs-tab-btn" role="tab" data-tab="radio" title="Old Lobby Lofi Radio">
+            ${getTabIconSvg('radio')}
+            <span>Radio</span>
+          </button>
+        </nav>
+        <div class="osrs-tab-content" data-role="tab-content"></div>
+      </aside>
+
+      <section class="osrs-chatbox" aria-label="Old Lobby Chatbox">
+        <div class="osrs-chat-header">
+          <span class="osrs-chat-title">Oakbridge Lobby Chat</span>
+          <div class="osrs-chat-badges">
+            <button type="button" class="osrs-account-pill" data-role="account-pill">Guest · Save</button>
+            <span class="osrs-activity-badge" data-role="activity-badge">Idle</span>
+            <span class="osrs-online-badge" data-role="online-badge">Online: 1</span>
+          </div>
+        </div>
+        <div class="osrs-chat-log" data-role="chat-log" aria-live="polite"></div>
+        <form class="osrs-chat-form" data-role="chat-form">
+          <input
+            type="text"
+            class="osrs-chat-input"
+            data-role="chat-input"
+            maxlength="120"
+            placeholder="Press Enter to chat (yellow overhead text)..."
+            autocomplete="off"
+          />
+          <button type="submit" class="osrs-btn osrs-btn-small">Send</button>
+        </form>
+        <div class="osrs-chat-filters" role="tablist" aria-label="Chat Filters">
+          <button type="button" class="osrs-chat-filter-btn is-active" data-chat-filter="all">All</button>
+          <button type="button" class="osrs-chat-filter-btn" data-chat-filter="game">Game</button>
+          <button type="button" class="osrs-chat-filter-btn" data-chat-filter="public">Public</button>
+        </div>
+      </section>
+
+      <div class="osrs-item-tooltip" data-testid="osrs-tooltip" role="tooltip" hidden></div>
+
+      <div class="osrs-context-menu" data-testid="osrs-context-menu" hidden>
+        <div class="osrs-context-title">Choose Option</div>
+        <div class="osrs-context-list"></div>
+      </div>
+    `;
+
+    this.rootEl = root;
+    this.hoverBannerEl = root.querySelector('.osrs-hover-banner');
+    this.totalXpEl = root.querySelector('[data-role="total-xp"]');
+    this.xpDropsContainerEl = root.querySelector('[data-role="xp-drops"]');
+    this.levelUpBannerEl = root.querySelector('.osrs-levelup-banner');
+    this.tabContentEl = root.querySelector('[data-role="tab-content"]');
+    this.tooltipEl = root.querySelector('.osrs-item-tooltip');
+    this.contextMenuEl = root.querySelector('.osrs-context-menu');
+    this.chatLogEl = root.querySelector('[data-role="chat-log"]');
+    this.onlineBadgeEl = root.querySelector('[data-role="online-badge"]');
+    this.activityBadgeEl = root.querySelector('[data-role="activity-badge"]');
+    this.accountBtnEl = root.querySelector('[data-role="account-pill"]');
+
+    this.accountBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onOpenAuth?.();
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-chat-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextFilter = btn.dataset.chatFilter as
+          'all' | 'game' | 'public' | undefined;
+        if (!nextFilter) return;
+        this.chatFilter = nextFilter;
+        root.querySelectorAll<HTMLButtonElement>('[data-chat-filter]').forEach((b) => {
+          b.classList.toggle('is-active', b.dataset.chatFilter === nextFilter);
+        });
+        this.applyChatFilter();
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('.osrs-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.tab as HUDTabId | undefined;
+        if (tab) {
+          this.callbacks.onPlayUiClick?.();
+          this.setActiveTab(tab);
+        }
+      });
+    });
+
+    const chatForm = root.querySelector<HTMLFormElement>('[data-role="chat-form"]');
+    const chatInput = root.querySelector<HTMLInputElement>('[data-role="chat-input"]');
+    chatForm?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const text = chatInput?.value.trim() ?? '';
+      if (!text) return;
+      if (chatInput) {
+        chatInput.value = '';
+      }
+      this.callbacks.onSendChat(text);
+    });
+
+    this.container.appendChild(root);
+    this.syncTabButtons();
+    this.renderActiveTab();
+  }
+
+  private syncTabButtons(): void {
+    if (!this.rootEl) return;
+    this.rootEl.querySelectorAll<HTMLButtonElement>('.osrs-tab-btn').forEach((btn) => {
+      const isSelected = btn.dataset.tab === this.activeTab;
+      btn.classList.toggle('is-active', isSelected);
+      btn.setAttribute('aria-selected', String(isSelected));
+    });
+  }
+
+  private renderActiveTab(): void {
+    if (!this.tabContentEl) return;
+    switch (this.activeTab) {
+      case 'inventory':
+        this.renderInventoryTab(this.tabContentEl);
+        break;
+      case 'equipment':
+        this.renderEquipmentTab(this.tabContentEl);
+        break;
+      case 'skills':
+        this.renderSkillsTab(this.tabContentEl);
+        break;
+      case 'radio':
+        this.renderRadioTab(this.tabContentEl);
+        break;
+    }
+  }
+
+  private renderInventoryTab(container: HTMLElement): void {
+    container.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'osrs-panel-heading';
+    header.innerHTML = `
+      <span>Inventory (Noted)</span>
+      <span class="osrs-panel-sub">Hover item for time</span>
+    `;
+    container.appendChild(header);
+
+    const grid = document.createElement('div');
+    grid.className = 'osrs-inventory-grid';
+    grid.setAttribute('data-testid', 'inventory-grid');
+
+    // Slot 0: Permanent interactive Tinderbox
+    const tinderSlot = document.createElement('button');
+    tinderSlot.type = 'button';
+    tinderSlot.className = `osrs-inv-slot osrs-inv-tinderbox${this.tinderboxArmed ? ' is-armed' : ''}`;
+    tinderSlot.dataset.slot = 'tinderbox';
+    tinderSlot.setAttribute('aria-label', 'Tinderbox');
+    tinderSlot.innerHTML = `${getTinderboxSvg(30)}`;
+    tinderSlot.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.setTinderboxArmed(!this.tinderboxArmed);
+    });
+    tinderSlot.addEventListener('mouseenter', (event) => {
+      this.showSimpleTooltip(
+        event.clientX,
+        event.clientY,
+        'Tinderbox',
+        'Clique no Tinderbox e depois em Yew logs (Noted) para acender uma fogueira em qualquer lugar!',
+      );
+    });
+    tinderSlot.addEventListener('mousemove', (event) => {
+      this.positionTooltip(event.clientX, event.clientY);
+    });
+    tinderSlot.addEventListener('mouseleave', () => this.hideTooltip());
+    grid.appendChild(tinderSlot);
+
+    // Noted resource stacks
+    const inventory = this.playerState?.inventory ?? {};
+    const activeStacks: NotedItemStack[] = [];
+    for (const itemId of RESOURCE_ORDER) {
+      const stack = inventory[itemId];
+      if (stack && stack.quantity > 0) {
+        activeStacks.push(stack);
+      }
+    }
+
+    for (const stack of activeStacks) {
+      const slot = this.createNotedItemSlot(stack);
+      grid.appendChild(slot);
+    }
+
+    // Pad remaining slots to classic 28-slot OSRS grid (4 columns x 7 rows)
+    const filled = 1 + activeStacks.length;
+    const totalSlots = 28;
+    for (let i = filled; i < totalSlots; i++) {
+      const empty = document.createElement('div');
+      empty.className = 'osrs-inv-slot is-empty';
+      empty.setAttribute('aria-hidden', 'true');
+      grid.appendChild(empty);
+    }
+
+    container.appendChild(grid);
+  }
+
+  private createNotedItemSlot(stack: NotedItemStack): HTMLButtonElement {
+    const slot = document.createElement('button');
+    slot.type = 'button';
+    slot.className = 'osrs-inv-slot osrs-inv-noted';
+    slot.dataset.itemId = stack.itemId;
+    slot.dataset.noted = 'true';
+
+    const displayName = getResourceDisplayName(stack.itemId);
+    const count = formatOSRSStackCount(stack.quantity);
+    const iconSvg = this.callbacks.getItemIconSvg
+      ? this.callbacks.getItemIconSvg(stack.itemId)
+      : renderNotedItemSvg(stack.itemId, 34);
+
+    slot.setAttribute('aria-label', `${displayName} (Noted) x${stack.quantity}`);
+    slot.innerHTML = `
+      <span class="osrs-inv-qty ${count.colorClass}" style="color:${count.colorHex};">${count.text}</span>
+      <span class="osrs-inv-icon">${iconSvg}</span>
+    `;
+
+    slot.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      if (this.tinderboxArmed && stack.itemId === 'yew_logs') {
+        this.setTinderboxArmed(false);
+        this.callbacks.onLightFire();
+        return;
+      }
+      if (stack.itemId === 'raw_lobster' || stack.itemId === 'raw_swordfish') {
+        this.callbacks.onCookItem(stack.itemId);
+        return;
+      }
+      if (stack.itemId === 'yew_logs') {
+        this.addGameMessage(
+          'Dica: clique no Tinderbox e depois em Yew logs para acender uma fogueira!',
+          'normal',
+        );
+      }
+    });
+
+    slot.addEventListener('mouseenter', (event) => {
+      this.showNotedItemTooltip(stack, event.clientX, event.clientY);
+    });
+    slot.addEventListener('mousemove', (event) => {
+      this.positionTooltip(event.clientX, event.clientY);
+    });
+    slot.addEventListener('focus', () => {
+      const rect = slot.getBoundingClientRect();
+      this.showNotedItemTooltip(stack, rect.left, rect.top);
+    });
+    slot.addEventListener('mouseleave', () => this.hideTooltip());
+    slot.addEventListener('blur', () => this.hideTooltip());
+
+    return slot;
+  }
+
+  private renderEquipmentTab(container: HTMLElement): void {
+    const loadout: CharacterLoadout = this.playerState?.loadout ?? {
+      username: 'Adventurer',
+      armorTrim: 'rune',
+      amulet: 'amulet_of_glory',
+      cape: 'woodcutting_cape',
+      heldTool: 'rune_axe',
+    };
+
+    container.innerHTML = `
+      <div class="osrs-panel-heading">
+        <span>Worn Equipment</span>
+        <span class="osrs-combat-inline">Combat Level: <strong>3</strong></span>
+      </div>
+
+      <div class="osrs-equipment-list">
+        <div class="osrs-equip-row">
+          <span class="osrs-equip-slot-label">Adventurer</span>
+          <strong class="osrs-equip-val">${this.escapeHtml(loadout.username)}</strong>
+        </div>
+        <div class="osrs-equip-row">
+          <span class="osrs-equip-slot-label">Armor Set</span>
+          <strong class="osrs-equip-val">${this.escapeHtml(getArmorTrimLabel(loadout.armorTrim))}</strong>
+        </div>
+        <div class="osrs-equip-row">
+          <span class="osrs-equip-slot-label">Amulet</span>
+          <strong class="osrs-equip-val">${this.escapeHtml(getAmuletLabel(loadout.amulet))}</strong>
+        </div>
+        <div class="osrs-equip-row">
+          <span class="osrs-equip-slot-label">Skillcape</span>
+          <strong class="osrs-equip-val">${this.escapeHtml(getSkillcapeLabel(loadout.cape))}</strong>
+        </div>
+        <div class="osrs-equip-row">
+          <span class="osrs-equip-slot-label">Held Tool</span>
+          <strong class="osrs-equip-val">${this.escapeHtml(getToolLabel(loadout.heldTool))}</strong>
+        </div>
+      </div>
+
+      <button type="button" class="osrs-btn osrs-btn-primary osrs-equip-edit-btn" data-action="edit-gear">
+        Trocar Equipamento
+      </button>
+    `;
+
+    const editBtn = container.querySelector<HTMLButtonElement>(
+      '[data-action="edit-gear"]',
+    );
+    editBtn?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onOpenCharacterCreator();
+    });
+  }
+
+  private renderSkillsTab(container: HTMLElement): void {
+    container.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'osrs-panel-heading';
+    header.innerHTML = `
+      <span>Skills</span>
+      <span class="osrs-combat-inline">Combat Lvl: <strong>3</strong></span>
+    `;
+    container.appendChild(header);
+
+    const grid = document.createElement('div');
+    grid.className = 'osrs-skills-grid';
+    grid.setAttribute('data-testid', 'skills-grid');
+
+    let totalLevel = 0;
+
+    for (const skillId of SKILL_ORDER) {
+      const progress = this.playerState?.skills[skillId] ?? {
+        skill: skillId,
+        level: 1,
+        xp: 0,
+      };
+      totalLevel += progress.level;
+
+      const tile = document.createElement('div');
+      tile.className = 'osrs-skill-tile';
+      tile.dataset.skill = skillId;
+      tile.tabIndex = 0;
+      tile.innerHTML = `
+        <span class="osrs-skill-icon">${getSkillIconSvg(skillId, 20)}</span>
+        <div class="osrs-skill-info">
+          <span class="osrs-skill-name">${this.escapeHtml(getSkillDisplayName(skillId))}</span>
+          <strong class="osrs-skill-lvl">${progress.level} / ${progress.level}</strong>
+        </div>
+      `;
+
+      const showBreakdown = (x: number, y: number) => {
+        const currentXp = Math.floor(progress.xp);
+        const isMax = progress.level >= 99;
+        const nextLevelXp = isMax ? xpForLevel(99) : xpForLevel(progress.level + 1);
+        const remaining = isMax ? 0 : Math.max(0, nextLevelXp - currentXp);
+        this.showSkillTooltip(
+          getSkillDisplayName(skillId),
+          progress.level,
+          currentXp,
+          nextLevelXp,
+          remaining,
+          x,
+          y,
+        );
+      };
+
+      tile.addEventListener('mouseenter', (event) =>
+        showBreakdown(event.clientX, event.clientY),
+      );
+      tile.addEventListener('mousemove', (event) =>
+        this.positionTooltip(event.clientX, event.clientY),
+      );
+      tile.addEventListener('focus', () => {
+        const rect = tile.getBoundingClientRect();
+        showBreakdown(rect.left, rect.top);
+      });
+      tile.addEventListener('mouseleave', () => this.hideTooltip());
+      tile.addEventListener('blur', () => this.hideTooltip());
+
+      grid.appendChild(tile);
+    }
+
+    // Combat Lvl 3 + Total Level summary tile
+    const summaryTile = document.createElement('div');
+    summaryTile.className = 'osrs-skill-tile osrs-skill-summary';
+    summaryTile.innerHTML = `
+      <span class="osrs-skill-icon">${getSkillIconSvg('combat', 20)}</span>
+      <div class="osrs-skill-info">
+        <span class="osrs-skill-name">Combat Lvl: 3</span>
+        <strong class="osrs-skill-lvl">Total: ${totalLevel}</strong>
+      </div>
+    `;
+    grid.appendChild(summaryTile);
+
+    container.appendChild(grid);
+  }
+
+  private renderRadioTab(container: HTMLElement): void {
+    const rs = this.radioState;
+    const trackTitle =
+      rs?.track.title ?? this.playlist[0]?.title ?? 'Oakbridge Courtyard';
+    const trackSubtitle =
+      rs?.track.subtitle ?? this.playlist[0]?.subtitle ?? 'Clock-Synced OSRS Synth';
+    const progressPct = Math.round((rs?.progressRatio ?? 0) * 100);
+    const isPlaying = rs?.playing ?? false;
+    const isMuted = rs?.muted ?? false;
+    const isAutoSync = rs?.autoClockSync ?? true;
+
+    const optionsHtml = [
+      `<option value="auto" ${isAutoSync ? 'selected' : ''}>⏱ Auto Clock-Sync (Lobby)</option>`,
+      ...this.playlist.map(
+        (t, idx) =>
+          `<option value="${idx}" ${!isAutoSync && rs?.trackIndex === idx ? 'selected' : ''}>${this.escapeHtml(t.title)}</option>`,
+      ),
+    ].join('');
+
+    container.innerHTML = `
+      <div class="osrs-panel-heading">
+        <span>Old Lobby Lofi Radio</span>
+        <span class="osrs-panel-sub">${isAutoSync ? 'Clock-Synced' : 'Manual Track'}</span>
+      </div>
+
+      <div class="osrs-radio-card">
+        <div class="osrs-radio-track-title">${this.escapeHtml(trackTitle)}</div>
+        <div class="osrs-radio-track-sub">${this.escapeHtml(trackSubtitle)}</div>
+        <div class="osrs-radio-progress">
+          <div class="osrs-radio-progress-fill" style="width:${progressPct}%;"></div>
+        </div>
+
+        <div class="osrs-radio-controls">
+          <button type="button" class="osrs-btn osrs-btn-small" data-radio="prev" title="Previous Track">⏮</button>
+          <button type="button" class="osrs-btn osrs-btn-primary osrs-btn-small" data-radio="play">
+            ${isPlaying ? '⏸ Pause' : '▶ Play'}
+          </button>
+          <button type="button" class="osrs-btn osrs-btn-small" data-radio="next" title="Next Track">⏭</button>
+          <button type="button" class="osrs-btn osrs-btn-small" data-radio="mute" title="Mute Music">
+            ${isMuted ? '🔇' : '🔊'}
+          </button>
+        </div>
+
+        <label class="osrs-radio-select-wrap">
+          <span>Station / Track</span>
+          <select class="osrs-select" data-radio="track-select">
+            ${optionsHtml}
+          </select>
+        </label>
+
+        <label class="osrs-slider-row">
+          <span>Music Volume (${Math.round(this.musicVolume * 100)}%)</span>
+          <input type="range" min="0" max="100" value="${Math.round(this.musicVolume * 100)}" data-radio="music-vol" />
+        </label>
+
+        <label class="osrs-slider-row">
+          <span>Skilling SFX (${Math.round(this.sfxVolume * 100)}%)</span>
+          <input type="range" min="0" max="100" value="${Math.round(this.sfxVolume * 100)}" data-radio="sfx-vol" />
+        </label>
+      </div>
+    `;
+
+    container.querySelector('[data-radio="play"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onRadioTogglePlay();
+    });
+    container.querySelector('[data-radio="mute"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onRadioToggleMute();
+    });
+    container.querySelector('[data-radio="prev"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onRadioPrevTrack();
+    });
+    container.querySelector('[data-radio="next"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onRadioNextTrack();
+    });
+
+    const selectEl = container.querySelector<HTMLSelectElement>(
+      '[data-radio="track-select"]',
+    );
+    selectEl?.addEventListener('change', () => {
+      if (selectEl.value === 'auto') {
+        this.callbacks.onRadioSelectTrack(null);
+      } else {
+        const parsed = Number.parseInt(selectEl.value, 10);
+        if (!Number.isNaN(parsed)) {
+          this.callbacks.onRadioSelectTrack(parsed);
+        }
+      }
+    });
+
+    const musicSlider = container.querySelector<HTMLInputElement>(
+      '[data-radio="music-vol"]',
+    );
+    musicSlider?.addEventListener('input', () => {
+      const vol = Number(musicSlider.value) / 100;
+      this.musicVolume = vol;
+      this.callbacks.onMusicVolumeChange(vol);
+    });
+
+    const sfxSlider = container.querySelector<HTMLInputElement>(
+      '[data-radio="sfx-vol"]',
+    );
+    sfxSlider?.addEventListener('input', () => {
+      const vol = Number(sfxSlider.value) / 100;
+      this.sfxVolume = vol;
+      this.callbacks.onSfxVolumeChange(vol);
+    });
+  }
+
+  private showNotedItemTooltip(
+    stack: NotedItemStack,
+    clientX: number,
+    clientY: number,
+  ): void {
+    if (!this.tooltipEl) return;
+    const itemName = getResourceDisplayName(stack.itemId);
+    const totalTime = formatDuration(stack.totalAcquisitionMs);
+    const lastUnitTime = formatDuration(stack.lastUnitAcquisitionMs);
+    const avgTime = formatDuration(
+      stack.totalAcquisitionMs / Math.max(1, stack.quantity),
+    );
+
+    let hint = 'Recurso infinito armazenado em formato Noted.';
+    if (stack.itemId === 'raw_lobster' || stack.itemId === 'raw_swordfish') {
+      hint = 'Clique para cozinhar este peixe em uma fogueira ou fogão.';
+    } else if (stack.itemId === 'yew_logs') {
+      hint = 'Use o Tinderbox aqui para acender uma fogueira 3D.';
+    }
+
+    this.tooltipEl.innerHTML = `
+      <div class="osrs-tooltip-title">
+        <strong>${this.escapeHtml(itemName)}</strong>
+        <span class="osrs-tooltip-noted">(Noted)</span>
+      </div>
+      <div class="osrs-tooltip-row">
+        <span>Quantidade exata:</span>
+        <strong>${stack.quantity.toLocaleString('en-US')}</strong>
+      </div>
+      <div class="osrs-tooltip-row">
+        <span>Tempo gasto para adquirir:</span>
+        <strong data-testid="tooltip-total-time">${this.escapeHtml(totalTime)}</strong>
+      </div>
+      <div class="osrs-tooltip-row">
+        <span>Último obtido em:</span>
+        <strong>${this.escapeHtml(lastUnitTime)}</strong>
+      </div>
+      <div class="osrs-tooltip-row">
+        <span>Média por item:</span>
+        <strong>${this.escapeHtml(avgTime)}</strong>
+      </div>
+      <div class="osrs-tooltip-hint">${this.escapeHtml(hint)}</div>
+    `;
+
+    this.tooltipEl.hidden = false;
+    this.positionTooltip(clientX, clientY);
+  }
+
+  private showSkillTooltip(
+    skillName: string,
+    level: number,
+    currentXp: number,
+    nextLevelXp: number,
+    remaining: number,
+    clientX: number,
+    clientY: number,
+  ): void {
+    if (!this.tooltipEl) return;
+    this.tooltipEl.innerHTML = `
+      <div class="osrs-tooltip-title">
+        <strong>${this.escapeHtml(skillName)}</strong>
+        <span class="osrs-tooltip-noted">Lvl ${level}</span>
+      </div>
+      <div class="osrs-tooltip-row">
+        <span>XP atual:</span>
+        <strong>${currentXp.toLocaleString('en-US')}</strong>
+      </div>
+      <div class="osrs-tooltip-row">
+        <span>Próximo nível:</span>
+        <strong>${nextLevelXp.toLocaleString('en-US')}</strong>
+      </div>
+      <div class="osrs-tooltip-row">
+        <span>Restante:</span>
+        <strong>${remaining.toLocaleString('en-US')}</strong>
+      </div>
+    `;
+    this.tooltipEl.hidden = false;
+    this.positionTooltip(clientX, clientY);
+  }
+
+  private showSimpleTooltip(
+    clientX: number,
+    clientY: number,
+    title: string,
+    body: string,
+  ): void {
+    if (!this.tooltipEl) return;
+    this.tooltipEl.innerHTML = `
+      <div class="osrs-tooltip-title"><strong>${this.escapeHtml(title)}</strong></div>
+      <div class="osrs-tooltip-hint">${this.escapeHtml(body)}</div>
+    `;
+    this.tooltipEl.hidden = false;
+    this.positionTooltip(clientX, clientY);
+  }
+
+  private positionTooltip(clientX: number, clientY: number): void {
+    if (!this.tooltipEl || this.tooltipEl.hidden) return;
+    const offset = 14;
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const left = Math.min(Math.max(8, clientX - 240), Math.max(8, viewportW - 260));
+    const top = Math.min(Math.max(8, clientY + offset), Math.max(8, viewportH - 170));
+    this.tooltipEl.style.left = `${left}px`;
+    this.tooltipEl.style.top = `${top}px`;
+  }
+
+  private hideTooltip(): void {
+    if (this.tooltipEl) {
+      this.tooltipEl.hidden = true;
+    }
+  }
+
+  private updateTotalXpDisplay(): void {
+    if (!this.totalXpEl || !this.playerState) return;
+    let sum = 0;
+    for (const skillId of SKILL_ORDER) {
+      sum += this.playerState.skills[skillId]?.xp ?? 0;
+    }
+    this.totalXpEl.textContent = Math.floor(sum).toLocaleString('en-US');
+  }
+
+  private updateActivityBadge(): void {
+    if (!this.activityBadgeEl || !this.playerState) return;
+    const type = this.playerState.activeAction.type;
+    const labelMap: Record<string, string> = {
+      idle: 'Idle',
+      walking: 'Walking',
+      sitting: 'Resting',
+      woodcutting: 'Woodcutting',
+      fishing: 'Fishing',
+      cooking: 'Cooking',
+      firemaking: 'Firemaking',
+      mining: 'Mining',
+    };
+    this.activityBadgeEl.textContent = labelMap[type] ?? type;
+  }
+
+  private appendChatLine(msg: ChatMessage): void {
+    if (!this.chatLogEl) return;
+    const line = document.createElement('div');
+    line.className = `osrs-chat-line is-${msg.kind}${msg.tone ? ` tone-${msg.tone}` : ''}`;
+    line.dataset.kind = msg.kind;
+    if (this.chatFilter !== 'all' && msg.kind !== this.chatFilter) {
+      line.hidden = true;
+    }
+
+    if (msg.kind === 'public' && msg.sender) {
+      line.innerHTML = `<strong class="osrs-chat-sender">${this.escapeHtml(msg.sender)}:</strong> <span class="osrs-chat-body">${this.escapeHtml(msg.text)}</span>`;
+    } else {
+      line.textContent = msg.text;
+    }
+
+    this.chatLogEl.appendChild(line);
+    // Keep last 80 lines
+    while (this.chatLogEl.children.length > 80) {
+      this.chatLogEl.removeChild(this.chatLogEl.firstChild as Node);
+    }
+    this.chatLogEl.scrollTop = this.chatLogEl.scrollHeight;
+  }
+
+  private applyChatFilter(): void {
+    if (!this.chatLogEl) return;
+    this.chatLogEl.querySelectorAll<HTMLElement>('.osrs-chat-line').forEach((line) => {
+      const kind = line.dataset.kind ?? 'game';
+      line.hidden = this.chatFilter !== 'all' && kind !== this.chatFilter;
+    });
+    this.chatLogEl.scrollTop = this.chatLogEl.scrollHeight;
+  }
+
+  private escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+}
