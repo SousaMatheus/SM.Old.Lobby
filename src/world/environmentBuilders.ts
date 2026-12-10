@@ -148,8 +148,8 @@ export function buildOakbridgeEnvironment(
   addPathStrip(1.5, 14.0, 3.2, 13.6, palette.dirtPath, 0, 0.008);
   // North footpath from Lofi Plaza north edge to Runite Mining Outcrop
   addPathStrip(4.5, -12.45, 3.2, 12.1, palette.dirtPath, 0, 0.008);
-  // Path to Cindermaw Overlook (starts north of Castle Courtyard)
-  addPathStrip(-7.5, -12.3, 3.0, 6.4, palette.dirtPath, -0.35, 0.008);
+  // Path to Cindermaw Overlook (tucks cleanly under Castle Courtyard)
+  addPathStrip(-7.5, -11.8, 3.0, 7.2, palette.dirtPath, -0.35, 0.008);
   // Path from plaza south-east to Fishing Pier
   addPathStrip(8.5, 9.6, 8.2, 2.8, palette.dirtPath, 0.28, 0.008);
 
