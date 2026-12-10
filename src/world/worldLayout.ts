@@ -1,4 +1,4 @@
-﻿import type { WorldFire, WorldInteractableNode } from '../types/contracts';
+import type { WorldFire, WorldInteractableNode } from '../types/contracts';
 
 export interface WorldBounds {
   minX: number;
@@ -180,7 +180,7 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     id: 'fishing-harpoon-2',
     kind: 'fishing_spot_harpoon',
     label: 'Harpoon Fishing spot',
-    position: { x: 15.6, y: -0.3, z: -7.5 },
+    position: { x: 14.6, y: -0.3, z: -7.5 },
     infinite: true,
     examineText:
       'Swirling river water north of the wooden bridge. Ideal for harpooning.',
