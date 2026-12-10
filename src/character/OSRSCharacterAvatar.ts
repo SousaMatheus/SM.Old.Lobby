@@ -73,6 +73,7 @@ export class OSRSCharacterAvatar {
   private readonly toolAnchor: THREE.Group;
 
   private displayedTool: ToolId = 'none';
+  private lastElapsedSec: number | null = null;
   private updateLavaCape?: (elapsedSec: number) => void;
 
   public constructor(initialLoadout?: Partial<CharacterLoadout>) {
@@ -309,150 +310,207 @@ export class OSRSCharacterAvatar {
       this.updateLavaCape(elapsedSec);
     }
 
-    // Reset baseline transforms before applying pose
-    this.hipsPivot.position.set(0, 0.74, 0);
-    this.hipsPivot.rotation.set(0, 0, 0);
-    this.torsoPivot.rotation.set(0, 0, 0);
-    this.headPivot.rotation.set(0, 0, 0);
-    this.leftArmPivot.rotation.set(0, 0, 0);
-    this.rightArmPivot.rotation.set(0, 0, 0);
-    this.leftForearmPivot.rotation.set(0, 0, 0);
-    this.rightForearmPivot.rotation.set(0, 0, 0);
-    this.leftLegPivot.rotation.set(0, 0, 0);
-    this.rightLegPivot.rotation.set(0, 0, 0);
-    this.leftShinPivot.rotation.set(0, 0, 0);
-    this.rightShinPivot.rotation.set(0, 0, 0);
-    this.capePivot.rotation.set(0, 0, 0);
-    this.toolAnchor.rotation.set(0.35, 0, 0);
+    // Compute delta time for framerate-independent damping
+    const dt =
+      this.lastElapsedSec === null
+        ? 0
+        : Math.max(0.001, Math.min(0.1, elapsedSec - this.lastElapsedSec));
+    const isFirstFrame = this.lastElapsedSec === null;
+    this.lastElapsedSec = elapsedSec;
+    const blendAlpha = isFirstFrame ? 1 : 1 - Math.exp(-14 * dt);
+
+    // Target pose defaults (baseline)
+    let hipsY = 0.74;
+    const hipsRx = 0;
+    const hipsRy = 0;
+    let hipsRz = 0;
+    let torsoRx = 0;
+    let torsoRy = 0;
+    let torsoRz = 0;
+    let headRx = 0;
+    let headRy = 0;
+    const headRz = 0;
+    let leftArmRx = 0;
+    const leftArmRy = 0;
+    let leftArmRz = 0;
+    let rightArmRx = 0;
+    let rightArmRy = 0;
+    let rightArmRz = 0;
+    let leftForearmRx = 0;
+    let rightForearmRx = 0;
+    let leftLegRx = 0;
+    let rightLegRx = 0;
+    let leftShinRx = 0;
+    let rightShinRx = 0;
+    let capeRx = 0;
+    let toolRx = 0.35;
+    const toolRy = 0;
+    let toolRz = 0;
 
     switch (actionType) {
       case 'idle': {
         const breath = Math.sin(elapsedSec * 2.1);
-        this.hipsPivot.position.y = 0.74 + breath * 0.015;
-        this.leftArmPivot.rotation.z = 0.08 + breath * 0.025;
-        this.rightArmPivot.rotation.z = -0.08 - breath * 0.025;
-        this.leftForearmPivot.rotation.x = -0.18;
-        this.rightForearmPivot.rotation.x = -0.22;
-        this.headPivot.rotation.y = Math.sin(elapsedSec * 0.7) * 0.08;
-        this.capePivot.rotation.x = 0.07 + Math.sin(elapsedSec * 1.8) * 0.03;
+        hipsY = 0.74 + breath * 0.015;
+        torsoRx = breath * 0.02;
+        leftArmRz = 0.08 + breath * 0.025;
+        rightArmRz = -0.08 - breath * 0.025;
+        leftForearmRx = -0.18 - breath * 0.03;
+        rightForearmRx = -0.22 - breath * 0.03;
+        headRy = Math.sin(elapsedSec * 0.7) * 0.09;
+        headRx = Math.sin(elapsedSec * 1.05) * 0.03;
+        capeRx = 0.07 + Math.sin(elapsedSec * 1.8) * 0.03;
         break;
       }
 
       case 'walking': {
         const stride = elapsedSec * 8.5;
         const swing = Math.sin(stride);
-        this.hipsPivot.position.y = 0.74 + Math.abs(Math.cos(stride)) * 0.045;
-        this.leftLegPivot.rotation.x = swing * 0.65;
-        this.rightLegPivot.rotation.x = -swing * 0.65;
-        this.leftShinPivot.rotation.x = Math.max(0, -swing) * 0.52;
-        this.rightShinPivot.rotation.x = Math.max(0, swing) * 0.52;
-        this.leftArmPivot.rotation.x = -swing * 0.48;
-        this.rightArmPivot.rotation.x = swing * 0.52;
-        this.leftForearmPivot.rotation.x = -0.28;
-        this.rightForearmPivot.rotation.x = -0.25;
-        this.torsoPivot.rotation.y = swing * 0.09;
-        this.capePivot.rotation.x = 0.24 + Math.abs(swing) * 0.14;
+        const bounce = Math.abs(Math.cos(stride));
+        hipsY = 0.74 + bounce * 0.045;
+        hipsRz = swing * 0.035;
+        leftLegRx = swing * 0.65;
+        rightLegRx = -swing * 0.65;
+        leftShinRx = Math.max(0, -swing) * 0.54;
+        rightShinRx = Math.max(0, swing) * 0.54;
+        leftArmRx = -swing * 0.48;
+        rightArmRx = swing * 0.52;
+        leftForearmRx = -0.24 - Math.max(0, -swing) * 0.22;
+        rightForearmRx = -0.22 - Math.max(0, swing) * 0.22;
+        torsoRx = 0.06 + bounce * 0.03;
+        torsoRy = swing * 0.1;
+        headRx = -0.04;
+        headRy = -swing * 0.04;
+        capeRx = 0.24 + Math.abs(swing) * 0.14;
         break;
       }
 
       case 'sitting': {
-        this.hipsPivot.position.y = 0.48;
-        this.leftLegPivot.rotation.x = -Math.PI / 2 + 0.12;
-        this.rightLegPivot.rotation.x = -Math.PI / 2 + 0.12;
-        this.leftShinPivot.rotation.x = Math.PI / 2 - 0.18;
-        this.rightShinPivot.rotation.x = Math.PI / 2 - 0.18;
-        this.torsoPivot.rotation.x = -0.06;
-        this.leftArmPivot.rotation.x = -0.35;
-        this.rightArmPivot.rotation.x = -0.35;
-        this.leftForearmPivot.rotation.x = -0.45;
-        this.rightForearmPivot.rotation.x = -0.45;
-        this.headPivot.rotation.y = Math.sin(elapsedSec * 0.85) * 0.16;
-        this.capePivot.rotation.x = 0.22 + Math.sin(elapsedSec * 1.4) * 0.025;
+        hipsY = 0.48;
+        leftLegRx = -Math.PI / 2 + 0.12;
+        rightLegRx = -Math.PI / 2 + 0.12;
+        leftShinRx = Math.PI / 2 - 0.18;
+        rightShinRx = Math.PI / 2 - 0.18;
+        torsoRx = -0.06;
+        leftArmRx = -0.35;
+        rightArmRx = -0.35;
+        leftForearmRx = -0.45;
+        rightForearmRx = -0.45;
+        headRy = Math.sin(elapsedSec * 0.85) * 0.16;
+        capeRx = 0.22 + Math.sin(elapsedSec * 1.4) * 0.025;
         break;
       }
 
       case 'woodcutting': {
-        // Athletic side-stance: torso twists back, axe whips across horizontally/diagonally into Yew tree
+        // Athletic side-stance: slow wind-up, fast diagonal chop, crisp impact recoil
         const phase = (elapsedSec * 1.45) % 1;
-        const strike =
-          phase < 0.45
-            ? Math.sin((phase / 0.45) * (Math.PI / 2)) // wind-up
-            : phase < 0.72
-              ? 1 - ((phase - 0.45) / 0.27) * 1.35 // fast chop
-              : -0.35 + ((phase - 0.72) / 0.28) * 0.35; // impact recoil
-        this.hipsPivot.position.y = 0.71;
-        this.leftLegPivot.rotation.x = -0.18;
-        this.rightLegPivot.rotation.x = 0.22;
-        this.leftShinPivot.rotation.x = 0.24;
-        this.rightShinPivot.rotation.x = 0.15;
-        this.torsoPivot.rotation.y = -0.45 * strike + 0.22;
-        this.torsoPivot.rotation.x = 0.16 + (1 - strike) * 0.14;
-        this.rightArmPivot.rotation.x = -0.95 - strike * 0.75;
-        this.rightArmPivot.rotation.z = -0.65 * strike - 0.15;
-        this.rightForearmPivot.rotation.x = -0.55 - strike * 0.35;
-        this.leftArmPivot.rotation.x = -0.65;
-        this.leftArmPivot.rotation.z = 0.28;
-        this.leftForearmPivot.rotation.x = -0.5;
-        this.toolAnchor.rotation.set(0.85, 0, -0.35);
-        this.capePivot.rotation.x = 0.22 + Math.abs(strike) * 0.16;
+        let strike = 0;
+        if (phase < 0.48) {
+          const t = phase / 0.48;
+          strike = 1 - Math.pow(1 - t, 3); // easeOutCubic wind-up
+        } else if (phase < 0.68) {
+          const t = (phase - 0.48) / 0.2;
+          strike = 1 - t * t * 1.38; // easeInQuad fast chop
+        } else {
+          const t = (phase - 0.68) / 0.32;
+          strike = -0.38 * (1 - Math.sin(t * (Math.PI / 2))); // impact hold & smooth return
+        }
+        hipsY = 0.71 - Math.max(0, -strike) * 0.04;
+        leftLegRx = -0.18;
+        rightLegRx = 0.22;
+        leftShinRx = 0.24;
+        rightShinRx = 0.15;
+        torsoRy = -0.45 * strike + 0.22;
+        torsoRx = 0.16 + (1 - strike) * 0.14;
+        torsoRz = -0.08 * strike;
+        headRx = 0.12 + Math.max(0, -strike) * 0.12;
+        headRy = -torsoRy * 0.45;
+        rightArmRx = -0.95 - strike * 0.78;
+        rightArmRz = -0.65 * strike - 0.15;
+        rightForearmRx = -0.55 - strike * 0.35;
+        leftArmRx = -0.65;
+        leftArmRz = 0.28;
+        leftForearmRx = -0.5;
+        toolRx = 0.85;
+        toolRz = -0.35;
+        capeRx = 0.22 + Math.abs(strike) * 0.16;
         break;
       }
 
       case 'mining': {
-        // Two-handed overhead pickaxe strike with torso lean-back, knee bend & crisp rock impact
+        // Two-handed overhead pickaxe strike: slow raise, explosive snap down, impact recoil
         const phase = (elapsedSec * 1.5) % 1;
-        const lift =
-          phase < 0.48
-            ? Math.sin((phase / 0.48) * (Math.PI / 2)) // raise high overhead
-            : phase < 0.7
-              ? 1 - Math.pow((phase - 0.48) / 0.22, 2) * 1.25 // snap downward
-              : -0.25 + ((phase - 0.7) / 0.3) * 0.25; // crisp impact pause & reset
-        const bend = Math.max(0, -lift) * 1.2;
-        this.hipsPivot.position.y = 0.74 - bend * 0.14;
-        this.leftLegPivot.rotation.x = -0.25 - bend * 0.35;
-        this.rightLegPivot.rotation.x = 0.18 - bend * 0.2;
-        this.leftShinPivot.rotation.x = 0.32 + bend * 0.45;
-        this.rightShinPivot.rotation.x = 0.16 + bend * 0.3;
-        this.torsoPivot.rotation.x = -0.18 * lift + 0.22 + bend * 0.55;
-        this.rightArmPivot.rotation.x = -1.45 - lift * 1.25;
-        this.rightForearmPivot.rotation.x = -0.45 - lift * 0.3;
-        this.leftArmPivot.rotation.x = -1.1 - lift * 0.85;
-        this.leftForearmPivot.rotation.x = -0.55;
-        this.toolAnchor.rotation.set(0.55, 0, 0);
-        this.capePivot.rotation.x = 0.18 + Math.max(0, lift) * 0.18 + bend * 0.2;
+        let lift = 0;
+        if (phase < 0.5) {
+          const t = phase / 0.5;
+          lift = 1 - Math.pow(1 - t, 3); // easeOutCubic overhead raise
+        } else if (phase < 0.68) {
+          const t = (phase - 0.5) / 0.18;
+          lift = 1 - t * t * 1.28; // easeInQuad snap downward
+        } else {
+          const t = (phase - 0.68) / 0.32;
+          lift = -0.28 * (1 - Math.sin(t * (Math.PI / 2))); // crisp impact pause & reset
+        }
+        const bend = Math.max(0, -lift) * 1.25;
+        hipsY = 0.74 - bend * 0.14;
+        leftLegRx = -0.25 - bend * 0.35;
+        rightLegRx = 0.18 - bend * 0.2;
+        leftShinRx = 0.32 + bend * 0.45;
+        rightShinRx = 0.16 + bend * 0.3;
+        torsoRx = -0.18 * lift + 0.22 + bend * 0.55;
+        headRx = 0.18 + bend * 0.22;
+        rightArmRx = -1.45 - lift * 1.25;
+        rightForearmRx = -0.45 - lift * 0.3;
+        leftArmRx = -1.1 - lift * 0.85;
+        leftForearmRx = -0.55;
+        toolRx = 0.55;
+        capeRx = 0.18 + Math.max(0, lift) * 0.18 + bend * 0.2;
         break;
       }
 
       case 'fishing': {
         if (targetTool === 'harpoon') {
-          // Vigorous overhead harpoon lunge into River Oak
-          const thrust = Math.sin(elapsedSec * 4.4);
-          const lunge = Math.max(0, thrust);
-          this.hipsPivot.position.y = 0.72 - lunge * 0.08;
-          this.leftLegPivot.rotation.x = -0.22 - lunge * 0.2;
-          this.rightLegPivot.rotation.x = 0.24;
-          this.leftShinPivot.rotation.x = 0.28 + lunge * 0.2;
-          this.torsoPivot.rotation.x = 0.18 + lunge * 0.28;
-          this.rightArmPivot.rotation.x = -1.55 + thrust * 0.95;
-          this.rightForearmPivot.rotation.x = -0.4 + lunge * 0.35;
-          this.leftArmPivot.rotation.x = -0.55;
-          this.leftForearmPivot.rotation.x = -0.45;
-          this.toolAnchor.rotation.set(0.8, 0, 0);
-          this.capePivot.rotation.x = 0.18 + lunge * 0.14;
+          // Vigorous overhead harpoon lunge with anticipation & snap
+          const phase = (elapsedSec * 1.35) % 1;
+          let lunge = 0;
+          if (phase < 0.45) {
+            const t = phase / 0.45;
+            lunge = -0.35 * Math.sin(t * (Math.PI / 2)); // pull back
+          } else if (phase < 0.68) {
+            const t = (phase - 0.45) / 0.23;
+            lunge = -0.35 + t * t * 1.35; // fast thrust
+          } else {
+            const t = (phase - 0.68) / 0.32;
+            lunge = 1 - Math.sin(t * (Math.PI / 2)); // recover
+          }
+          const forward = Math.max(0, lunge);
+          hipsY = 0.72 - forward * 0.08;
+          leftLegRx = -0.22 - forward * 0.2;
+          rightLegRx = 0.24;
+          leftShinRx = 0.28 + forward * 0.2;
+          torsoRx = 0.18 + lunge * 0.28;
+          headRx = 0.15 + forward * 0.1;
+          rightArmRx = -1.55 + lunge * 0.95;
+          rightForearmRx = -0.4 + forward * 0.35;
+          leftArmRx = -0.55;
+          leftForearmRx = -0.45;
+          toolRx = 0.8;
+          capeRx = 0.18 + forward * 0.14;
         } else {
           // Lobster pot crouch & rhythmic water dip
           const dip = Math.sin(elapsedSec * 3.1);
-          this.hipsPivot.position.y = 0.64 - Math.max(0, dip) * 0.12;
-          this.leftLegPivot.rotation.x = -0.38 - Math.max(0, dip) * 0.2;
-          this.rightLegPivot.rotation.x = -0.32 - Math.max(0, dip) * 0.2;
-          this.leftShinPivot.rotation.x = 0.55 + Math.max(0, dip) * 0.25;
-          this.rightShinPivot.rotation.x = 0.5 + Math.max(0, dip) * 0.25;
-          this.torsoPivot.rotation.x = 0.38 + dip * 0.18;
-          this.rightArmPivot.rotation.x = -0.85 - dip * 0.45;
-          this.rightForearmPivot.rotation.x = -0.45;
-          this.leftArmPivot.rotation.x = -0.55 - dip * 0.25;
-          this.leftForearmPivot.rotation.x = -0.45;
-          this.capePivot.rotation.x = 0.26;
+          const crouch = Math.max(0, dip);
+          hipsY = 0.64 - crouch * 0.12;
+          leftLegRx = -0.38 - crouch * 0.2;
+          rightLegRx = -0.32 - crouch * 0.2;
+          leftShinRx = 0.55 + crouch * 0.25;
+          rightShinRx = 0.5 + crouch * 0.25;
+          torsoRx = 0.38 + dip * 0.18;
+          headRx = 0.22 + crouch * 0.1;
+          rightArmRx = -0.85 - dip * 0.45;
+          rightForearmRx = -0.45;
+          leftArmRx = -0.55 - dip * 0.25;
+          leftForearmRx = -0.45;
+          capeRx = 0.26;
         }
         break;
       }
@@ -460,39 +518,103 @@ export class OSRSCharacterAvatar {
       case 'firemaking': {
         // Kneeling on one knee & rapidly striking tinderbox back and forth
         const spark = Math.sin(elapsedSec * 12.0);
-        this.hipsPivot.position.y = 0.42;
-        this.leftLegPivot.rotation.x = -1.15;
-        this.leftShinPivot.rotation.x = 1.35;
-        this.rightLegPivot.rotation.x = 0.45;
-        this.rightShinPivot.rotation.x = 1.1;
-        this.torsoPivot.rotation.x = 0.56;
-        this.rightArmPivot.rotation.x = -0.85 + spark * 0.22;
-        this.rightArmPivot.rotation.z = -0.18 + spark * 0.16;
-        this.rightForearmPivot.rotation.x = -0.65 + spark * 0.35;
-        this.leftArmPivot.rotation.x = -0.78 - spark * 0.12;
-        this.leftForearmPivot.rotation.x = -0.58;
-        this.capePivot.rotation.x = 0.38;
+        hipsY = 0.42;
+        leftLegRx = -1.15;
+        leftShinRx = 1.35;
+        rightLegRx = 0.45;
+        rightShinRx = 1.1;
+        torsoRx = 0.56 + spark * 0.03;
+        headRx = 0.28;
+        rightArmRx = -0.85 + spark * 0.22;
+        rightArmRz = -0.18 + spark * 0.16;
+        rightForearmRx = -0.65 + spark * 0.35;
+        leftArmRx = -0.78 - spark * 0.12;
+        leftForearmRx = -0.58;
+        capeRx = 0.38;
         break;
       }
 
       case 'cooking': {
         // Leaning over fire/range with rhythmic two-handed tending/flipping motion
         const flip = Math.sin(elapsedSec * 3.8);
-        this.hipsPivot.position.y = 0.71;
-        this.leftLegPivot.rotation.x = -0.14;
-        this.rightLegPivot.rotation.x = 0.16;
-        this.leftShinPivot.rotation.x = 0.18;
-        this.torsoPivot.rotation.x = 0.32 + flip * 0.08;
-        this.rightArmPivot.rotation.x = -0.88 + flip * 0.36;
-        this.rightArmPivot.rotation.y = flip * 0.28;
-        this.rightForearmPivot.rotation.x = -0.55 + flip * 0.22;
-        this.leftArmPivot.rotation.x = -0.75 - flip * 0.18;
-        this.leftForearmPivot.rotation.x = -0.52;
-        this.headPivot.rotation.x = 0.2;
-        this.capePivot.rotation.x = 0.22;
+        hipsY = 0.71;
+        leftLegRx = -0.14;
+        rightLegRx = 0.16;
+        leftShinRx = 0.18;
+        torsoRx = 0.32 + flip * 0.08;
+        rightArmRx = -0.88 + flip * 0.36;
+        rightArmRy = flip * 0.28;
+        rightForearmRx = -0.55 + flip * 0.22;
+        leftArmRx = -0.75 - flip * 0.18;
+        leftForearmRx = -0.52;
+        headRx = 0.2;
+        capeRx = 0.22;
         break;
       }
     }
+
+    // Apply smooth exponential damping toward target pose
+    const damp = (current: number, target: number): number =>
+      current + (target - current) * blendAlpha;
+
+    this.hipsPivot.position.set(0, damp(this.hipsPivot.position.y, hipsY), 0);
+    this.hipsPivot.rotation.set(
+      damp(this.hipsPivot.rotation.x, hipsRx),
+      damp(this.hipsPivot.rotation.y, hipsRy),
+      damp(this.hipsPivot.rotation.z, hipsRz),
+    );
+    this.torsoPivot.rotation.set(
+      damp(this.torsoPivot.rotation.x, torsoRx),
+      damp(this.torsoPivot.rotation.y, torsoRy),
+      damp(this.torsoPivot.rotation.z, torsoRz),
+    );
+    this.headPivot.rotation.set(
+      damp(this.headPivot.rotation.x, headRx),
+      damp(this.headPivot.rotation.y, headRy),
+      damp(this.headPivot.rotation.z, headRz),
+    );
+    this.leftArmPivot.rotation.set(
+      damp(this.leftArmPivot.rotation.x, leftArmRx),
+      damp(this.leftArmPivot.rotation.y, leftArmRy),
+      damp(this.leftArmPivot.rotation.z, leftArmRz),
+    );
+    this.rightArmPivot.rotation.set(
+      damp(this.rightArmPivot.rotation.x, rightArmRx),
+      damp(this.rightArmPivot.rotation.y, rightArmRy),
+      damp(this.rightArmPivot.rotation.z, rightArmRz),
+    );
+    this.leftForearmPivot.rotation.set(
+      damp(this.leftForearmPivot.rotation.x, leftForearmRx),
+      0,
+      0,
+    );
+    this.rightForearmPivot.rotation.set(
+      damp(this.rightForearmPivot.rotation.x, rightForearmRx),
+      0,
+      0,
+    );
+    this.leftLegPivot.rotation.set(damp(this.leftLegPivot.rotation.x, leftLegRx), 0, 0);
+    this.rightLegPivot.rotation.set(
+      damp(this.rightLegPivot.rotation.x, rightLegRx),
+      0,
+      0,
+    );
+    this.leftShinPivot.rotation.set(
+      damp(this.leftShinPivot.rotation.x, leftShinRx),
+      0,
+      0,
+    );
+    this.rightShinPivot.rotation.set(
+      damp(this.rightShinPivot.rotation.x, rightShinRx),
+      0,
+      0,
+    );
+    this.capePivot.rotation.set(damp(this.capePivot.rotation.x, capeRx), 0, 0);
+    this.toolAnchor.rotation.set(
+      damp(this.toolAnchor.rotation.x, toolRx),
+      damp(this.toolAnchor.rotation.y, toolRy),
+      damp(this.toolAnchor.rotation.z, toolRz),
+    );
   }
 
   public dispose(): void {
