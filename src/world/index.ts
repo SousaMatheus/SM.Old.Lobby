@@ -43,3 +43,9 @@ export {
   type CircleObstacle,
   type WorldBounds,
 } from './worldLayout';
+export {
+  findPath,
+  hasLineOfSight,
+  type FindPathOptions,
+  type PathPoint,
+} from './pathfinding';

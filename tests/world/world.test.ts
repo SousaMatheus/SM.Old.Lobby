@@ -10,15 +10,18 @@ import {
   clampToWalkable,
   createWorldMaterialPalette,
   disposeMaterialPalette,
+  findPath,
   getBenchSeatTransform,
   getInteractableNodes,
   getTerrainHeight,
+  hasLineOfSight,
   isWalkable,
   PLAYER_SPAWN_POSITION,
   STATIC_WORLD_NODES,
   WORLD_BOUNDS,
   WORLD_CREATURES,
 } from '../../src/world';
+import { GameEngine } from '../../src/engine/GameEngine';
 
 const FORBIDDEN_ANIMALS = [
   'cow',
@@ -276,5 +279,89 @@ describe('Procedural 3D Environment & Cindermaw Dragon Rig', () => {
     expect(cindermaw.dragonGroup.userData.nodeId).toBe('cindermaw-dragon');
 
     disposeMaterialPalette(palette);
+  });
+
+  it('routes around River Oak via the wooden bridge when walking from the fishing pier to a west-side tree', () => {
+    const startX = 21.5;
+    const startZ = -2;
+    const yewTree = STATIC_WORLD_NODES.find(
+      (n) => n.kind === 'yew_tree' && n.position.x < 13.5,
+    );
+    expect(yewTree).toBeDefined();
+
+    const path = findPath(startX, startZ, yewTree!.position.x, yewTree!.position.z);
+    expect(path.length).toBeGreaterThan(1);
+
+    // Every segment along the path must remain walkable (never cut through river water)
+    let prevX = startX;
+    let prevZ = startZ;
+    for (const pt of path) {
+      expect(isWalkable(pt.x, pt.z)).toBe(true);
+      expect(hasLineOfSight(prevX, prevZ, pt.x, pt.z, isWalkable)).toBe(true);
+      prevX = pt.x;
+      prevZ = pt.z;
+    }
+
+    // Engine should walk the path without getting stuck and start woodcutting on arrival
+    const engine = new GameEngine({
+      nodes: [...STATIC_WORLD_NODES],
+    });
+    const state = engine.getState();
+    state.position.x = startX;
+    state.position.z = startZ;
+
+    engine.interactWithNode(yewTree!.id, 1000);
+    expect(engine.getState().activeAction.type).toBe('walking');
+
+    for (let step = 0; step < 300; step++) {
+      engine.step(50, 1000 + (step + 1) * 50);
+      const pos = engine.getState().position;
+      expect(isWalkable(pos.x, pos.z)).toBe(true);
+      if (engine.getState().activeAction.type === 'woodcutting') {
+        break;
+      }
+    }
+
+    expect(engine.getState().activeAction.type).toBe('woodcutting');
+  });
+
+  it('routes around circular and box obstacles from any walkable location', () => {
+    // Route across the central fountain / plaza area
+    const pathAcrossCenter = findPath(-8, 0, 8, 0);
+    expect(pathAcrossCenter.length).toBeGreaterThanOrEqual(1);
+    let prevX = -8;
+    let prevZ = 0;
+    for (const pt of pathAcrossCenter) {
+      expect(isWalkable(pt.x, pt.z)).toBe(true);
+      expect(hasLineOfSight(prevX, prevZ, pt.x, pt.z, isWalkable)).toBe(true);
+      prevX = pt.x;
+      prevZ = pt.z;
+    }
+
+    // Route from west side to east side of River Oak
+    const pathToEast = findPath(-2, 2, 25, -4);
+    expect(pathToEast.length).toBeGreaterThan(1);
+    prevX = -2;
+    prevZ = 2;
+    for (const pt of pathToEast) {
+      expect(isWalkable(pt.x, pt.z)).toBe(true);
+      expect(hasLineOfSight(prevX, prevZ, pt.x, pt.z, isWalkable)).toBe(true);
+      prevX = pt.x;
+      prevZ = pt.z;
+    }
+  });
+
+  it('emits a warning and does not get stuck when target is completely unreachable', () => {
+    const engine = new GameEngine({
+      isWalkable: (x, z) => x < 0 && z >= -32 && z <= 32 && x >= -32,
+    });
+    engine.getState().position.x = -5;
+    engine.getState().position.z = 0;
+
+    const events = engine.walkTo(20, 0, 1000);
+    expect(
+      events.some((e) => e.type === 'game_message' && e.category === 'warning'),
+    ).toBe(true);
+    expect(engine.getState().activeAction.type).toBe('idle');
   });
 });
