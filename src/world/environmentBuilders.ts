@@ -1067,7 +1067,11 @@ export class CampfireManager {
       if (existing) {
         existing.fire = fire;
         existing.group.position.set(fire.x, 0, fire.z);
-        existing.light?.position.set(fire.x, CAMPFIRE_LIGHT_HEIGHT, fire.z);
+        if (!existing.light) {
+          existing.light = this.acquireLight(fire);
+        } else {
+          existing.light.position.set(fire.x, CAMPFIRE_LIGHT_HEIGHT, fire.z);
+        }
         continue;
       }
 

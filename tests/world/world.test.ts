@@ -177,6 +177,12 @@ describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
     expect(lit.position.x).toBe(0);
     expect(lit.position.y).toBeGreaterThan(0);
 
+    // Partial expiry: when lit fires expire, surviving lightless fires reuse the freed lights
+    const survivors = many.slice(CAMPFIRE_LIGHT_POOL_SIZE);
+    manager.syncFires(survivors);
+    expect(countLights()).toBe(CAMPFIRE_LIGHT_POOL_SIZE);
+    expect(litIntensity()).toBe(survivors.length);
+
     // All fires expire: pool remains, lights go dark and are reusable
     manager.syncFires([]);
     expect(countLights()).toBe(CAMPFIRE_LIGHT_POOL_SIZE);

@@ -200,6 +200,9 @@ export class OakbridgeLobbyWorld {
     this.scene.add(prewarm);
     try {
       this.renderer.compile(this.scene, this.camera);
+    } catch (error) {
+      // Pre-warming is a startup optimization; never abort world construction if compilation fails.
+      console.warn('[OakbridgeLobbyWorld] Shader pre-warm skipped:', error);
     } finally {
       this.scene.remove(prewarm);
     }
