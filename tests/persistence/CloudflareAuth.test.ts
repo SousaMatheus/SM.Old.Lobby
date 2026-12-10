@@ -87,8 +87,12 @@ function createInMemoryD1(): D1DatabaseLike {
           } else if (query.startsWith('DELETE FROM sessions')) {
             sessions.delete(String(args[0]));
           } else if (query.startsWith('INSERT INTO player_states')) {
-            states.set(String(args[0]), {
-              user_id: String(args[0]),
+            const userId = String(args[0]);
+            if (query.includes('DO NOTHING') && states.has(userId)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            states.set(userId, {
+              user_id: userId,
               state_json: String(args[1]),
               updated_at: Number(args[2]),
             });

@@ -16,6 +16,7 @@ import {
   findUserByUsername,
   findValidSession,
   getPlayerStateRow,
+  insertPlayerStateJsonIfAbsent,
   upsertPlayerStateJson,
   upsertPlayerStateJsonIfUnchanged,
   type D1DatabaseLike,
@@ -253,7 +254,7 @@ export async function handleApiRequest(
   }
 
   if (path === '/api/player/state' && request.method === 'GET') {
-    const row = await getPlayerStateRow(env.DB, session.user_id);
+    let row = await getPlayerStateRow(env.DB, session.user_id);
     if (!row) {
       const cleanState = createCleanAccountState(
         session.user_id,
@@ -261,13 +262,16 @@ export async function handleApiRequest(
         undefined,
         nowMs,
       );
-      await upsertPlayerStateJson(
+      await insertPlayerStateJsonIfAbsent(
         env.DB,
         session.user_id,
         JSON.stringify(cleanState),
         nowMs,
       );
-      return jsonResponse(request, { state: cleanState });
+      row = await getPlayerStateRow(env.DB, session.user_id);
+      if (!row) {
+        return jsonResponse(request, { state: cleanState });
+      }
     }
     try {
       return jsonResponse(request, { state: JSON.parse(row.state_json) });
@@ -295,17 +299,20 @@ export async function handleApiRequest(
         undefined,
         nowMs,
       );
-      await upsertPlayerStateJson(
+      await insertPlayerStateJsonIfAbsent(
         env.DB,
         session.user_id,
         JSON.stringify(cleanState),
         nowMs,
       );
-      previousRow = {
-        user_id: session.user_id,
-        state_json: JSON.stringify(cleanState),
-        updated_at: nowMs,
-      };
+      previousRow = await getPlayerStateRow(env.DB, session.user_id);
+      if (!previousRow) {
+        return jsonResponse(
+          request,
+          { error: 'Failed to initialize account state.' },
+          500,
+        );
+      }
     }
 
     let previousState: PlayerState | null = null;
@@ -325,11 +332,12 @@ export async function handleApiRequest(
       return jsonResponse(request, { error: validation.error }, 400);
     }
 
+    const nextUpdatedAt = validation.state.updatedAt;
     const committed = await upsertPlayerStateJsonIfUnchanged(
       env.DB,
       session.user_id,
       JSON.stringify(validation.state),
-      nowMs,
+      nextUpdatedAt,
       previousRow.updated_at,
     );
     if (!committed) {
@@ -339,7 +347,7 @@ export async function handleApiRequest(
         409,
       );
     }
-    return jsonResponse(request, { ok: true, updatedAt: nowMs });
+    return jsonResponse(request, { ok: true, updatedAt: nextUpdatedAt });
   }
 
   return jsonResponse(request, { error: 'Not found.' }, 404);

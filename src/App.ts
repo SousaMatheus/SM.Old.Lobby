@@ -80,6 +80,9 @@ export class OldLobbyApp {
   private elapsedSec = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private inFlightSave: Promise<void> | null = null;
+  private saveRevision = 0;
+  private failedSaveRevision = 0;
+  private accountSessionCounter = 0;
   private hasUnsavedProgress = false;
   private lastSaveWarningAt = 0;
   private lobbyConnectionId = 'local-player';
@@ -307,6 +310,8 @@ export class OldLobbyApp {
                 username: result.user.username,
               });
             }
+            this.accountSessionCounter += 1;
+            this.failedSaveRevision = 0;
             this.hasUnsavedProgress = false;
             this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
             this.authModal.close();
@@ -350,6 +355,8 @@ export class OldLobbyApp {
                 username: result.user.username,
               });
             }
+            this.accountSessionCounter += 1;
+            this.failedSaveRevision = 0;
             this.hasUnsavedProgress = false;
             this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
             this.authModal.close();
@@ -364,13 +371,34 @@ export class OldLobbyApp {
           this.creator.open();
         },
         onLogout: async () => {
+          let pending: Promise<void> | null = null;
           if (this.saveTimer !== null) {
             clearTimeout(this.saveTimer);
             this.saveTimer = null;
-            await this.persistNowAsync();
+            pending = this.persistNowAsync();
           } else if (this.inFlightSave) {
-            await this.inFlightSave.catch(() => {});
+            pending = this.inFlightSave.catch(() => {});
           }
+          if (pending) {
+            let timedOut = false;
+            await Promise.race([
+              pending,
+              new Promise<void>((resolve) =>
+                setTimeout(() => {
+                  timedOut = true;
+                  resolve();
+                }, 1500),
+              ),
+            ]);
+            if (timedOut) {
+              this.hud.addGameMessage(
+                'Warning: account save timed out before logout; latest progress may be unsaved.',
+                'warning',
+              );
+            }
+          }
+          this.accountSessionCounter += 1;
+          this.failedSaveRevision = 0;
           await this.repository.logout();
           this.hasUnsavedProgress = false;
           const guestSaved = await this.repository.loadPlayer();
@@ -870,10 +898,13 @@ export class OldLobbyApp {
   }
 
   private async persistNowAsync(): Promise<void> {
+    const rev = ++this.saveRevision;
+    const sessionCounter = this.accountSessionCounter;
     const savePromise = this.repository
       .savePlayer(this.engine.getState())
       .then(() => {
-        if (this.hasUnsavedProgress) {
+        if (this.accountSessionCounter !== sessionCounter) return;
+        if (this.hasUnsavedProgress && rev >= this.failedSaveRevision) {
           this.hasUnsavedProgress = false;
           const user = this.repository.getCurrentUser();
           this.hud?.updateAccountStatus(
@@ -883,7 +914,8 @@ export class OldLobbyApp {
         }
       })
       .catch(() => {
-        if (this.isDisposed) return;
+        if (this.isDisposed || this.accountSessionCounter !== sessionCounter) return;
+        this.failedSaveRevision = Math.max(this.failedSaveRevision, rev);
         this.hasUnsavedProgress = true;
         const user = this.repository.getCurrentUser();
         if (user) {

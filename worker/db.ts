@@ -125,6 +125,22 @@ export async function getPlayerStateJson(
   return row ? row.state_json : null;
 }
 
+export async function insertPlayerStateJsonIfAbsent(
+  db: D1DatabaseLike,
+  userId: string,
+  stateJson: string,
+  updatedAt: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO player_states (user_id, state_json, updated_at)
+       VALUES (?1, ?2, ?3)
+       ON CONFLICT(user_id) DO NOTHING`,
+    )
+    .bind(userId, stateJson, updatedAt)
+    .run();
+}
+
 export async function upsertPlayerStateJson(
   db: D1DatabaseLike,
   userId: string,

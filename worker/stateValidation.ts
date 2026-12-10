@@ -410,6 +410,9 @@ export function validatePlayerStateTransition(
   }
 
   // Persistent progression budget (does not renew grace on zero-elapsed saves)
+  const effectiveNowMs = previousState
+    ? Math.max(nowMs, previousState.updatedAt || nowMs)
+    : nowMs;
   let nextBudgetMs = TRANSITION_GRACE_MS;
   if (!previousState) {
     if (totalNewItemsGained > 0 || totalXpGain > 0) {
@@ -424,7 +427,10 @@ export function validatePlayerStateTransition(
       Number.isFinite(previousState.progressionBudgetMs)
         ? Math.max(0, Math.min(TRANSITION_GRACE_MS, previousState.progressionBudgetMs))
         : TRANSITION_GRACE_MS;
-    const elapsedMs = Math.max(0, nowMs - (previousState.updatedAt || nowMs));
+    const elapsedMs = Math.max(
+      0,
+      effectiveNowMs - (previousState.updatedAt || effectiveNowMs),
+    );
     const availableBudgetMs = prevBudgetMs + elapsedMs;
     const maxActions = Math.floor(availableBudgetMs / MIN_ACTION_TICK_MS);
     const maxNewItems = Math.floor(availableBudgetMs / MIN_ITEM_TICK_MS);
@@ -472,8 +478,8 @@ export function validatePlayerStateTransition(
     skills: validatedSkills,
     inventory: validatedInventory,
     position: sanitizePosition(next.position, previousState?.position),
-    activeAction: sanitizeActiveAction(next.activeAction, nowMs),
-    updatedAt: nowMs,
+    activeAction: sanitizeActiveAction(next.activeAction, effectiveNowMs),
+    updatedAt: effectiveNowMs,
     progressionBudgetMs: nextBudgetMs,
   };
 
