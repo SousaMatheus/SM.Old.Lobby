@@ -9,6 +9,7 @@ export interface AuthUser {
 export interface AuthResult {
   ok: boolean;
   user?: AuthUser;
+  state?: PlayerState;
   error?: string;
 }
 
@@ -16,19 +17,53 @@ const TOKEN_STORAGE_KEY = 'sm-old-lobby:session-token:v1';
 
 /**
  * Hybrid persistence & authentication repository for Cloudflare Workers + D1 SQLite.
- * - Uses same-origin `/api/*` when hosted on Cloudflare Workers, or `VITE_API_BASE_URL` if set.
- * - Always mirrors locally via `BrowserPlayerRepository` (IndexedDB + localStorage) so
- *   static GitHub Pages hosting and Guest mode work seamlessly with zero console errors.
+ * - Authenticated accounts use D1 (`/api/player/state`) as the single source of truth
+ *   so item quantities never diverge between browser storage and the database.
+ * - Unauthenticated Guest mode & static GitHub Pages hosting use `BrowserPlayerRepository`.
  */
+class NonRetryableSaveError extends Error {}
+
+export interface CloudflareRepositoryOptions {
+  localRepo?: BrowserPlayerRepository;
+  apiBaseUrl?: string;
+  maxSaveRetries?: number;
+  retryDelayMs?: number;
+}
+
 export class CloudflarePlayerRepository implements PlayerRepository {
   private readonly localRepo: BrowserPlayerRepository;
   private readonly apiBaseUrl: string;
+  private readonly maxSaveRetries: number;
+  private readonly retryDelayMs: number;
   private sessionToken: string | null = null;
   private currentUser: AuthUser | null = null;
   private backendReachable: boolean | null = null;
+  private sessionEpoch = 0;
 
-  public constructor(localRepo = new BrowserPlayerRepository(), apiBaseUrl?: string) {
-    this.localRepo = localRepo;
+  public constructor(
+    localRepoOrOptions:
+      | BrowserPlayerRepository
+      | CloudflareRepositoryOptions = new BrowserPlayerRepository(),
+    apiBaseUrl?: string,
+  ) {
+    if (localRepoOrOptions instanceof BrowserPlayerRepository) {
+      this.localRepo = localRepoOrOptions;
+      this.maxSaveRetries = 2;
+      this.retryDelayMs = 150;
+    } else {
+      this.localRepo = localRepoOrOptions.localRepo ?? new BrowserPlayerRepository();
+      apiBaseUrl = localRepoOrOptions.apiBaseUrl ?? apiBaseUrl;
+      const rawRetries = localRepoOrOptions.maxSaveRetries;
+      this.maxSaveRetries =
+        typeof rawRetries === 'number' && Number.isFinite(rawRetries) && rawRetries >= 0
+          ? Math.floor(rawRetries)
+          : 2;
+      const rawDelay = localRepoOrOptions.retryDelayMs;
+      this.retryDelayMs =
+        typeof rawDelay === 'number' && Number.isFinite(rawDelay) && rawDelay >= 0
+          ? rawDelay
+          : 150;
+    }
     const envBase =
       typeof import.meta !== 'undefined' &&
       (import.meta as { env?: Record<string, string | undefined> }).env
@@ -164,6 +199,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
       const data = (await res.json()) as {
         user?: AuthUser;
         token?: string;
+        state?: PlayerState;
         error?: string;
       };
 
@@ -174,8 +210,9 @@ export class CloudflarePlayerRepository implements PlayerRepository {
       if (data.token) {
         this.storeToken(data.token);
       }
+      this.sessionEpoch += 1;
       this.currentUser = data.user;
-      return { ok: true, user: data.user };
+      return { ok: true, user: data.user, state: data.state };
     } catch {
       this.backendReachable = false;
       return {
@@ -218,6 +255,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
       if (data.token) {
         this.storeToken(data.token);
       }
+      this.sessionEpoch += 1;
       this.currentUser = data.user;
       return { ok: true, user: data.user };
     } catch {
@@ -230,6 +268,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
   }
 
   public async logout(): Promise<void> {
+    this.sessionEpoch += 1;
     try {
       if (this.backendReachable) {
         await fetch(this.apiUrl('/api/auth/logout'), {
@@ -248,41 +287,80 @@ export class CloudflarePlayerRepository implements PlayerRepository {
 
   public async loadPlayer(): Promise<PlayerState | null> {
     if (this.currentUser) {
-      try {
-        const res = await fetch(this.apiUrl('/api/player/state'), {
-          method: 'GET',
-          credentials: 'include',
-          headers: this.buildHeaders(),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { state?: PlayerState | null };
-          if (data.state) {
-            await this.localRepo.savePlayer(data.state);
-            return data.state;
-          }
-        }
-      } catch {
-        // Fall back to local cache
+      const res = await fetch(this.apiUrl('/api/player/state'), {
+        method: 'GET',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to load account state (HTTP ${res.status}).`);
       }
+      const data = (await res.json()) as { state?: PlayerState | null };
+      return data.state ?? null;
     }
     return this.localRepo.loadPlayer();
   }
 
   public async savePlayer(state: PlayerState): Promise<void> {
-    await this.localRepo.savePlayer(state);
-
     if (this.currentUser) {
-      try {
-        await fetch(this.apiUrl('/api/player/state'), {
-          method: 'PUT',
-          credentials: 'include',
-          headers: this.buildHeaders(),
-          body: JSON.stringify({ state }),
-        });
-      } catch {
-        // Local mirror already persisted safely
+      const startEpoch = this.sessionEpoch;
+      let lastError: Error | null = null;
+      for (let attempt = 0; attempt <= this.maxSaveRetries; attempt += 1) {
+        if (this.sessionEpoch !== startEpoch) {
+          throw new Error('Session changed while saving account state.');
+        }
+
+        try {
+          const res = await fetch(this.apiUrl('/api/player/state'), {
+            method: 'PUT',
+            credentials: 'include',
+            headers: this.buildHeaders(),
+            body: JSON.stringify({ state }),
+          });
+          if (this.sessionEpoch !== startEpoch) {
+            throw new Error('Session changed while saving account state.');
+          }
+          if (res.ok) {
+            return;
+          }
+
+          let message = `Failed to save account state (HTTP ${res.status}).`;
+          try {
+            const data = (await res.json()) as { error?: string };
+            if (data.error) {
+              message = data.error;
+            }
+          } catch {
+            // Ignore non-JSON error body
+          }
+
+          // Do not retry deterministic 4xx client/validation rejections
+          if (res.status >= 400 && res.status < 500) {
+            throw new NonRetryableSaveError(message);
+          }
+
+          lastError = new Error(message);
+        } catch (err) {
+          if (err instanceof NonRetryableSaveError) {
+            throw new Error(err.message);
+          }
+          if (this.sessionEpoch !== startEpoch) {
+            throw new Error('Session changed while saving account state.');
+          }
+          lastError = err instanceof Error ? err : new Error(String(err));
+        }
+
+        if (attempt < this.maxSaveRetries && this.retryDelayMs > 0) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, this.retryDelayMs * (attempt + 1)),
+          );
+        }
       }
+
+      throw lastError ?? new Error('Failed to save account state.');
     }
+
+    await this.localRepo.savePlayer(state);
   }
 
   public exportSnapshot(state: PlayerState): string {

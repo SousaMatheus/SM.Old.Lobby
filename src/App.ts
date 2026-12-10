@@ -1,4 +1,4 @@
-﻿import { ClockSyncedOSRSRadio, OSRS_RADIO_PLAYLIST, OSRSSoundEngine } from './audio';
+import { ClockSyncedOSRSRadio, OSRS_RADIO_PLAYLIST, OSRSSoundEngine } from './audio';
 import { OSRSCharacterAvatar, type CharacterActionType } from './character';
 import {
   GameEngine,
@@ -79,6 +79,13 @@ export class OldLobbyApp {
   private lastEngineTickMs = Date.now();
   private elapsedSec = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private inFlightSave: Promise<void> | null = null;
+  private saveRevision = 0;
+  private failedSaveRevision = 0;
+  private accountSessionCounter = 0;
+  private hasUnsavedProgress = false;
+  private lastSaveWarningAt = 0;
+  private lobbyConnectionId = 'local-player';
   private lastNetworkSyncAt = 0;
   private lastCindermawRoarAt = 0;
   private isDisposed = false;
@@ -86,14 +93,28 @@ export class OldLobbyApp {
   constructor(canvasHost: HTMLElement, uiRoot: HTMLElement) {
     this.canvasHost = canvasHost;
     this.uiRoot = uiRoot;
-    this.repository = new CloudflarePlayerRepository(new BrowserPlayerRepository());
+    this.repository = new CloudflarePlayerRepository(
+      new BrowserPlayerRepository({
+        localStorageKey: 'sm-old-lobby:guest:v1',
+        recordKey: 'guest_player',
+      }),
+    );
     this.sound = new OSRSSoundEngine();
     this.radio = new ClockSyncedOSRSRadio();
   }
 
   public async start(): Promise<void> {
-    const existingUser = await this.repository.checkSession();
-    const saved = await this.repository.loadPlayer();
+    let existingUser = await this.repository.checkSession();
+    let saved: PlayerState | null = null;
+    try {
+      saved = await this.repository.loadPlayer();
+    } catch {
+      if (existingUser) {
+        await this.repository.logout();
+        existingUser = null;
+        saved = await this.repository.loadPlayer().catch(() => null);
+      }
+    }
     const isReturning = saved !== null;
     const initialState: PlayerState = saved
       ? sanitizePlayerState(saved)
@@ -264,7 +285,16 @@ export class OldLobbyApp {
         onLogin: async (username, password) => {
           const result = await this.repository.login(username, password);
           if (result.ok && result.user) {
-            const remoteState = await this.repository.loadPlayer();
+            let remoteState: PlayerState | null = null;
+            try {
+              remoteState = await this.repository.loadPlayer();
+            } catch {
+              await this.repository.logout();
+              return {
+                ok: false,
+                error: 'Could not load account state. Please try again.',
+              };
+            }
             if (remoteState) {
               const sanitized = sanitizePlayerState(remoteState);
               this.engine = new GameEngine({
@@ -280,6 +310,9 @@ export class OldLobbyApp {
                 username: result.user.username,
               });
             }
+            this.accountSessionCounter += 1;
+            this.failedSaveRevision = 0;
+            this.hasUnsavedProgress = false;
             this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
             this.authModal.close();
             this.creator.setLoadout(this.engine.getState().loadout);
@@ -289,14 +322,42 @@ export class OldLobbyApp {
         },
         onRegister: async (username, password) => {
           const currentState = this.engine.getState();
-          currentState.loadout.username = username.trim();
           const result = await this.repository.register(
             username,
             password,
             currentState,
           );
           if (result.ok && result.user) {
-            this.applyLoadout(currentState.loadout);
+            let serverState: PlayerState | null = result.state ?? null;
+            if (!serverState) {
+              try {
+                serverState = await this.repository.loadPlayer();
+              } catch {
+                await this.repository.logout();
+                return {
+                  ok: false,
+                  error: 'Account created, but failed to load state. Please log in.',
+                };
+              }
+            }
+            if (serverState) {
+              const sanitized = sanitizePlayerState(serverState);
+              this.engine = new GameEngine({
+                initialState: sanitized,
+                nodes: this.world.getInteractableNodes(),
+                fires: this.engine.getFires(),
+              });
+              this.localAvatar.setLoadout(sanitized.loadout);
+              this.hud.updatePlayerState(this.engine.getState());
+            } else {
+              this.applyLoadout({
+                ...currentState.loadout,
+                username: result.user.username,
+              });
+            }
+            this.accountSessionCounter += 1;
+            this.failedSaveRevision = 0;
+            this.hasUnsavedProgress = false;
             this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
             this.authModal.close();
             this.creator.setLoadout(this.engine.getState().loadout);
@@ -310,7 +371,47 @@ export class OldLobbyApp {
           this.creator.open();
         },
         onLogout: async () => {
+          let pending: Promise<void> | null = null;
+          if (this.saveTimer !== null) {
+            clearTimeout(this.saveTimer);
+            this.saveTimer = null;
+            pending = this.persistNowAsync();
+          } else if (this.inFlightSave) {
+            pending = this.inFlightSave.catch(() => {});
+          }
+          if (pending) {
+            let timedOut = false;
+            await Promise.race([
+              pending,
+              new Promise<void>((resolve) =>
+                setTimeout(() => {
+                  timedOut = true;
+                  resolve();
+                }, 1500),
+              ),
+            ]);
+            if (timedOut) {
+              this.hud.addGameMessage(
+                'Warning: account save timed out before logout; latest progress may be unsaved.',
+                'warning',
+              );
+            }
+          }
+          this.accountSessionCounter += 1;
+          this.failedSaveRevision = 0;
           await this.repository.logout();
+          this.hasUnsavedProgress = false;
+          const guestSaved = await this.repository.loadPlayer();
+          const guestState = guestSaved
+            ? sanitizePlayerState(guestSaved)
+            : createInitialPlayerState(undefined, Date.now());
+          this.engine = new GameEngine({
+            initialState: guestState,
+            nodes: this.world.getInteractableNodes(),
+            fires: this.engine.getFires(),
+          });
+          this.localAvatar.setLoadout(guestState.loadout);
+          this.hud.updatePlayerState(this.engine.getState());
           this.hud.updateAccountStatus('Guest · Save', false);
         },
         onPlayUiClick: () => {
@@ -346,6 +447,7 @@ export class OldLobbyApp {
   }
 
   private initNetwork(initialState: PlayerState): void {
+    this.lobbyConnectionId = initialState.id;
     const isLocalHost =
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1';
@@ -360,7 +462,7 @@ export class OldLobbyApp {
           }
           this.world.syncFires(this.engine.getFires());
           for (const remote of players) {
-            if (remote.id !== initialState.id) {
+            if (remote.id !== this.lobbyConnectionId) {
               this.upsertRemotePlayer(remote);
             }
           }
@@ -370,13 +472,13 @@ export class OldLobbyApp {
           this.hud.updateOnlineCount(1 + this.remotePlayers.size);
         },
         onPlayerJoined: (player) => {
-          if (player.id !== this.engine.getState().id) {
+          if (player.id !== this.lobbyConnectionId) {
             this.upsertRemotePlayer(player);
             this.hud.updateOnlineCount(1 + this.remotePlayers.size);
           }
         },
         onPlayerUpdated: (player) => {
-          if (player.id !== this.engine.getState().id) {
+          if (player.id !== this.lobbyConnectionId) {
             this.upsertRemotePlayer(player);
           }
         },
@@ -385,7 +487,7 @@ export class OldLobbyApp {
           this.hud.updateOnlineCount(1 + this.remotePlayers.size);
         },
         onChatMessage: (message) => {
-          if (message.senderId !== this.engine.getState().id) {
+          if (message.senderId !== this.lobbyConnectionId) {
             this.hud.addChatMessage(message.username, message.text);
             this.world.showOverheadChat(message.senderId, message.text);
           }
@@ -402,7 +504,7 @@ export class OldLobbyApp {
 
     if (isLocalHost) {
       this.network.connect({
-        id: initialState.id,
+        id: this.lobbyConnectionId,
         combatLevel: 3,
         loadout: initialState.loadout,
         position: initialState.position,
@@ -792,7 +894,50 @@ export class OldLobbyApp {
   }
 
   private persistNow(): void {
-    void this.repository.savePlayer(this.engine.getState());
+    void this.persistNowAsync();
+  }
+
+  private async persistNowAsync(): Promise<void> {
+    const rev = ++this.saveRevision;
+    const sessionCounter = this.accountSessionCounter;
+    const savePromise = this.repository
+      .savePlayer(this.engine.getState())
+      .then(() => {
+        if (this.accountSessionCounter !== sessionCounter) return;
+        if (this.hasUnsavedProgress && rev >= this.failedSaveRevision) {
+          this.hasUnsavedProgress = false;
+          const user = this.repository.getCurrentUser();
+          this.hud?.updateAccountStatus(
+            user ? `Conta: ${user.username}` : 'Guest · Save',
+            user !== null,
+          );
+        }
+      })
+      .catch(() => {
+        if (this.isDisposed || this.accountSessionCounter !== sessionCounter) return;
+        this.failedSaveRevision = Math.max(this.failedSaveRevision, rev);
+        this.hasUnsavedProgress = true;
+        const user = this.repository.getCurrentUser();
+        if (user) {
+          this.hud?.updateAccountStatus(`Conta: ${user.username} · Unsaved`, true);
+          const now = Date.now();
+          if (now - this.lastSaveWarningAt > 15_000) {
+            this.lastSaveWarningAt = now;
+            this.hud?.addGameMessage(
+              'Warning: could not save account progress. Will retry on next action.',
+              'warning',
+            );
+          }
+        }
+      })
+      .finally(() => {
+        if (this.inFlightSave === savePromise) {
+          this.inFlightSave = null;
+        }
+      });
+
+    this.inFlightSave = savePromise;
+    await savePromise;
   }
 
   private readonly handleBeforeUnload = (): void => {

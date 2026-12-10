@@ -7,16 +7,24 @@ import {
   validateCredentials,
   verifyPassword,
 } from './auth';
+import type { PlayerState } from '../src/types/contracts';
 import {
   createSession,
   createUser,
   deleteSession,
+  deleteUserById,
   findUserByUsername,
   findValidSession,
-  getPlayerStateJson,
+  getPlayerStateRow,
+  insertPlayerStateJsonIfAbsent,
   upsertPlayerStateJson,
+  upsertPlayerStateJsonIfUnchanged,
   type D1DatabaseLike,
 } from './db';
+import {
+  createCleanAccountState,
+  validatePlayerStateTransition,
+} from './stateValidation';
 
 export interface AssetsFetcherLike {
   fetch(request: Request): Promise<Response>;
@@ -135,24 +143,34 @@ export async function handleApiRequest(
       created_at: nowMs,
     });
 
-    if (payload.initialState && typeof payload.initialState === 'object') {
-      await upsertPlayerStateJson(
-        env.DB,
-        userId,
-        JSON.stringify(payload.initialState),
-        nowMs,
+    const cleanState = createCleanAccountState(
+      userId,
+      check.username,
+      payload.initialState,
+      nowMs,
+    );
+
+    let rawToken: string;
+    try {
+      await upsertPlayerStateJson(env.DB, userId, JSON.stringify(cleanState), nowMs);
+      rawToken = generateSessionToken();
+      const tokenHash = await sha256Hex(rawToken);
+      await createSession(env.DB, tokenHash, userId, nowMs + SESSION_TTL_MS, nowMs);
+    } catch {
+      await deleteUserById(env.DB, userId).catch(() => {});
+      return jsonResponse(
+        request,
+        { error: 'Failed to initialize account state. Please try again.' },
+        500,
       );
     }
-
-    const rawToken = generateSessionToken();
-    const tokenHash = await sha256Hex(rawToken);
-    await createSession(env.DB, tokenHash, userId, nowMs + SESSION_TTL_MS, nowMs);
 
     return jsonResponse(
       request,
       {
         user: { id: userId, username: check.username },
         token: rawToken,
+        state: cleanState,
       },
       201,
       { 'Set-Cookie': makeSessionCookie(rawToken, Math.floor(SESSION_TTL_MS / 1000)) },
@@ -236,12 +254,27 @@ export async function handleApiRequest(
   }
 
   if (path === '/api/player/state' && request.method === 'GET') {
-    const stateJson = await getPlayerStateJson(env.DB, session.user_id);
-    if (!stateJson) {
-      return jsonResponse(request, { state: null });
+    let row = await getPlayerStateRow(env.DB, session.user_id);
+    if (!row) {
+      const cleanState = createCleanAccountState(
+        session.user_id,
+        session.username,
+        undefined,
+        nowMs,
+      );
+      await insertPlayerStateJsonIfAbsent(
+        env.DB,
+        session.user_id,
+        JSON.stringify(cleanState),
+        nowMs,
+      );
+      row = await getPlayerStateRow(env.DB, session.user_id);
+      if (!row) {
+        return jsonResponse(request, { state: cleanState });
+      }
     }
     try {
-      return jsonResponse(request, { state: JSON.parse(stateJson) });
+      return jsonResponse(request, { state: JSON.parse(row.state_json) });
     } catch {
       return jsonResponse(request, { state: null });
     }
@@ -258,13 +291,63 @@ export async function handleApiRequest(
       return jsonResponse(request, { error: 'Missing player state object.' }, 400);
     }
 
-    await upsertPlayerStateJson(
-      env.DB,
+    let previousRow = await getPlayerStateRow(env.DB, session.user_id);
+    if (!previousRow) {
+      const cleanState = createCleanAccountState(
+        session.user_id,
+        session.username,
+        undefined,
+        nowMs,
+      );
+      await insertPlayerStateJsonIfAbsent(
+        env.DB,
+        session.user_id,
+        JSON.stringify(cleanState),
+        nowMs,
+      );
+      previousRow = await getPlayerStateRow(env.DB, session.user_id);
+      if (!previousRow) {
+        return jsonResponse(
+          request,
+          { error: 'Failed to initialize account state.' },
+          500,
+        );
+      }
+    }
+
+    let previousState: PlayerState | null = null;
+    try {
+      previousState = JSON.parse(previousRow.state_json) as PlayerState;
+    } catch {
+      previousState = null;
+    }
+
+    const validation = validatePlayerStateTransition(
+      previousState,
+      payload.state,
       session.user_id,
-      JSON.stringify(payload.state),
       nowMs,
     );
-    return jsonResponse(request, { ok: true, updatedAt: nowMs });
+    if (!validation.ok) {
+      return jsonResponse(request, { error: validation.error }, 400);
+    }
+
+    const nextUpdatedAt = validation.state.updatedAt;
+    const committed = await upsertPlayerStateJsonIfUnchanged(
+      env.DB,
+      session.user_id,
+      JSON.stringify(validation.state),
+      nextUpdatedAt,
+      previousRow.updated_at,
+    );
+    if (!committed) {
+      return jsonResponse(
+        request,
+        { error: 'Account state was updated concurrently. Please reload.' },
+        409,
+      );
+    }
+    return jsonResponse(request, { ok: true, updatedAt: nextUpdatedAt });
   }
 
   return jsonResponse(request, { error: 'Not found.' }, 404);

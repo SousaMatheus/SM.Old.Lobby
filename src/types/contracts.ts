@@ -94,6 +94,7 @@ export interface PlayerState {
   position: PlayerPosition;
   activeAction: PlayerActiveAction;
   updatedAt: number;
+  progressionBudgetMs?: number;
 }
 
 export type WorldInteractableKind =

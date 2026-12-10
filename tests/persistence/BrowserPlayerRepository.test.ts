@@ -6,6 +6,7 @@ import {
   RemoteDatabasePlayerRepository,
   createDefaultPlayerState,
 } from '../../src/persistence';
+import { sanitizePlayerState } from '../../src/engine';
 import type { PlayerState } from '../../src/types/contracts';
 
 function createRichPlayerState(): PlayerState {
@@ -92,6 +93,156 @@ describe('BrowserPlayerRepository', () => {
     expect(imported?.inventory.yew_logs?.totalAcquisitionMs).toBe(126_000);
     expect(repo.importSnapshot('{invalid-json')).toBeNull();
   });
+
+  it('returns null on corrupted localStorage JSON, wrong schemaVersion, or invalid PlayerState (sad path)', async () => {
+    const lsKey = `sm-test-corrupt-${Math.random().toString(36).slice(2)}`;
+    const originalIndexedDB = globalThis.indexedDB;
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const repo = new BrowserPlayerRepository({ localStorageKey: lsKey });
+
+      // Corrupted JSON
+      localStorage.setItem(lsKey, '{not-valid-json');
+      expect(await repo.loadPlayer()).toBeNull();
+
+      // Wrong schemaVersion
+      const state = createRichPlayerState();
+      localStorage.setItem(
+        lsKey,
+        JSON.stringify({ schemaVersion: 999, savedAt: Date.now(), state }),
+      );
+      expect(await repo.loadPlayer()).toBeNull();
+      expect(
+        repo.importSnapshot(
+          JSON.stringify({ schemaVersion: 999, savedAt: Date.now(), state }),
+        ),
+      ).toBeNull();
+
+      // Invalid PlayerState (combatLevel !== 3)
+      const invalidState = { ...state, combatLevel: 99 };
+      localStorage.setItem(
+        lsKey,
+        JSON.stringify({
+          schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+          savedAt: Date.now(),
+          state: invalidState,
+        }),
+      );
+      expect(await repo.loadPlayer()).toBeNull();
+      expect(
+        repo.importSnapshot(
+          JSON.stringify({
+            schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+            savedAt: Date.now(),
+            state: invalidState,
+          }),
+        ),
+      ).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: originalIndexedDB,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it('throws when no browser storage backend is available (sad path)', async () => {
+    const originalIndexedDB = globalThis.indexedDB;
+    const originalLocalStorage = globalThis.localStorage;
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const repo = new BrowserPlayerRepository();
+      await expect(repo.savePlayer(createRichPlayerState())).rejects.toThrow(
+        'No browser storage backend available',
+      );
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: originalIndexedDB,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: originalLocalStorage,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it('still persists via IndexedDB when localStorage.setItem throws QuotaExceededError (sad path)', async () => {
+    const repo = new BrowserPlayerRepository({
+      dbName: `sm-test-quota-${Math.random().toString(36).slice(2)}`,
+      localStorageKey: `sm-test-quota-ls-${Math.random().toString(36).slice(2)}`,
+    });
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      const state = createRichPlayerState();
+      await expect(repo.savePlayer(state)).resolves.toBeUndefined();
+      const loaded = await repo.loadPlayer();
+      expect(loaded?.inventory.yew_logs?.quantity).toBe(42);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it('sanitizes persisted items: preserves valid noted stacks and drops corrupted quantities', () => {
+    const state = createRichPlayerState();
+    state.inventory.runite_ore = {
+      itemId: 'runite_ore',
+      noted: false as unknown as true,
+      quantity: 5,
+      totalAcquisitionMs: -100,
+      lastUnitAcquisitionMs: 2_000,
+      firstAcquiredAt: 1_700_000_000_000,
+      lastAcquiredAt: 1_700_000_002_000,
+    };
+    state.inventory.raw_lobster = {
+      itemId: 'raw_lobster',
+      noted: true,
+      quantity: Number.NaN,
+      totalAcquisitionMs: 1000,
+      lastUnitAcquisitionMs: 1000,
+      firstAcquiredAt: 1_700_000_000_000,
+      lastAcquiredAt: 1_700_000_000_000,
+    };
+    state.inventory.lobster = {
+      itemId: 'lobster',
+      noted: true,
+      quantity: -3,
+      totalAcquisitionMs: 1000,
+      lastUnitAcquisitionMs: 1000,
+      firstAcquiredAt: 1_700_000_000_000,
+      lastAcquiredAt: 1_700_000_000_000,
+    };
+
+    const sanitized = sanitizePlayerState(state);
+    expect(sanitized.inventory.yew_logs?.quantity).toBe(42);
+    expect(sanitized.inventory.runite_ore?.noted).toBe(true);
+    expect(sanitized.inventory.runite_ore?.totalAcquisitionMs).toBe(0);
+    expect(sanitized.inventory.raw_lobster).toBeUndefined();
+    expect(sanitized.inventory.lobster).toBeUndefined();
+  });
 });
 
 describe('RemoteDatabasePlayerRepository', () => {
@@ -153,5 +304,38 @@ describe('RemoteDatabasePlayerRepository', () => {
     const loaded = await remote.loadPlayer();
     expect(loaded?.id).toBe(state.id);
     expect(loaded?.loadout.cape).toBe('fire_cape');
+  });
+
+  it('falls back on HTTP 500 on loadPlayer and throws on savePlayer HTTP 500 without fallback (sad path)', async () => {
+    const fallback = new BrowserPlayerRepository({
+      dbName: `sm-500-fallback-${Math.random().toString(36).slice(2)}`,
+      localStorageKey: `sm-500-ls-${Math.random().toString(36).slice(2)}`,
+    });
+    const state = createRichPlayerState();
+    await fallback.savePlayer(state);
+
+    const errorFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('Internal Server Error', { status: 500 }));
+
+    const remoteWithFallback = new RemoteDatabasePlayerRepository(
+      {
+        baseUrl: 'https://db.local.test/v1',
+        playerId: state.id,
+        fetchImpl: errorFetch,
+      },
+      fallback,
+    );
+    const loaded = await remoteWithFallback.loadPlayer();
+    expect(loaded?.id).toBe(state.id);
+
+    const remoteNoFallback = new RemoteDatabasePlayerRepository({
+      baseUrl: 'https://db.local.test/v1',
+      playerId: state.id,
+      fetchImpl: errorFetch,
+    });
+    await expect(remoteNoFallback.savePlayer(state)).rejects.toThrow(
+      'Remote save failed with HTTP 500',
+    );
   });
 });

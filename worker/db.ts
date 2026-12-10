@@ -1,7 +1,11 @@
 export interface D1PreparedStatementLike {
   bind(...values: unknown[]): D1PreparedStatementLike;
   first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
-  run<T = unknown>(): Promise<{ success: boolean; results?: T[] }>;
+  run<T = unknown>(): Promise<{
+    success: boolean;
+    results?: T[];
+    meta?: { changes?: number };
+  }>;
 }
 
 export interface D1DatabaseLike {
@@ -56,6 +60,13 @@ export async function createUser(db: D1DatabaseLike, user: UserRow): Promise<voi
     .run();
 }
 
+export async function deleteUserById(
+  db: D1DatabaseLike,
+  userId: string,
+): Promise<void> {
+  await db.prepare('DELETE FROM users WHERE id = ?1').bind(userId).run();
+}
+
 export async function createSession(
   db: D1DatabaseLike,
   tokenHash: string,
@@ -94,17 +105,40 @@ export async function deleteSession(
   await db.prepare('DELETE FROM sessions WHERE token_hash = ?1').bind(tokenHash).run();
 }
 
-export async function getPlayerStateJson(
+export async function getPlayerStateRow(
   db: D1DatabaseLike,
   userId: string,
-): Promise<string | null> {
-  const row = await db
+): Promise<PlayerStateRow | null> {
+  return db
     .prepare(
       'SELECT user_id, state_json, updated_at FROM player_states WHERE user_id = ?1',
     )
     .bind(userId)
     .first<PlayerStateRow>();
+}
+
+export async function getPlayerStateJson(
+  db: D1DatabaseLike,
+  userId: string,
+): Promise<string | null> {
+  const row = await getPlayerStateRow(db, userId);
   return row ? row.state_json : null;
+}
+
+export async function insertPlayerStateJsonIfAbsent(
+  db: D1DatabaseLike,
+  userId: string,
+  stateJson: string,
+  updatedAt: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO player_states (user_id, state_json, updated_at)
+       VALUES (?1, ?2, ?3)
+       ON CONFLICT(user_id) DO NOTHING`,
+    )
+    .bind(userId, stateJson, updatedAt)
+    .run();
 }
 
 export async function upsertPlayerStateJson(
@@ -123,4 +157,25 @@ export async function upsertPlayerStateJson(
     )
     .bind(userId, stateJson, updatedAt)
     .run();
+}
+
+export async function upsertPlayerStateJsonIfUnchanged(
+  db: D1DatabaseLike,
+  userId: string,
+  stateJson: string,
+  updatedAt: number,
+  expectedUpdatedAt: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE player_states
+       SET state_json = ?2, updated_at = ?3
+       WHERE user_id = ?1 AND updated_at = ?4`,
+    )
+    .bind(userId, stateJson, updatedAt, expectedUpdatedAt)
+    .run();
+  if (result.meta && typeof result.meta.changes === 'number') {
+    return result.meta.changes > 0;
+  }
+  return result.success;
 }
