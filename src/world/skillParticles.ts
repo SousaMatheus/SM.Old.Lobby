@@ -49,6 +49,21 @@ export class SkillParticleSystem {
     return mat;
   }
 
+  /**
+   * Returns a detached group containing one mesh per particle material, used by the
+   * world to pre-compile particle shaders (and upload materials) at start-up.
+   */
+  public createPrewarmGroup(): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'skill-particles-prewarm';
+    for (const palette of Object.values(PARTICLE_COLORS)) {
+      for (const color of palette) {
+        group.add(new THREE.Mesh(this.sparkGeo, this.getMaterial(color)));
+      }
+    }
+    return group;
+  }
+
   public spawn(skill: SkillId, origin: { x: number; y?: number; z: number }): void {
     const palette = PARTICLE_COLORS[skill];
     const count = skill === 'mining' ? 8 : skill === 'cooking' ? 5 : 6;

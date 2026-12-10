@@ -1,9 +1,11 @@
-﻿import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
 import type { WorldFire } from '../../src/types/contracts';
 import {
   BENCH_SEATS,
   buildCindermawLairAndDragon,
   buildOakbridgeEnvironment,
+  CAMPFIRE_LIGHT_POOL_SIZE,
   CampfireManager,
   clampToWalkable,
   createWorldMaterialPalette,
@@ -122,16 +124,90 @@ describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
     const palette = createWorldMaterialPalette();
     const manager = new CampfireManager(palette);
     manager.syncFires(fires);
-    expect(manager.root.children).toHaveLength(2);
-    expect(manager.root.children[0].userData.nodeId).toBe('fire-1');
+    expect(manager.firesGroup.children).toHaveLength(2);
+    expect(manager.firesGroup.children[0].userData.nodeId).toBe('fire-1');
 
     manager.update(1.25);
 
     // Expire one fire and confirm removal
     manager.syncFires([fires[0]]);
-    expect(manager.root.children).toHaveLength(1);
+    expect(manager.firesGroup.children).toHaveLength(1);
     expect(manager.getActiveFires()).toHaveLength(1);
 
+    manager.dispose();
+    disposeMaterialPalette(palette);
+  });
+
+  it('keeps the scene light count constant when fires are lit or expire (no shader recompiles)', () => {
+    const palette = createWorldMaterialPalette();
+    const manager = new CampfireManager(palette);
+    const countLights = (): number => {
+      let count = 0;
+      manager.root.traverse((obj) => {
+        if (obj instanceof THREE.Light) count++;
+      });
+      return count;
+    };
+    const makeFire = (i: number): WorldFire => ({
+      id: `fire-${i}`,
+      x: i,
+      z: 0,
+      litBy: 'Zezima',
+      createdAt: 0,
+      expiresAt: 60_000,
+    });
+
+    expect(countLights()).toBe(CAMPFIRE_LIGHT_POOL_SIZE);
+    const litIntensity = (): number =>
+      manager.lightPool.filter((l) => l.intensity > 0).length;
+    expect(litIntensity()).toBe(0);
+
+    // Light more fires than the pool can serve
+    const many = Array.from({ length: CAMPFIRE_LIGHT_POOL_SIZE + 2 }, (_, i) =>
+      makeFire(i),
+    );
+    manager.syncFires(many);
+    manager.update(0.5);
+    expect(countLights()).toBe(CAMPFIRE_LIGHT_POOL_SIZE);
+    expect(litIntensity()).toBe(CAMPFIRE_LIGHT_POOL_SIZE);
+    expect(manager.firesGroup.children).toHaveLength(many.length);
+
+    // Lights are positioned over their fires
+    const lit = manager.lightPool[0];
+    expect(lit.position.x).toBe(0);
+    expect(lit.position.y).toBeGreaterThan(0);
+
+    // Partial expiry: when lit fires expire, surviving lightless fires reuse the freed lights
+    const survivors = many.slice(CAMPFIRE_LIGHT_POOL_SIZE);
+    manager.syncFires(survivors);
+    expect(countLights()).toBe(CAMPFIRE_LIGHT_POOL_SIZE);
+    expect(litIntensity()).toBe(survivors.length);
+
+    // All fires expire: pool remains, lights go dark and are reusable
+    manager.syncFires([]);
+    expect(countLights()).toBe(CAMPFIRE_LIGHT_POOL_SIZE);
+    expect(litIntensity()).toBe(0);
+    manager.syncFires([makeFire(9)]);
+    expect(litIntensity()).toBe(1);
+
+    manager.dispose();
+    disposeMaterialPalette(palette);
+  });
+
+  it('shares campfire geometries across fires instead of allocating per ignition', () => {
+    const palette = createWorldMaterialPalette();
+    const manager = new CampfireManager(palette);
+    manager.syncFires([
+      { id: 'a', x: 0, z: 0, litBy: 'x', createdAt: 0, expiresAt: 1 },
+      { id: 'b', x: 2, z: 0, litBy: 'x', createdAt: 0, expiresAt: 1 },
+    ]);
+    const geometries = new Set<THREE.BufferGeometry>();
+    manager.firesGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) geometries.add(obj.geometry);
+    });
+    expect(geometries.size).toBe(5);
+
+    manager.dispose();
     disposeMaterialPalette(palette);
   });
 });

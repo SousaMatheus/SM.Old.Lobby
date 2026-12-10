@@ -1,4 +1,4 @@
-﻿# SM.Old.Lobby
+# SM.Old.Lobby
 
 A cozy, non-pixelated **classic early-2000s medieval MMORPG 3D low-poly lo-fi skilling lobby** built with TypeScript and Three.js.
 
@@ -56,6 +56,7 @@ flowchart LR
 | [ADR 001](docs/adr/001-osrs-low-poly-aesthetic.md)                       | Crisp non-pixelated Old-School Medieval low-poly 3D aesthetic |
 | [ADR 002](docs/adr/002-clock-synced-lofi-radio.md)                       | Clock-synced lo-fi radio                                      |
 | [ADR 003](docs/adr/003-infinite-noted-items-and-db-ready-persistence.md) | Infinite noted items & database-ready persistence port        |
+| [ADR 004](docs/adr/004-pooled-campfire-lights-and-shader-prewarm.md)     | Pooled campfire lights & shader pre-warming                   |
 
 ---
 

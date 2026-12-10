@@ -1,4 +1,4 @@
-﻿export {
+export {
   OakbridgeLobbyWorld,
   type OakbridgeLobbyWorldCallbacks,
   type WorldRaycastHit,
@@ -11,6 +11,7 @@ export { OverheadOverlayManager, type OverheadPlayerData } from './overheadOverl
 export { buildCindermawLairAndDragon, type CindermawRig } from './cindermawBuilder';
 export {
   buildOakbridgeEnvironment,
+  CAMPFIRE_LIGHT_POOL_SIZE,
   CampfireManager,
   type AnimatedEnvironmentHandles,
 } from './environmentBuilders';
