@@ -38,6 +38,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
   private sessionToken: string | null = null;
   private currentUser: AuthUser | null = null;
   private backendReachable: boolean | null = null;
+  private sessionEpoch = 0;
 
   public constructor(
     localRepoOrOptions:
@@ -52,8 +53,16 @@ export class CloudflarePlayerRepository implements PlayerRepository {
     } else {
       this.localRepo = localRepoOrOptions.localRepo ?? new BrowserPlayerRepository();
       apiBaseUrl = localRepoOrOptions.apiBaseUrl ?? apiBaseUrl;
-      this.maxSaveRetries = Math.max(0, localRepoOrOptions.maxSaveRetries ?? 2);
-      this.retryDelayMs = Math.max(0, localRepoOrOptions.retryDelayMs ?? 150);
+      const rawRetries = localRepoOrOptions.maxSaveRetries;
+      this.maxSaveRetries =
+        typeof rawRetries === 'number' && Number.isFinite(rawRetries) && rawRetries >= 0
+          ? Math.floor(rawRetries)
+          : 2;
+      const rawDelay = localRepoOrOptions.retryDelayMs;
+      this.retryDelayMs =
+        typeof rawDelay === 'number' && Number.isFinite(rawDelay) && rawDelay >= 0
+          ? rawDelay
+          : 150;
     }
     const envBase =
       typeof import.meta !== 'undefined' &&
@@ -201,6 +210,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
       if (data.token) {
         this.storeToken(data.token);
       }
+      this.sessionEpoch += 1;
       this.currentUser = data.user;
       return { ok: true, user: data.user, state: data.state };
     } catch {
@@ -245,6 +255,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
       if (data.token) {
         this.storeToken(data.token);
       }
+      this.sessionEpoch += 1;
       this.currentUser = data.user;
       return { ok: true, user: data.user };
     } catch {
@@ -257,6 +268,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
   }
 
   public async logout(): Promise<void> {
+    this.sessionEpoch += 1;
     try {
       if (this.backendReachable) {
         await fetch(this.apiUrl('/api/auth/logout'), {
@@ -291,8 +303,13 @@ export class CloudflarePlayerRepository implements PlayerRepository {
 
   public async savePlayer(state: PlayerState): Promise<void> {
     if (this.currentUser) {
+      const startEpoch = this.sessionEpoch;
       let lastError: Error | null = null;
       for (let attempt = 0; attempt <= this.maxSaveRetries; attempt += 1) {
+        if (this.sessionEpoch !== startEpoch) {
+          throw new Error('Session changed while saving account state.');
+        }
+
         try {
           const res = await fetch(this.apiUrl('/api/player/state'), {
             method: 'PUT',
@@ -300,6 +317,9 @@ export class CloudflarePlayerRepository implements PlayerRepository {
             headers: this.buildHeaders(),
             body: JSON.stringify({ state }),
           });
+          if (this.sessionEpoch !== startEpoch) {
+            throw new Error('Session changed while saving account state.');
+          }
           if (res.ok) {
             return;
           }
@@ -323,6 +343,9 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         } catch (err) {
           if (err instanceof NonRetryableSaveError) {
             throw new Error(err.message);
+          }
+          if (this.sessionEpoch !== startEpoch) {
+            throw new Error('Session changed while saving account state.');
           }
           lastError = err instanceof Error ? err : new Error(String(err));
         }

@@ -82,6 +82,8 @@ function createInMemoryD1(): D1DatabaseLike {
               expires_at: Number(args[2]),
               created_at: Number(args[3]),
             });
+          } else if (query.startsWith('DELETE FROM users')) {
+            users.delete(String(args[0]));
           } else if (query.startsWith('DELETE FROM sessions')) {
             sessions.delete(String(args[0]));
           } else if (query.startsWith('INSERT INTO player_states')) {
@@ -90,6 +92,18 @@ function createInMemoryD1(): D1DatabaseLike {
               state_json: String(args[1]),
               updated_at: Number(args[2]),
             });
+          } else if (query.startsWith('UPDATE player_states')) {
+            const userId = String(args[0]);
+            const existing = states.get(userId);
+            if (existing && existing.updated_at === Number(args[3])) {
+              states.set(userId, {
+                user_id: userId,
+                state_json: String(args[1]),
+                updated_at: Number(args[2]),
+              });
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
           }
           return { success: true };
         },
@@ -457,17 +471,108 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(badItemRes.status).toBe(400);
 
-    // Verify Attacker still has 0 items in D1 after all rejected attacks
+    // Attack 5: Firemaking XP without any yew_logs or woodcutting XP -> 400
+    const fmNoLogsRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataB.token}`,
+        },
+        body: JSON.stringify({
+          state: {
+            ...dataB.state,
+            skills: {
+              ...dataB.state.skills,
+              firemaking: { skill: 'firemaking', level: 3, xp: 202.5 },
+            },
+          },
+        }),
+      }),
+      env,
+      t0 + 10_000,
+    );
+    expect(fmNoLogsRes.status).toBe(400);
+
+    // Attack 6: Exhausting grace budget at elapsedMs=0 blocks immediate second burst -> 400
+    const burst1Res = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataB.token}`,
+        },
+        body: JSON.stringify({
+          state: {
+            ...dataB.state,
+            skills: {
+              ...dataB.state.skills,
+              woodcutting: { skill: 'woodcutting', level: 4, xp: 350 },
+            },
+            inventory: {
+              yew_logs: {
+                itemId: 'yew_logs',
+                noted: true,
+                quantity: 2,
+                totalAcquisitionMs: 7200,
+                lastUnitAcquisitionMs: 3600,
+                firstAcquiredAt: t0 + 10_000,
+                lastAcquiredAt: t0 + 10_000,
+              },
+            },
+          },
+        }),
+      }),
+      env,
+      t0 + 5100,
+    );
+    expect(burst1Res.status).toBe(200);
+
+    // Immediate second burst at same timestamp (elapsedMs = 0) exceeds remaining budget
+    const burst2Res = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dataB.token}`,
+        },
+        body: JSON.stringify({
+          state: {
+            ...dataB.state,
+            skills: {
+              ...dataB.state.skills,
+              woodcutting: { skill: 'woodcutting', level: 6, xp: 700 },
+            },
+            inventory: {
+              yew_logs: {
+                itemId: 'yew_logs',
+                noted: true,
+                quantity: 4,
+                totalAcquisitionMs: 14400,
+                lastUnitAcquisitionMs: 3600,
+                firstAcquiredAt: t0 + 5100,
+                lastAcquiredAt: t0 + 5100,
+              },
+            },
+          },
+        }),
+      }),
+      env,
+      t0 + 5100,
+    );
+    expect(burst2Res.status).toBe(400);
+
+    // Verify Attacker still only has the 2 yew_logs from burst1
     const checkAttacker = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'GET',
         headers: { Authorization: `Bearer ${dataB.token}` },
       }),
       env,
-      t0 + 7500,
+      t0 + 5200,
     );
     const attackerLoaded = (await checkAttacker.json()) as { state: PlayerState };
-    expect(attackerLoaded.state.inventory).toEqual({});
+    expect(attackerLoaded.state.inventory.yew_logs?.quantity).toBe(2);
   });
 
   it('rejects unauthenticated requests, expired sessions, invalid credentials, and malformed payloads (sad path)', async () => {

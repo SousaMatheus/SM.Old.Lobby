@@ -331,5 +331,47 @@ describe('CloudflarePlayerRepository', () => {
       await expect(repo.savePlayer(state)).resolves.toBeUndefined();
       expect(putAttempts).toBe(3);
     });
+
+    it('cancels savePlayer retries if session changes mid-retry and handles NaN retry options', async () => {
+      const state = createPlayerWithItems();
+      const repo = new CloudflarePlayerRepository({
+        localRepo: createLocalRepo(),
+        apiBaseUrl: 'https://api.test',
+        maxSaveRetries: Number.NaN,
+        retryDelayMs: 10,
+      });
+
+      let putAttempts = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/login')) {
+          return new Response(
+            JSON.stringify({
+              user: { id: 'user-1', username: 'OakSkiller' },
+              token: 'tok-1',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/api/player/state') && init?.method === 'PUT') {
+          putAttempts += 1;
+          await repo.logout();
+          return new Response(JSON.stringify({ error: 'Temporary' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      });
+
+      await repo.login('OakSkiller', 'secret123');
+      await expect(repo.savePlayer(state)).rejects.toThrow(
+        'Session changed while saving account state.',
+      );
+      expect(putAttempts).toBe(1);
+    });
   });
 });

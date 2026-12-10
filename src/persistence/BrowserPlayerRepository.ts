@@ -68,16 +68,21 @@ export class BrowserPlayerRepository implements PlayerRepository {
   }
 
   async loadPlayer(): Promise<PlayerState | null> {
-    const idbResult = await this.readFromIndexedDB();
-    const lsResult = this.readFromLocalStorage();
+    const idbEnv = await this.readFromIndexedDB();
+    const lsEnv = this.readFromLocalStorage();
 
-    if (idbResult && lsResult) {
-      return (lsResult.updatedAt ?? 0) > (idbResult.updatedAt ?? 0)
-        ? lsResult
-        : idbResult;
+    if (idbEnv && lsEnv) {
+      const lsSaved = lsEnv.savedAt ?? 0;
+      const idbSaved = idbEnv.savedAt ?? 0;
+      if (lsSaved !== idbSaved) {
+        return lsSaved > idbSaved ? lsEnv.state : idbEnv.state;
+      }
+      const lsUpdated = lsEnv.state.updatedAt ?? 0;
+      const idbUpdated = idbEnv.state.updatedAt ?? 0;
+      return lsUpdated > idbUpdated ? lsEnv.state : idbEnv.state;
     }
 
-    return idbResult ?? lsResult;
+    return idbEnv?.state ?? lsEnv?.state ?? null;
   }
 
   async savePlayer(state: PlayerState): Promise<void> {
@@ -155,7 +160,7 @@ export class BrowserPlayerRepository implements PlayerRepository {
     });
   }
 
-  private async readFromIndexedDB(): Promise<PlayerState | null> {
+  private async readFromIndexedDB(): Promise<PersistedEnvelope | null> {
     if (!this.hasIndexedDB()) {
       return null;
     }
@@ -171,7 +176,8 @@ export class BrowserPlayerRepository implements PlayerRepository {
         req.onerror = () =>
           reject(req.error ?? new Error('Failed to read from IndexedDB.'));
       });
-      return parseEnvelope(raw);
+      const state = parseEnvelope(raw);
+      return state ? (raw as PersistedEnvelope) : null;
     } catch {
       return null;
     } finally {
@@ -203,7 +209,7 @@ export class BrowserPlayerRepository implements PlayerRepository {
     }
   }
 
-  private readFromLocalStorage(): PlayerState | null {
+  private readFromLocalStorage(): PersistedEnvelope | null {
     if (!this.hasLocalStorage()) {
       return null;
     }
@@ -214,7 +220,8 @@ export class BrowserPlayerRepository implements PlayerRepository {
         return null;
       }
       const parsed: unknown = JSON.parse(serialized);
-      return parseEnvelope(parsed);
+      const state = parseEnvelope(parsed);
+      return state ? (parsed as PersistedEnvelope) : null;
     } catch {
       return null;
     }
