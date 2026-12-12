@@ -300,9 +300,13 @@ export function findPath(
   }
   raw.reverse();
 
-  // If the exact goal is walkable, replace final cell center with exact goal
+  // If the exact goal is walkable, append it after the final cell center so
+  // smoothing can skip the cell center only when line-of-sight is clear.
   if (raw.length > 0 && walkableFn(goalX, goalZ)) {
-    raw[raw.length - 1] = { x: goalX, z: goalZ };
+    const last = raw[raw.length - 1]!;
+    if (Math.hypot(goalX - last.x, goalZ - last.z) > 1e-4) {
+      raw.push({ x: goalX, z: goalZ });
+    }
   }
 
   // String-pull smoothing using line-of-sight

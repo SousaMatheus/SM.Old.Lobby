@@ -807,6 +807,10 @@ export class GameEngine {
 
     if (target.waypointIndex >= target.waypoints.length) {
       if (target.onArriveNodeId || target.onArriveFireId) {
+        if (this.distanceTo(target.x, target.z) <= this.interactRadius) {
+          completeArrival();
+          return;
+        }
         this.walkTarget = null;
         this.stopAction(now);
         events.push({
