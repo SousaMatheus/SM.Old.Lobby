@@ -800,10 +800,23 @@ export class GameEngine {
       }
     }
 
-    if (
-      target.waypointIndex >= target.waypoints.length ||
-      this.distanceTo(target.x, target.z) <= stopDist + 0.01
-    ) {
+    if (this.distanceTo(target.x, target.z) <= stopDist + 0.01) {
+      completeArrival();
+      return;
+    }
+
+    if (target.waypointIndex >= target.waypoints.length) {
+      if (target.onArriveNodeId || target.onArriveFireId) {
+        this.walkTarget = null;
+        this.stopAction(now);
+        events.push({
+          type: 'game_message',
+          text: "I can't reach that!",
+          category: 'warning',
+          timestamp: now,
+        });
+        return;
+      }
       completeArrival();
     }
   }

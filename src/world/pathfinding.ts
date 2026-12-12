@@ -98,7 +98,7 @@ export function hasLineOfSight(
   bx: number,
   bz: number,
   walkableFn: (x: number, z: number) => boolean,
-  stepSize = 0.25,
+  stepSize = 0.08,
 ): boolean {
   const dx = bx - ax;
   const dz = bz - az;
@@ -220,11 +220,15 @@ export function findPath(
   if (startIdx === goalIdx) {
     const cx = bounds.minX + (goalCell.col + 0.5) * cellSize;
     const cz = bounds.minZ + (goalCell.row + 0.5) * cellSize;
+    if (!walkableFn(goalX, goalZ)) {
+      return [{ x: cx, z: cz }];
+    }
+    if (hasLineOfSight(startX, startZ, goalX, goalZ, walkableFn)) {
+      return [{ x: goalX, z: goalZ }];
+    }
     return [
-      {
-        x: walkableFn(goalX, goalZ) ? goalX : cx,
-        z: walkableFn(goalX, goalZ) ? goalZ : cz,
-      },
+      { x: cx, z: cz },
+      { x: goalX, z: goalZ },
     ];
   }
 
