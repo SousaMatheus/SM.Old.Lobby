@@ -33,6 +33,8 @@ import {
   getSkillTickDurationMs,
   levelForXp,
 } from './xpTable';
+import { findPath, type PathPoint } from '../world/pathfinding';
+import { isWalkable } from '../world/worldLayout';
 
 export const DEFAULT_WALK_SPEED = 4.8; // world units per second
 export const DEFAULT_INTERACT_RADIUS = 2.6;
@@ -45,11 +47,14 @@ export interface GameEngineOptions {
   walkSpeed?: number;
   interactRadius?: number;
   soundTickIntervalMs?: number;
+  isWalkable?: (x: number, z: number) => boolean;
 }
 
 interface PendingWalkTarget {
   x: number;
   z: number;
+  waypoints: PathPoint[];
+  waypointIndex: number;
   onArriveNodeId?: string;
   onArriveFireId?: string;
   preferredCookItem?: CookableFishId;
@@ -183,6 +188,7 @@ export class GameEngine {
   private soundTickIntervalMs: number;
   private soundAccumulatorMs = 0;
   private fireCounter = 0;
+  private isWalkableFn: (x: number, z: number) => boolean;
 
   constructor(options: GameEngineOptions = {}) {
     this.player = options.initialState
@@ -199,6 +205,7 @@ export class GameEngine {
     this.interactRadius = options.interactRadius ?? DEFAULT_INTERACT_RADIUS;
     this.soundTickIntervalMs =
       options.soundTickIntervalMs ?? DEFAULT_SOUND_TICK_INTERVAL_MS;
+    this.isWalkableFn = options.isWalkable ?? ((x, z) => isWalkable(x, z));
   }
 
   public getState(): PlayerState {
@@ -269,14 +276,27 @@ export class GameEngine {
   }
 
   public walkTo(x: number, z: number, now = Date.now()): EngineEvent[] {
+    const waypoints = findPath(this.player.position.x, this.player.position.z, x, z, {
+      isWalkable: this.isWalkableFn,
+    });
+    if (waypoints.length === 0) {
+      return [
+        {
+          type: 'game_message',
+          text: "I can't reach that!",
+          category: 'warning',
+          timestamp: now,
+        },
+      ];
+    }
     this.soundAccumulatorMs = 0;
-    this.walkTarget = { x, z };
+    this.walkTarget = { x, z, waypoints, waypointIndex: 0 };
     this.player.activeAction = {
       type: 'walking',
       startedAt: now,
       elapsedSkillMs: 0,
     };
-    this.facePoint(x, z);
+    this.facePoint(waypoints[0]!.x, waypoints[0]!.z);
     this.player.updatedAt = now;
     return [];
   }
@@ -329,10 +349,29 @@ export class GameEngine {
 
     const dist = this.distanceTo(node.position.x, node.position.z);
     if (dist > this.interactRadius) {
+      const waypoints = findPath(
+        this.player.position.x,
+        this.player.position.z,
+        node.position.x,
+        node.position.z,
+        { isWalkable: this.isWalkableFn },
+      );
+      if (waypoints.length === 0) {
+        return [
+          {
+            type: 'game_message',
+            text: "I can't reach that!",
+            category: 'warning',
+            timestamp: now,
+          },
+        ];
+      }
       this.soundAccumulatorMs = 0;
       this.walkTarget = {
         x: node.position.x,
         z: node.position.z,
+        waypoints,
+        waypointIndex: 0,
         onArriveNodeId: node.id,
         preferredCookItem: options?.preferredCookItem,
       };
@@ -342,7 +381,7 @@ export class GameEngine {
         startedAt: now,
         elapsedSkillMs: 0,
       };
-      this.facePoint(node.position.x, node.position.z);
+      this.facePoint(waypoints[0]!.x, waypoints[0]!.z);
       this.player.updatedAt = now;
       return [];
     }
@@ -369,10 +408,29 @@ export class GameEngine {
 
     const dist = this.distanceTo(fire.x, fire.z);
     if (dist > this.interactRadius) {
+      const waypoints = findPath(
+        this.player.position.x,
+        this.player.position.z,
+        fire.x,
+        fire.z,
+        { isWalkable: this.isWalkableFn },
+      );
+      if (waypoints.length === 0) {
+        return [
+          {
+            type: 'game_message',
+            text: "I can't reach that!",
+            category: 'warning',
+            timestamp: now,
+          },
+        ];
+      }
       this.soundAccumulatorMs = 0;
       this.walkTarget = {
         x: fire.x,
         z: fire.z,
+        waypoints,
+        waypointIndex: 0,
         onArriveFireId: fire.id,
         preferredCookItem,
       };
@@ -382,7 +440,7 @@ export class GameEngine {
         startedAt: now,
         elapsedSkillMs: 0,
       };
-      this.facePoint(fire.x, fire.z);
+      this.facePoint(waypoints[0]!.x, waypoints[0]!.z);
       this.player.updatedAt = now;
       return [];
     }
@@ -659,68 +717,111 @@ export class GameEngine {
       return;
     }
 
-    const dx = target.x - this.player.position.x;
-    const dz = target.z - this.player.position.z;
-    const dist = Math.hypot(dx, dz);
     const stopDist =
       target.onArriveNodeId || target.onArriveFireId
         ? this.interactRadius * 0.85
         : 0.05;
 
-    if (dist <= stopDist) {
+    const completeArrival = (): void => {
+      const arriveNodeId = target.onArriveNodeId;
+      const arriveFireId = target.onArriveFireId;
+      const preferredCookItem = target.preferredCookItem;
+      this.walkTarget = null;
+
+      if (arriveNodeId) {
+        const node = this.nodes.get(arriveNodeId);
+        if (node) {
+          events.push(...this.beginNodeInteraction(node, now, preferredCookItem));
+          return;
+        }
+      }
+      if (arriveFireId) {
+        events.push(...this.startCooking(arriveFireId, preferredCookItem, now));
+        return;
+      }
+
+      this.stopAction(now);
+    };
+
+    if (this.distanceTo(target.x, target.z) <= stopDist) {
       if (!target.onArriveNodeId && !target.onArriveFireId) {
         this.player.position.x = target.x;
         this.player.position.z = target.z;
       }
-      const arriveNodeId = target.onArriveNodeId;
-      const arriveFireId = target.onArriveFireId;
-      const preferredCookItem = target.preferredCookItem;
-      this.walkTarget = null;
-
-      if (arriveNodeId) {
-        const node = this.nodes.get(arriveNodeId);
-        if (node) {
-          events.push(...this.beginNodeInteraction(node, now, preferredCookItem));
-          return;
-        }
-      }
-      if (arriveFireId) {
-        events.push(...this.startCooking(arriveFireId, preferredCookItem, now));
-        return;
-      }
-
-      this.stopAction(now);
+      completeArrival();
       return;
     }
 
-    const stepDist = Math.min(dist - stopDist, (this.walkSpeed * deltaMs) / 1000);
-    if (stepDist > 0) {
-      const ratio = stepDist / dist;
-      this.player.position.x += dx * ratio;
-      this.player.position.z += dz * ratio;
-      this.facePoint(target.x, target.z);
-      this.player.updatedAt = now;
-    }
+    let remainingMove = (this.walkSpeed * deltaMs) / 1000;
+    while (remainingMove > 1e-5 && target.waypointIndex < target.waypoints.length) {
+      const wp = target.waypoints[target.waypointIndex]!;
+      const dx = wp.x - this.player.position.x;
+      const dz = wp.z - this.player.position.z;
+      const distToWp = Math.hypot(dx, dz);
 
-    const remaining = this.distanceTo(target.x, target.z);
-    if (remaining <= stopDist + 0.01) {
-      const arriveNodeId = target.onArriveNodeId;
-      const arriveFireId = target.onArriveFireId;
-      const preferredCookItem = target.preferredCookItem;
-      this.walkTarget = null;
-
-      if (arriveNodeId) {
-        const node = this.nodes.get(arriveNodeId);
-        if (node) {
-          events.push(...this.beginNodeInteraction(node, now, preferredCookItem));
-          return;
-        }
+      if (distToWp <= 0.05) {
+        this.player.position.x = wp.x;
+        this.player.position.z = wp.z;
+        target.waypointIndex++;
+        continue;
       }
-      if (arriveFireId) {
-        events.push(...this.startCooking(arriveFireId, preferredCookItem, now));
+
+      const isFinalWp = target.waypointIndex === target.waypoints.length - 1;
+      const maxStep =
+        isFinalWp && (target.onArriveNodeId || target.onArriveFireId)
+          ? Math.max(0, this.distanceTo(target.x, target.z) - stopDist)
+          : distToWp;
+      const stepDist = Math.min(
+        remainingMove,
+        distToWp,
+        maxStep > 0 ? maxStep : distToWp,
+      );
+
+      if (stepDist > 0) {
+        const ratio = stepDist / distToWp;
+        this.player.position.x += dx * ratio;
+        this.player.position.z += dz * ratio;
+        this.facePoint(wp.x, wp.z);
+        this.player.updatedAt = now;
+        remainingMove -= stepDist;
+      }
+
+      if (this.distanceTo(wp.x, wp.z) <= 0.05) {
+        target.waypointIndex++;
+      }
+
+      if (this.distanceTo(target.x, target.z) <= stopDist + 0.01) {
+        completeArrival();
         return;
       }
-      this.stopAction(now);
+
+      if (stepDist <= 1e-5) {
+        break;
+      }
+    }
+
+    if (this.distanceTo(target.x, target.z) <= stopDist + 0.01) {
+      completeArrival();
+      return;
+    }
+
+    if (target.waypointIndex >= target.waypoints.length) {
+      if (target.onArriveNodeId || target.onArriveFireId) {
+        if (this.distanceTo(target.x, target.z) <= this.interactRadius) {
+          completeArrival();
+          return;
+        }
+        this.walkTarget = null;
+        this.stopAction(now);
+        events.push({
+          type: 'game_message',
+          text: "I can't reach that!",
+          category: 'warning',
+          timestamp: now,
+        });
+        return;
+      }
+      completeArrival();
     }
   }
 
