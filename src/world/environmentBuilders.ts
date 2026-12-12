@@ -128,29 +128,30 @@ export function buildOakbridgeEnvironment(
     d: number,
     mat: THREE.Material,
     rotY = 0,
+    y = 0.01,
   ): void => {
     const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), mat);
-    strip.position.set(x, 0.01, z);
+    strip.position.set(x, y, z);
     strip.rotation.y = rotY;
     strip.receiveShadow = true;
     root.add(strip);
   };
 
   // Courtyard cobblestone plaza in front of Oakbridge Castle
-  addPathStrip(-11.8, 0, 12.2, 16.5, palette.cobblestone);
+  addPathStrip(-11.8, 0, 12.2, 16.5, palette.cobblestone, 0, 0.015);
   // Lofi Social Hangout Plaza central cobble pad
-  addPathStrip(0.2, 0.4, 11.4, 13.6, palette.cobblestone);
-  // Main East-West road from Castle Gate -> Lofi Plaza -> Wooden Bridge -> East Bank
-  addPathStrip(6.8, 0, 13.0, 3.6, palette.dirtPath);
-  addPathStrip(26.5, 0, 9.0, 3.4, palette.dirtPath);
-  // South footpath to Ancient Yew Grove
-  addPathStrip(1.5, 13.5, 3.2, 14.5, palette.dirtPath);
-  // North footpath to Runite Mining Outcrop
-  addPathStrip(4.5, -12.2, 3.2, 12.5, palette.dirtPath);
-  // Path to Cindermaw Overlook
-  addPathStrip(-7.5, -11.8, 3.0, 7.2, palette.dirtPath, -0.35);
+  addPathStrip(0.2, 0.4, 11.4, 13.6, palette.cobblestone, 0, 0.015);
+  // Main East-West road from Lofi Plaza east edge -> Wooden Bridge -> East Bank
+  addPathStrip(9.6, 0, 7.4, 3.6, palette.dirtPath, 0, 0.008);
+  addPathStrip(26.5, 0, 9.0, 3.4, palette.dirtPath, 0, 0.008);
+  // South footpath from Lofi Plaza south edge to Ancient Yew Grove
+  addPathStrip(1.5, 14.0, 3.2, 13.6, palette.dirtPath, 0, 0.008);
+  // North footpath from Lofi Plaza north edge to Runite Mining Outcrop
+  addPathStrip(4.5, -12.45, 3.2, 12.1, palette.dirtPath, 0, 0.008);
+  // Path to Cindermaw Overlook (tucks cleanly under Castle Courtyard)
+  addPathStrip(-7.5, -11.8, 3.0, 7.2, palette.dirtPath, -0.35, 0.008);
   // Path from plaza south-east to Fishing Pier
-  addPathStrip(8.5, 9.6, 8.2, 2.8, palette.dirtPath, 0.28);
+  addPathStrip(8.5, 9.6, 8.2, 2.8, palette.dirtPath, 0.28, 0.008);
 
   // -------------------------------------------------------------------------
   // 3. Oakbridge Castle Courtyard, Twin Towers, Fountain & Kitchen Range
