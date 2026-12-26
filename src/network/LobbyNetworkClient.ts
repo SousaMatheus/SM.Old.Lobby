@@ -35,7 +35,10 @@ export interface LobbyNetworkCallbacks {
   onFireLit?: (fire: WorldFire) => void;
   onFireExpired?: (fireId: string) => void;
   onRadioSync?: (radio: RadioSyncState) => void;
+  onSessionReplaced?: (reason: string) => void;
 }
+
+export const WS_CLOSE_SESSION_REPLACED = 4009;
 
 export interface LobbyNetworkClientOptions {
   url?: string;
@@ -92,6 +95,8 @@ export class LobbyNetworkClient {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private selfPresence: RemotePlayerPresence | null = null;
+  private sessionToken: string | null = null;
+  private sessionReplacedNotified = false;
   private manuallyDisconnected = false;
 
   private readonly remotePlayers = new Map<string, RemotePlayerPresence>();
@@ -121,8 +126,10 @@ export class LobbyNetworkClient {
     return this.radioState;
   }
 
-  connect(initialPresence: RemotePlayerPresence): void {
+  connect(initialPresence: RemotePlayerPresence, sessionToken?: string | null): void {
     this.selfPresence = { ...initialPresence, combatLevel: 3 };
+    this.sessionToken = sessionToken?.trim() || null;
+    this.sessionReplacedNotified = false;
     this.manuallyDisconnected = false;
     this.reconnectAttempts = 0;
     this.openSocket();
@@ -229,6 +236,23 @@ export class LobbyNetworkClient {
     return fire;
   }
 
+  private buildSocketUrl(): string {
+    if (!this.sessionToken) {
+      return this.url;
+    }
+    const separator = this.url.includes('?') ? '&' : '?';
+    return `${this.url}${separator}token=${encodeURIComponent(this.sessionToken)}`;
+  }
+
+  private notifySessionReplaced(reason: string): void {
+    this.manuallyDisconnected = true;
+    this.clearReconnectTimer();
+    if (!this.sessionReplacedNotified) {
+      this.sessionReplacedNotified = true;
+      this.callbacks.onSessionReplaced?.(reason);
+    }
+  }
+
   private openSocket(): void {
     if (typeof WebSocket === 'undefined') {
       this.setStatus('offline');
@@ -238,7 +262,7 @@ export class LobbyNetworkClient {
     this.setStatus(this.reconnectAttempts === 0 ? 'connecting' : 'reconnecting');
 
     try {
-      const ws = new WebSocket(this.url);
+      const ws = new WebSocket(this.buildSocketUrl());
       this.socket = ws;
 
       ws.addEventListener('open', () => {
@@ -261,9 +285,16 @@ export class LobbyNetworkClient {
         }
       });
 
-      ws.addEventListener('close', () => {
+      ws.addEventListener('close', (event) => {
         this.socket = null;
         this.remotePlayers.clear();
+        if (event && event.code === WS_CLOSE_SESSION_REPLACED) {
+          this.setStatus('offline');
+          this.notifySessionReplaced(
+            event.reason || 'Sua conta foi aberta em outro dispositivo.',
+          );
+          return;
+        }
         if (this.manuallyDisconnected) {
           this.setStatus('offline');
           return;
@@ -375,6 +406,18 @@ export class LobbyNetworkClient {
       case 'radio_sync': {
         this.radioState = msg.radio;
         this.callbacks.onRadioSync?.(msg.radio);
+        break;
+      }
+      case 'session_replaced': {
+        this.notifySessionReplaced(
+          msg.reason || 'Sua conta foi aberta em outro dispositivo.',
+        );
+        if (this.socket) {
+          this.socket.close();
+          this.socket = null;
+        }
+        this.remotePlayers.clear();
+        this.setStatus('offline');
         break;
       }
       case 'pong':

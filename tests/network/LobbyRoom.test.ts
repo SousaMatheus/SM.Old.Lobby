@@ -413,4 +413,117 @@ describe('LobbyNetworkClient default WebSocket URL', () => {
     const client = new LobbyNetworkClient({ url: 'wss://custom.example/ws/test' });
     expect(client.getStatus()).toBe('offline');
   });
+
+  it('kicks previous socket with 4009 and session_replaced on duplicate join, enforces /internal/kick, and respects verified auth headers', async () => {
+    const { state } = createFakeState();
+    const room = new LobbyRoom(state);
+    const ws1 = new FakeHibernatableWebSocket();
+    const ws2 = new FakeHibernatableWebSocket();
+    state.acceptWebSocket(ws1);
+    state.acceptWebSocket(ws2);
+
+    // Pre-attach authoritative auth identity to ws2 (simulating Worker verified session)
+    ws2.serializeAttachment({ authUserId: 'auth-u1', authUsername: 'RealName' });
+
+    await room.webSocketMessage(
+      ws1,
+      JSON.stringify({ type: 'join', player: makePlayer('auth-u1', 'RealName') }),
+    );
+    await room.webSocketMessage(
+      ws2,
+      JSON.stringify({ type: 'join', player: makePlayer('spoofed-id', 'SpoofedName') }),
+    );
+
+    expect(ws1.closed).toBe(true);
+    expect(ws1.closeCode).toBe(4009);
+    expect(ws1.sent.some((m) => m.type === 'session_replaced')).toBe(true);
+    const welcome2 = ws2.sent.find((m) => m.type === 'welcome');
+    expect(welcome2?.type === 'welcome' ? welcome2.selfId : '').toBe('auth-u1');
+
+    // Internal kick endpoint disconnects ws2 cleanly
+    const kickRes = await room.fetch(
+      new Request('https://lobby.internal/internal/kick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: 'auth-u1',
+          reason: 'Opened on another device.',
+        }),
+      }),
+    );
+    expect(kickRes.status).toBe(200);
+    expect(ws2.closed).toBe(true);
+    expect(ws2.closeCode).toBe(4009);
+  });
+
+  it('rate-limits rapid chat spam inside LobbyRoom', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const { state } = createFakeState();
+    const room = new LobbyRoom(state);
+    const ws = new FakeHibernatableWebSocket();
+    state.acceptWebSocket(ws);
+
+    await room.webSocketMessage(
+      ws,
+      JSON.stringify({ type: 'join', player: makePlayer('spammer', 'Spammer') }),
+    );
+    await room.webSocketMessage(ws, JSON.stringify({ type: 'chat', text: 'first' }));
+    await room.webSocketMessage(ws, JSON.stringify({ type: 'chat', text: 'too fast' }));
+
+    const broadcastsAfterSpam = ws.sent.filter((m) => m.type === 'chat_broadcast');
+    expect(broadcastsAfterSpam).toHaveLength(1);
+
+    vi.advanceTimersByTime(1000);
+    await room.webSocketMessage(ws, JSON.stringify({ type: 'chat', text: 'allowed' }));
+    expect(ws.sent.filter((m) => m.type === 'chat_broadcast')).toHaveLength(2);
+  });
+
+  it('stops reconnecting and calls onSessionReplaced when server sends session_replaced', () => {
+    const createdSockets: FakeWebSocket[] = [];
+    class FakeWebSocket {
+      static readonly OPEN = 1;
+      readyState = FakeWebSocket.OPEN;
+      private readonly listeners = new Map<string, Array<(ev: unknown) => void>>();
+      url: string;
+      constructor(url: string) {
+        this.url = url;
+        createdSockets.push(this);
+      }
+      addEventListener(type: string, cb: (ev: unknown) => void): void {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      }
+      send(): void {}
+      close(): void {}
+      emit(type: string, ev: unknown): void {
+        for (const cb of this.listeners.get(type) ?? []) cb(ev);
+      }
+    }
+
+    const origWs = globalThis.WebSocket;
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
+    try {
+      const onSessionReplaced = vi.fn();
+      const client = new LobbyNetworkClient({
+        url: 'wss://lobby.example/ws/oakbridge',
+        callbacks: { onSessionReplaced },
+      });
+      client.connect(makePlayer('u1', 'Player1'), 'tok-xyz');
+      const lastFakeWs = createdSockets[createdSockets.length - 1];
+      expect(lastFakeWs?.url).toContain('token=tok-xyz');
+      lastFakeWs?.emit('open', {});
+      lastFakeWs?.emit('message', {
+        data: JSON.stringify({
+          type: 'session_replaced',
+          reason: 'Logged in elsewhere',
+        }),
+      });
+      expect(onSessionReplaced).toHaveBeenCalledWith('Logged in elsewhere');
+      expect(client.getStatus()).toBe('offline');
+    } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs;
+    }
+  });
 });

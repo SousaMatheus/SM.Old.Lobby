@@ -356,6 +356,7 @@ describe('Mobile HTML & CSS Layout Contracts', () => {
       '.osrs-creator-overlay',
       '.osrs-auth-overlay',
       '.osrs-shop-overlay',
+      '.osrs-displaced-overlay',
     ]) {
       const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const match = css.match(new RegExp(`^${escaped} \\{([^}]*)\\}`, 'm'));
@@ -375,6 +376,7 @@ describe('Mobile HTML & CSS Layout Contracts', () => {
       '.osrs-stone-panel',
       '.osrs-radio-tv',
       '.osrs-shop-panel',
+      '.osrs-save-pill',
     ]) {
       expect(mobileCss, `Missing mobile rule for ${required}`).toContain(required);
     }

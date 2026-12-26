@@ -158,6 +158,85 @@ export async function deleteSession(
   await db.prepare('DELETE FROM sessions WHERE token_hash = ?1').bind(tokenHash).run();
 }
 
+export async function deleteSessionsByUserId(
+  db: D1DatabaseLike,
+  userId: string,
+): Promise<void> {
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?1').bind(userId).run();
+}
+
+const CREATE_SNAPSHOTS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS player_state_snapshots (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  state_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+)`;
+
+export async function ensureSnapshotsTable(db: D1DatabaseLike): Promise<void> {
+  try {
+    await db.prepare(CREATE_SNAPSHOTS_TABLE_SQL).run();
+  } catch {
+    // Lightweight mock DBs or read-only replicas may ignore DDL
+  }
+}
+
+export async function getLatestSnapshotTime(
+  db: D1DatabaseLike,
+  userId: string,
+): Promise<number> {
+  try {
+    await ensureSnapshotsTable(db);
+    const row = await db
+      .prepare(
+        'SELECT created_at FROM player_state_snapshots WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 1',
+      )
+      .bind(userId)
+      .first<{ created_at?: number }>();
+    return typeof row?.created_at === 'number' && Number.isFinite(row.created_at)
+      ? row.created_at
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function savePlayerSnapshot(
+  db: D1DatabaseLike,
+  userId: string,
+  reason: string,
+  stateJson: string,
+  nowMs: number,
+  maxKeep = 5,
+): Promise<void> {
+  try {
+    await ensureSnapshotsTable(db);
+    const id = `${userId}:${nowMs}:${crypto.randomUUID().slice(0, 8)}`;
+    await db
+      .prepare(
+        `INSERT INTO player_state_snapshots (id, user_id, reason, state_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)`,
+      )
+      .bind(id, userId, reason.slice(0, 64), stateJson, nowMs)
+      .run();
+    await db
+      .prepare(
+        `DELETE FROM player_state_snapshots
+         WHERE user_id = ?1
+           AND id NOT IN (
+             SELECT id FROM player_state_snapshots
+             WHERE user_id = ?1
+             ORDER BY created_at DESC
+             LIMIT ?2
+           )`,
+      )
+      .bind(userId, Math.max(1, Math.floor(maxKeep)))
+      .run();
+  } catch {
+    // Snapshot writes are best-effort safety nets and must never break primary saves
+  }
+}
+
 export async function getPlayerStateRow(
   db: D1DatabaseLike,
   userId: string,

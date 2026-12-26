@@ -22,6 +22,7 @@ import {
   type NotedItemStack,
   type PlayerState,
   type ResourceItemId,
+  type SaveSyncStatus,
   type SkillId,
 } from '../types/contracts';
 import {
@@ -148,6 +149,7 @@ export class GameHUD {
   private hoverBannerEl: HTMLDivElement | null = null;
   private totalXpEl: HTMLElement | null = null;
   private gpPillEl: HTMLButtonElement | null = null;
+  private savePillEl: HTMLElement | null = null;
   private xpDropsContainerEl: HTMLDivElement | null = null;
   private levelUpBannerEl: HTMLDivElement | null = null;
   private sidePanelEl: HTMLElement | null = null;
@@ -363,6 +365,48 @@ export class GameHUD {
     if (!this.accountBtnEl) return;
     this.accountBtnEl.textContent = label;
     this.accountBtnEl.classList.toggle('is-authenticated', isAuthenticated);
+  }
+
+  public updateSaveStatus(status: SaveSyncStatus, detail?: string): void {
+    if (!this.savePillEl) return;
+    this.savePillEl.classList.remove(
+      'is-saved',
+      'is-saving',
+      'is-unsaved',
+      'is-conflict',
+    );
+    this.savePillEl.classList.add(`is-${status}`);
+    const iconEl = this.savePillEl.querySelector('.osrs-save-icon');
+    const textEl = this.savePillEl.querySelector('.osrs-save-text');
+    const config: Record<
+      SaveSyncStatus,
+      { icon: string; text: string; title: string }
+    > = {
+      saved: {
+        icon: '✓',
+        text: 'Salvo',
+        title: 'Progresso salvo na nuvem',
+      },
+      saving: {
+        icon: '⟳',
+        text: 'Salvando...',
+        title: 'Salvando progresso na nuvem...',
+      },
+      unsaved: {
+        icon: '⚠',
+        text: 'Offline',
+        title: 'Falha ao salvar — tentando novamente',
+      },
+      conflict: {
+        icon: '✕',
+        text: 'Sessão',
+        title: 'Conta aberta em outro dispositivo ou conflito de sessão',
+      },
+    };
+    const next = config[status];
+    if (iconEl) iconEl.textContent = next.icon;
+    if (textEl) textEl.textContent = next.text;
+    this.savePillEl.title = detail || next.title;
   }
 
   public setActiveTab(tab: HUDTabId): void {
@@ -610,6 +654,10 @@ export class GameHUD {
             <span class="osrs-total-xp-label">Total XP</span>
             <strong class="osrs-total-xp-val" data-role="total-xp">0</strong>
           </div>
+          <span class="osrs-save-pill is-saved" data-role="save-pill" title="Progresso salvo na nuvem">
+            <span class="osrs-save-icon" aria-hidden="true">✓</span>
+            <span class="osrs-save-text">Salvo</span>
+          </span>
         </div>
         <div class="osrs-xp-drops" data-role="xp-drops"></div>
       </div>
@@ -690,6 +738,7 @@ export class GameHUD {
     this.hoverBannerEl = root.querySelector('.osrs-hover-banner');
     this.totalXpEl = root.querySelector('[data-role="total-xp"]');
     this.gpPillEl = root.querySelector('[data-role="gp-pill"]');
+    this.savePillEl = root.querySelector('[data-role="save-pill"]');
     this.xpDropsContainerEl = root.querySelector('[data-role="xp-drops"]');
     this.gpPillEl?.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();

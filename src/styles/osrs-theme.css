@@ -1997,6 +1997,81 @@ body {
   .osrs-tooltip {
     max-width: calc(100vw - 16px);
   }
+
+  .osrs-save-pill {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+
+  .osrs-save-pill .osrs-save-text {
+    display: none;
+  }
+}
+
+/* =========================================================
+   Save Sync Pill & Displaced Session Modal
+   ========================================================= */
+.osrs-save-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgba(24, 19, 14, 0.84);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: #86efac;
+  backdrop-filter: blur(8px);
+}
+
+.osrs-save-pill.is-saving {
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fde047;
+}
+
+.osrs-save-pill.is-unsaved,
+.osrs-save-pill.is-conflict {
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+}
+
+.osrs-displaced-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(8, 6, 4, 0.84);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+.osrs-displaced-card {
+  width: min(420px, 100%);
+  padding: 22px 20px;
+  border-radius: 10px;
+  background: rgba(26, 21, 16, 0.98);
+  border: 2px solid #b45309;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.82);
+  color: #f3e5c3;
+  text-align: center;
+}
+
+.osrs-displaced-card h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  color: #fbbf24;
+}
+
+.osrs-displaced-card p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #dfd0b6;
 }
 
 /* =========================================================

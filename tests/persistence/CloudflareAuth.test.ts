@@ -4,7 +4,11 @@ import { xpForLevel } from '../../src/engine/xpTable';
 import { CURRENT_ECONOMY_VERSION, type PlayerState } from '../../src/types/contracts';
 import { hashPassword, verifyPassword } from '../../worker/auth';
 import type { D1DatabaseLike, D1PreparedStatementLike } from '../../worker/db';
-import { handleApiRequest, type WorkerEnv } from '../../worker/index';
+import {
+  handleApiRequest,
+  resetAuthRateLimiterForTests,
+  type WorkerEnv,
+} from '../../worker/index';
 
 interface MemUser {
   id: string;
@@ -27,13 +31,23 @@ interface MemState {
   updated_at: number;
 }
 
+interface MemSnapshot {
+  id: string;
+  user_id: string;
+  reason: string;
+  state_json: string;
+  created_at: number;
+}
+
 function createInMemoryD1(): {
   db: D1DatabaseLike;
+  snapshots: MemSnapshot[];
   setRawState: (userId: string, state: PlayerState, updatedAt: number) => void;
 } {
   const users = new Map<string, MemUser>();
   const sessions = new Map<string, MemSession>();
   const states = new Map<string, MemState>();
+  const snapshots: MemSnapshot[] = [];
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedStatementLike {
@@ -88,8 +102,23 @@ function createInMemoryD1(): {
             });
           } else if (query.startsWith('DELETE FROM users')) {
             users.delete(String(args[0]));
+          } else if (query.startsWith('DELETE FROM sessions WHERE user_id')) {
+            const targetUserId = String(args[0]);
+            for (const [k, s] of sessions.entries()) {
+              if (s.user_id === targetUserId) {
+                sessions.delete(k);
+              }
+            }
           } else if (query.startsWith('DELETE FROM sessions')) {
             sessions.delete(String(args[0]));
+          } else if (query.startsWith('INSERT INTO player_state_snapshots')) {
+            snapshots.push({
+              id: String(args[0]),
+              user_id: String(args[1]),
+              reason: String(args[2]),
+              state_json: String(args[3]),
+              created_at: Number(args[4]),
+            });
           } else if (query.startsWith('INSERT INTO player_states')) {
             const userId = String(args[0]);
             if (query.includes('DO NOTHING') && states.has(userId)) {
@@ -122,6 +151,7 @@ function createInMemoryD1(): {
 
   return {
     db,
+    snapshots,
     setRawState: (userId, state, updatedAt) => {
       states.set(userId, {
         user_id: userId,
@@ -966,5 +996,138 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
       t0 + 1000 * 60 * 60 * 24 * 31,
     );
     expect(expiredRes.status).toBe(401);
+  });
+
+  it('enforces single active session per account, restricts CORS, sets Secure cookie, rate-limits auth, and snapshots >=100k purchases', async () => {
+    resetAuthRateLimiterForTests();
+    const store = createInMemoryD1();
+    const kickCalls: string[] = [];
+    const env: WorkerEnv = {
+      DB: store.db,
+      LOBBY_ROOM: {
+        idFromName: () => ({ toString: () => 'oakbridge' }),
+        get: () => ({
+          fetch: async (req: Request) => {
+            kickCalls.push(await req.text());
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          },
+        }),
+      },
+    };
+    const t0 = 1_700_000_000_000;
+
+    // 1. Register on HTTPS with same-origin -> Secure cookie + CORS allowed
+    const regRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://lobby.workers.dev',
+        },
+        body: JSON.stringify({ username: 'SingleDevice', password: 'password123' }),
+      }),
+      env,
+      t0,
+    );
+    expect(regRes.status).toBe(201);
+    expect(regRes.headers.get('Set-Cookie')).toContain('Secure');
+    expect(regRes.headers.get('Access-Control-Allow-Origin')).toBe(
+      'https://lobby.workers.dev',
+    );
+    expect(regRes.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+    const regData = (await regRes.json()) as {
+      user: { id: string };
+      token: string;
+      state: PlayerState;
+    };
+
+    // 2. Untrusted third-party Origin does NOT receive ACAO or ACAC
+    const evilRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/health', {
+        method: 'GET',
+        headers: { Origin: 'https://evil.example' },
+      }),
+      env,
+      t0,
+    );
+    expect(evilRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(evilRes.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+    expect(evilRes.headers.get('Vary')).toBe('Origin');
+
+    // 3. Logging in from Device 2 revokes Device 1 token and sends WS kick
+    const login2 = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'SingleDevice', password: 'password123' }),
+      }),
+      env,
+      t0 + 1_000,
+    );
+    expect(login2.status).toBe(200);
+    const login2Data = (await login2.json()) as { token: string };
+    expect(kickCalls.length).toBeGreaterThanOrEqual(2);
+
+    const oldTokenCheck = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/me', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${regData.token}` },
+      }),
+      env,
+      t0 + 1_500,
+    );
+    expect(oldTokenCheck.status).toBe(401);
+
+    const newTokenCheck = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/me', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${login2Data.token}` },
+      }),
+      env,
+      t0 + 1_500,
+    );
+    expect(newTokenCheck.status).toBe(200);
+
+    // 4. High-value purchase (>= 100,000 GP) creates an automatic D1 backup snapshot
+    store.setRawState(
+      regData.user.id,
+      { ...regData.state, coins: 200_000 },
+      t0 + 2_000,
+    );
+    const buyRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/shop/buy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${login2Data.token}`,
+        },
+        body: JSON.stringify({ shopItemId: 'adamant_axe' }),
+      }),
+      env,
+      t0 + 2_500,
+    );
+    expect(buyRes.status).toBe(200);
+    expect(store.snapshots.some((s) => s.reason === 'buy:adamant_axe')).toBe(true);
+
+    // 5. Auth rate limiter returns 429 after 25 attempts from same IP
+    resetAuthRateLimiterForTests();
+    let lastStatus = 0;
+    for (let i = 0; i < 26; i += 1) {
+      const r = await handleApiRequest(
+        new Request('https://lobby.workers.dev/api/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': '203.0.113.77',
+          },
+          body: JSON.stringify({ username: 'Nobody', password: 'wrongpassword' }),
+        }),
+        env,
+        t0 + 3_000 + i,
+      );
+      lastStatus = r.status;
+    }
+    expect(lastStatus).toBe(429);
+    resetAuthRateLimiterForTests();
   });
 });
