@@ -64,7 +64,7 @@ flowchart LR
 
 All player state persistence goes through `PlayerRepository` (`src/types/contracts.ts`):
 
-- **Default (Zero Cost / Guest Mode)**: `BrowserPlayerRepository` (`src/persistence/BrowserPlayerRepository.ts`) stores versioned envelopes (`schemaVersion: 1`) in **IndexedDB** with automatic fallback to **localStorage**, allowing instant Guest play on GitHub Pages.
+- **Default (Zero Cost / Guest Mode)**: `BrowserPlayerRepository` (`src/persistence/BrowserPlayerRepository.ts`) stores versioned envelopes (`schemaVersion: 1`) in **IndexedDB** with automatic fallback to **localStorage**, allowing instant offline/Guest play without an account.
 - **Cloudflare Workers + D1 SQLite (`CloudflarePlayerRepository`)**: `worker/index.ts` provides native WebCrypto `PBKDF2-SHA256` user registration/login, hashed session tokens, and D1 SQLite persistence (`worker/migrations/0001_init.sql`) for accounts, appearance, skills/XP, and Noted inventory + acquisition timers, while serving the compiled `dist/` frontend from the same free `*.workers.dev` URL.
 
 ### Deploy to Cloudflare Workers + D1 (100% Free Tier)
