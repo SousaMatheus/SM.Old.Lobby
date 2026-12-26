@@ -92,6 +92,40 @@ export const COOKING_MESSAGES = {
   outOfFish: 'You have run out of raw fish to cook.',
 } as const;
 
+export const GATHER_SUCCESS_BOUNDS: Record<
+  GatherNodeKind,
+  { lv1: number; lv99: number }
+> = {
+  yew_tree: { lv1: 0.22, lv99: 0.62 },
+  runite_rock: { lv1: 0.15, lv99: 0.52 },
+  fishing_spot_cage: { lv1: 0.28, lv99: 0.68 },
+  fishing_spot_harpoon: { lv1: 0.19, lv99: 0.58 },
+};
+
+/**
+ * Returns the probability [0.05..0.92] of successfully harvesting a resource
+ * on a given attempt. Scales smoothly with skill level and grants +5% when
+ * wielding the matching Dragon tool.
+ */
+export function getGatherSuccessChance(
+  nodeKind: GatherNodeKind,
+  level: number,
+  heldTool?: ToolId,
+): number {
+  const clamped = Math.max(1, Math.min(99, Math.floor(level)));
+  const bounds = GATHER_SUCCESS_BOUNDS[nodeKind];
+  const progress = (clamped - 1) / 98;
+  let chance = bounds.lv1 + (bounds.lv99 - bounds.lv1) * progress;
+
+  if (nodeKind === 'yew_tree' && heldTool === 'dragon_axe') {
+    chance += 0.05;
+  } else if (nodeKind === 'runite_rock' && heldTool === 'dragon_pickaxe') {
+    chance += 0.05;
+  }
+
+  return Math.max(0.05, Math.min(0.92, chance));
+}
+
 export function isGatherNodeKind(
   kind: WorldInteractableNode['kind'],
 ): kind is GatherNodeKind {

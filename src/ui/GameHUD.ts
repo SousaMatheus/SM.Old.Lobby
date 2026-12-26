@@ -1,4 +1,12 @@
-import type { RadioState, RadioTrack } from '../audio/ClockSyncedOSRSRadio';
+import type { AmbientLevels } from '../audio/AmbientSoundscape';
+import {
+  RADIO_STATIONS,
+  type RadioState,
+  type RadioStationFilter,
+  type RadioTrack,
+} from '../audio/ClockSyncedOSRSRadio';
+import { getGatherSuccessChance, type GatherNodeKind } from '../engine/recipes';
+import type { TimeOfDayMode } from '../world/atmosphere';
 import type {
   CharacterLoadout,
   NotedItemStack,
@@ -51,10 +59,15 @@ export interface GameHUDCallbacks {
   onRadioTogglePlay: () => void;
   onRadioToggleMute: () => void;
   onRadioSelectTrack: (trackIndex: number | null) => void;
+  onRadioSelectStation?: (stationId: RadioStationFilter) => void;
   onRadioNextTrack: () => void;
   onRadioPrevTrack: () => void;
   onMusicVolumeChange: (volume: number) => void;
   onSfxVolumeChange: (volume: number) => void;
+  onAmbientChange?: (partial: Partial<AmbientLevels>) => void;
+  onPreviewLevelUp?: () => void;
+  onCycleTimeMode?: () => void;
+  onToggleRain?: () => void;
   onPlayUiClick?: () => void;
   /** Optional custom icon provider (e.g. from src/character) for noted items */
   getItemIconSvg?: (itemId: ResourceItemId) => string;
@@ -66,6 +79,9 @@ export interface GameHUDOptions {
   playlist?: readonly RadioTrack[];
   initialMusicVolume?: number;
   initialSfxVolume?: number;
+  initialAmbientLevels?: AmbientLevels;
+  initialTimeMode?: TimeOfDayMode;
+  initialIsRaining?: boolean;
 }
 
 /**
@@ -93,6 +109,7 @@ export class GameHUD {
   private onlineBadgeEl: HTMLElement | null = null;
   private activityBadgeEl: HTMLElement | null = null;
   private accountBtnEl: HTMLButtonElement | null = null;
+  private radioMiniTvEl: HTMLDivElement | null = null;
   private chatFilter: 'all' | 'game' | 'public' = 'all';
 
   private activeTab: HUDTabId = 'inventory';
@@ -101,6 +118,9 @@ export class GameHUD {
   private radioState: RadioState | null = null;
   private musicVolume: number;
   private sfxVolume: number;
+  private ambientLevels: AmbientLevels;
+  private timeMode: TimeOfDayMode;
+  private isRaining: boolean;
   private onlineCount = 1;
   private levelUpTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -111,8 +131,13 @@ export class GameHUD {
     this.container = options.container;
     this.callbacks = options.callbacks;
     this.playlist = options.playlist ?? [];
-    this.musicVolume = options.initialMusicVolume ?? 0.35;
+    this.musicVolume = options.initialMusicVolume ?? 0.45;
     this.sfxVolume = options.initialSfxVolume ?? 0.65;
+    this.ambientLevels = options.initialAmbientLevels
+      ? { ...options.initialAmbientLevels }
+      : { rain: 0, campfire: 0.18, breeze: 0.12 };
+    this.timeMode = options.initialTimeMode ?? 'golden';
+    this.isRaining = options.initialIsRaining ?? false;
 
     this.boundDocClick = (event: MouseEvent) => {
       if (
@@ -137,6 +162,25 @@ export class GameHUD {
     document.addEventListener('keydown', this.boundDocKeydown);
   }
 
+  public getRadioPlayerContainer(): HTMLElement | null {
+    return this.radioMiniTvEl;
+  }
+
+  public updateAtmosphereState(timeMode: TimeOfDayMode, isRaining: boolean): void {
+    this.timeMode = timeMode;
+    this.isRaining = isRaining;
+    if (this.activeTab === 'radio') {
+      this.renderActiveTab();
+    }
+  }
+
+  public updateAmbientLevels(levels: AmbientLevels): void {
+    this.ambientLevels = { ...levels };
+    if (this.activeTab === 'radio') {
+      this.renderActiveTab();
+    }
+  }
+
   public updatePlayerState(state: PlayerState): void {
     this.playerState = state;
     this.updateTotalXpDisplay();
@@ -153,6 +197,9 @@ export class GameHUD {
   public updateRadioState(state: RadioState): void {
     this.radioState = state;
     this.musicVolume = state.volume;
+    if (this.radioMiniTvEl) {
+      this.radioMiniTvEl.classList.toggle('is-visible', this.activeTab === 'radio');
+    }
     if (this.activeTab === 'radio') {
       this.renderActiveTab();
     }
@@ -401,6 +448,8 @@ export class GameHUD {
         <div class="osrs-tab-content" data-role="tab-content"></div>
       </aside>
 
+      <div class="osrs-radio-tv" data-role="radio-mini-tv" aria-label="YouTube Radio Player"></div>
+
       <section class="osrs-chatbox" aria-label="Old Lobby Chatbox">
         <div class="osrs-chat-header">
           <span class="osrs-chat-title">Oakbridge Lobby Chat</span>
@@ -443,6 +492,7 @@ export class GameHUD {
     this.xpDropsContainerEl = root.querySelector('[data-role="xp-drops"]');
     this.levelUpBannerEl = root.querySelector('.osrs-levelup-banner');
     this.tabContentEl = root.querySelector('[data-role="tab-content"]');
+    this.radioMiniTvEl = root.querySelector('[data-role="radio-mini-tv"]');
     this.tooltipEl = root.querySelector('.osrs-item-tooltip');
     this.contextMenuEl = root.querySelector('.osrs-context-menu');
     this.chatLogEl = root.querySelector('[data-role="chat-log"]');
@@ -505,6 +555,9 @@ export class GameHUD {
   }
 
   private renderActiveTab(): void {
+    if (this.radioMiniTvEl) {
+      this.radioMiniTvEl.classList.toggle('is-visible', this.activeTab === 'radio');
+    }
     if (!this.tabContentEl) return;
     switch (this.activeTab) {
       case 'inventory':
@@ -738,6 +791,21 @@ export class GameHUD {
         const isMax = progress.level >= 99;
         const nextLevelXp = isMax ? xpForLevel(99) : xpForLevel(progress.level + 1);
         const remaining = isMax ? 0 : Math.max(0, nextLevelXp - currentXp);
+        const gatherNodeMap: Partial<Record<SkillId, GatherNodeKind>> = {
+          woodcutting: 'yew_tree',
+          mining: 'runite_rock',
+          fishing: 'fishing_spot_cage',
+        };
+        const nodeKind = gatherNodeMap[skillId];
+        const gatherChancePct = nodeKind
+          ? Math.round(
+              getGatherSuccessChance(
+                nodeKind,
+                progress.level,
+                this.playerState?.loadout.heldTool,
+              ) * 100,
+            )
+          : undefined;
         this.showSkillTooltip(
           getSkillDisplayName(skillId),
           progress.level,
@@ -746,6 +814,7 @@ export class GameHUD {
           remaining,
           x,
           y,
+          gatherChancePct,
         );
       };
 
@@ -783,13 +852,22 @@ export class GameHUD {
   private renderRadioTab(container: HTMLElement): void {
     const rs = this.radioState;
     const trackTitle =
-      rs?.track.title ?? this.playlist[0]?.title ?? 'Oakbridge Courtyard';
+      rs?.track.title ?? this.playlist[0]?.title ?? 'Lofi Lobby Chill Mix';
     const trackSubtitle =
-      rs?.track.subtitle ?? this.playlist[0]?.subtitle ?? 'Clock-Synced OSRS Synth';
+      rs?.track.subtitle ?? this.playlist[0]?.subtitle ?? 'Clock-Synced YouTube Radio';
     const progressPct = Math.round((rs?.progressRatio ?? 0) * 100);
     const isPlaying = rs?.playing ?? false;
     const isMuted = rs?.muted ?? false;
     const isAutoSync = rs?.autoClockSync ?? true;
+    const activeStation = rs?.stationId ?? 'all';
+
+    const stationPillsHtml = [
+      `<button type="button" class="osrs-station-pill${activeStation === 'all' ? ' is-active' : ''}" data-station="all">All</button>`,
+      ...RADIO_STATIONS.map(
+        (st) =>
+          `<button type="button" class="osrs-station-pill${activeStation === st.id ? ' is-active' : ''}" data-station="${st.id}">${this.escapeHtml(st.shortLabel)}</button>`,
+      ),
+    ].join('');
 
     const optionsHtml = [
       `<option value="auto" ${isAutoSync ? 'selected' : ''}>⏱ Auto Clock-Sync (Lobby)</option>`,
@@ -799,13 +877,24 @@ export class GameHUD {
       ),
     ].join('');
 
+    const timeLabels: Record<TimeOfDayMode, string> = {
+      auto: '🔄 Ciclo Auto',
+      golden: '🌅 Pôr do Sol',
+      day: '☀️ Dia',
+      night: '🌙 Noite',
+    };
+
     container.innerHTML = `
       <div class="osrs-panel-heading">
-        <span>Old Lobby Lofi Radio</span>
+        <span>Old Lobby Radio</span>
         <span class="osrs-panel-sub">${isAutoSync ? 'Clock-Synced' : 'Manual Track'}</span>
       </div>
 
       <div class="osrs-radio-card">
+        <div class="osrs-station-row" role="group" aria-label="Radio Stations">
+          ${stationPillsHtml}
+        </div>
+
         <div class="osrs-radio-track-title">${this.escapeHtml(trackTitle)}</div>
         <div class="osrs-radio-track-sub">${this.escapeHtml(trackSubtitle)}</div>
         <div class="osrs-radio-progress">
@@ -824,14 +913,14 @@ export class GameHUD {
         </div>
 
         <label class="osrs-radio-select-wrap">
-          <span>Station / Track</span>
+          <span>Station / Mix</span>
           <select class="osrs-select" data-radio="track-select">
             ${optionsHtml}
           </select>
         </label>
 
         <label class="osrs-slider-row">
-          <span>Music Volume (${Math.round(this.musicVolume * 100)}%)</span>
+          <span>Music (${Math.round(this.musicVolume * 100)}%)</span>
           <input type="range" min="0" max="100" value="${Math.round(this.musicVolume * 100)}" data-radio="music-vol" />
         </label>
 
@@ -839,8 +928,38 @@ export class GameHUD {
           <span>Skilling SFX (${Math.round(this.sfxVolume * 100)}%)</span>
           <input type="range" min="0" max="100" value="${Math.round(this.sfxVolume * 100)}" data-radio="sfx-vol" />
         </label>
+
+        <div class="osrs-ambient-section">
+          <div class="osrs-ambient-title">Ambiente & Clima</div>
+          <label class="osrs-slider-row">
+            <span>🌧 Chuva (${Math.round(this.ambientLevels.rain * 100)}%)</span>
+            <input type="range" min="0" max="100" value="${Math.round(this.ambientLevels.rain * 100)}" data-ambient="rain" />
+          </label>
+          <label class="osrs-slider-row">
+            <span>🔥 Fogueira (${Math.round(this.ambientLevels.campfire * 100)}%)</span>
+            <input type="range" min="0" max="100" value="${Math.round(this.ambientLevels.campfire * 100)}" data-ambient="campfire" />
+          </label>
+          <label class="osrs-slider-row">
+            <span>🍃 Brisa (${Math.round(this.ambientLevels.breeze * 100)}%)</span>
+            <input type="range" min="0" max="100" value="${Math.round(this.ambientLevels.breeze * 100)}" data-ambient="breeze" />
+          </label>
+          <div class="osrs-atmosphere-btns">
+            <button type="button" class="osrs-btn osrs-btn-small" data-atmo="time">${timeLabels[this.timeMode]}</button>
+            <button type="button" class="osrs-btn osrs-btn-small${this.isRaining ? ' is-active' : ''}" data-atmo="rain">${this.isRaining ? '🌧 Chuva ON' : '☀ Chuva OFF'}</button>
+          </div>
+          <button type="button" class="osrs-btn osrs-btn-small" style="width:100%;margin-top:6px;" data-radio="preview-lvl">✨ Testar Som de Level-Up</button>
+        </div>
       </div>
     `;
+
+    container.querySelectorAll<HTMLButtonElement>('[data-station]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const station = btn.dataset.station as RadioStationFilter | undefined;
+        if (!station) return;
+        this.callbacks.onPlayUiClick?.();
+        this.callbacks.onRadioSelectStation?.(station);
+      });
+    });
 
     container.querySelector('[data-radio="play"]')?.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();
@@ -857,6 +976,20 @@ export class GameHUD {
     container.querySelector('[data-radio="next"]')?.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();
       this.callbacks.onRadioNextTrack();
+    });
+    container
+      .querySelector('[data-radio="preview-lvl"]')
+      ?.addEventListener('click', () => {
+        this.callbacks.onPreviewLevelUp?.();
+      });
+
+    container.querySelector('[data-atmo="time"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onCycleTimeMode?.();
+    });
+    container.querySelector('[data-atmo="rain"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onToggleRain?.();
     });
 
     const selectEl = container.querySelector<HTMLSelectElement>(
@@ -889,6 +1022,25 @@ export class GameHUD {
       const vol = Number(sfxSlider.value) / 100;
       this.sfxVolume = vol;
       this.callbacks.onSfxVolumeChange(vol);
+    });
+
+    container.querySelectorAll<HTMLInputElement>('[data-ambient]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const key = input.dataset.ambient as keyof AmbientLevels | undefined;
+        if (!key) return;
+        const val = Number(input.value) / 100;
+        this.ambientLevels[key] = val;
+        const labelSpan = input.parentElement?.querySelector('span');
+        if (labelSpan) {
+          const names: Record<keyof AmbientLevels, string> = {
+            rain: '🌧 Chuva',
+            campfire: '🔥 Fogueira',
+            breeze: '🍃 Brisa',
+          };
+          labelSpan.textContent = `${names[key]} (${Math.round(val * 100)}%)`;
+        }
+        this.callbacks.onAmbientChange?.({ [key]: val });
+      });
     });
   }
 
@@ -948,8 +1100,16 @@ export class GameHUD {
     remaining: number,
     clientX: number,
     clientY: number,
+    gatherChancePct?: number,
   ): void {
     if (!this.tooltipEl) return;
+    const chanceRow =
+      gatherChancePct !== undefined
+        ? `<div class="osrs-tooltip-row">
+            <span>Chance de coleta:</span>
+            <strong>${gatherChancePct}%</strong>
+          </div>`
+        : '';
     this.tooltipEl.innerHTML = `
       <div class="osrs-tooltip-title">
         <strong>${this.escapeHtml(skillName)}</strong>
@@ -967,6 +1127,7 @@ export class GameHUD {
         <span>Restante:</span>
         <strong>${remaining.toLocaleString('en-US')}</strong>
       </div>
+      ${chanceRow}
     `;
     this.tooltipEl.hidden = false;
     this.positionTooltip(clientX, clientY);

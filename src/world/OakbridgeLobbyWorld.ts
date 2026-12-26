@@ -5,6 +5,11 @@ import type {
   WorldFire,
   WorldInteractableNode,
 } from '../types/contracts';
+import {
+  AtmosphereController,
+  type AtmosphereState,
+  type TimeOfDayMode,
+} from './atmosphere';
 import { SkillParticleSystem } from './skillParticles';
 import { buildCindermawLairAndDragon, type CindermawRig } from './cindermawBuilder';
 import {
@@ -62,6 +67,7 @@ export class OakbridgeLobbyWorld {
 
   private readonly container: HTMLElement;
   private readonly palette: WorldMaterialPalette;
+  private readonly atmosphere: AtmosphereController;
   private readonly environment: AnimatedEnvironmentHandles;
   private readonly cindermawRig: CindermawRig;
   private readonly campfires: CampfireManager;
@@ -94,13 +100,13 @@ export class OakbridgeLobbyWorld {
     const width = Math.max(container.clientWidth || window.innerWidth, 1);
     const height = Math.max(container.clientHeight || window.innerHeight, 1);
 
-    // 1. Scene & warm Oakbridge sky atmosphere
+    // 1. Scene & warm golden-hour atmosphere
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x8bc1e3);
-    this.scene.fog = new THREE.Fog(0x9ecbe6, 46, 108);
+    this.scene.background = new THREE.Color(0xd89d7a);
+    this.scene.fog = new THREE.Fog(0xd89d7a, 40, 100);
 
     // 2. Perspective Camera & Non-Pixelated Antialiased WebGLRenderer
-    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 180);
+    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 220);
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -110,19 +116,19 @@ export class OakbridgeLobbyWorld {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     container.appendChild(this.renderer.domElement);
 
-    // 3. Warm Oakbridge Daylight + Hemisphere Sky/Grass Bounce Lighting
-    const hemiLight = new THREE.HemisphereLight(0xcbe8ff, 0x4c6e32, 0.9);
+    // 3. Dynamic Atmosphere + Hemisphere Sky/Grass Bounce Lighting
+    const hemiLight = new THREE.HemisphereLight(0xffd2a8, 0x5c5b37, 0.96);
     hemiLight.position.set(0, 35, 0);
     this.scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.55);
-    sunLight.position.set(26, 38, 22);
+    const sunLight = new THREE.DirectionalLight(0xffbe7d, 1.62);
+    sunLight.position.set(-26, 18, 24);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.width = 2048;
     sunLight.shadow.mapSize.height = 2048;
@@ -135,6 +141,13 @@ export class OakbridgeLobbyWorld {
     sunLight.shadow.camera.bottom = -shadowBound;
     sunLight.shadow.bias = -0.0005;
     this.scene.add(sunLight);
+
+    this.atmosphere = new AtmosphereController(
+      this.scene,
+      hemiLight,
+      sunLight,
+      this.renderer,
+    );
 
     // 4. Build World Geometry
     this.palette = createWorldMaterialPalette();
@@ -395,6 +408,7 @@ export class OakbridgeLobbyWorld {
     const dt = Math.min(deltaSec, 0.1);
     this.elapsedSec += dt;
 
+    this.atmosphere.update(this.elapsedSec, dt);
     this.environment.update(this.elapsedSec, dt);
     this.cindermawRig.update(this.elapsedSec, dt);
     this.campfires.update(this.elapsedSec);
@@ -435,6 +449,22 @@ export class OakbridgeLobbyWorld {
     this.overheadOverlay.update(this.camera, width, height);
   }
 
+  setTimeMode(mode: TimeOfDayMode): void {
+    this.atmosphere.setTimeMode(mode);
+  }
+
+  cycleTimeMode(): TimeOfDayMode {
+    return this.atmosphere.cycleTimeMode();
+  }
+
+  setRaining(raining: boolean): void {
+    this.atmosphere.setRaining(raining);
+  }
+
+  getAtmosphereState(): AtmosphereState {
+    return this.atmosphere.getState();
+  }
+
   getCameraYaw(): number {
     return this.cameraController.getYaw();
   }
@@ -468,6 +498,7 @@ export class OakbridgeLobbyWorld {
     this.overheadOverlay.dispose();
     this.skillParticles.dispose();
     this.campfires.dispose();
+    this.atmosphere.dispose();
     disposeMaterialPalette(this.palette);
     this.renderer.dispose();
     this.renderer.domElement.remove();

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AmbientSoundscape,
   ClockSyncedOSRSRadio,
   OSRSSoundEngine,
   OSRS_RADIO_PLAYLIST,
+  RADIO_STATIONS,
   computeClockSyncedPosition,
 } from '../../src/audio';
 import type { CharacterLoadout, PlayerState } from '../../src/types/contracts';
@@ -329,9 +331,9 @@ describe('GameHUD Inventory Tooltip, Firemaking & Cooking Flows', () => {
   });
 });
 
-describe('ClockSyncedOSRSRadio & OSRSSoundEngine', () => {
+describe('ClockSyncedOSRSRadio, AmbientSoundscape & OSRSSoundEngine', () => {
   it('computes identical deterministic track & beat positions for the same wall-clock timestamp', () => {
-    const timestamp = 1_750_000_123_456;
+    const timestamp = Date.UTC(2026, 5, 10, 12, 0, 0);
     const posA = computeClockSyncedPosition(timestamp, OSRS_RADIO_PLAYLIST);
     const posB = computeClockSyncedPosition(timestamp, OSRS_RADIO_PLAYLIST);
 
@@ -340,27 +342,29 @@ describe('ClockSyncedOSRSRadio & OSRSSoundEngine', () => {
     expect(posA.trackIndex).toBeLessThan(OSRS_RADIO_PLAYLIST.length);
     expect(posA.progressRatio).toBeGreaterThanOrEqual(0);
     expect(posA.progressRatio).toBeLessThanOrEqual(1);
+    expect(RADIO_STATIONS.map((s) => s.id)).toEqual(['lofi', 'terran', 'osrs']);
   });
 
-  it('rotates through all tracks deterministically across playlist duration', () => {
-    const t0 = 0;
-    const pos0 = computeClockSyncedPosition(t0, OSRS_RADIO_PLAYLIST);
+  it('rotates through curated YouTube stations deterministically from epoch', () => {
+    const epoch = Date.UTC(2026, 0, 1, 0, 0, 0);
+    const pos0 = computeClockSyncedPosition(epoch, OSRS_RADIO_PLAYLIST);
     expect(pos0.trackIndex).toBe(0);
-    expect(pos0.track.id).toBe('oakbridge_courtyard');
+    expect(pos0.track.id).toBe('lofi_lobby_mix');
+    expect(pos0.track.youtubeVideoId).toBe('x6ujm9B-vAc');
 
-    const t1 = OSRS_RADIO_PLAYLIST[0].durationSec * 1000 + 500;
+    const t1 = epoch + OSRS_RADIO_PLAYLIST[0].durationSec * 1000 + 500;
     const pos1 = computeClockSyncedPosition(t1, OSRS_RADIO_PLAYLIST);
     expect(pos1.trackIndex).toBe(1);
-    expect(pos1.track.id).toBe('autumn_willowglen');
+    expect(pos1.track.id).toBe('lofi_1am_study');
 
-    // Manual track override keeps beat sync while pinning track index
-    const pinned = computeClockSyncedPosition(t0 + 10_000, OSRS_RADIO_PLAYLIST, 4);
-    expect(pinned.trackIndex).toBe(4);
-    expect(pinned.track.id).toBe('embercrags_shadow');
+    // Manual track override keeps position sync while pinning track index
+    const pinned = computeClockSyncedPosition(epoch + 10_000, OSRS_RADIO_PLAYLIST, 3);
+    expect(pinned.trackIndex).toBe(3);
+    expect(pinned.track.stationId).toBe('terran');
     expect(pinned.stepIndex).toBeGreaterThan(0);
   });
 
-  it('runs OSRSSoundEngine and ClockSyncedOSRSRadio safely in headless jsdom without AudioContext', () => {
+  it('runs OSRSSoundEngine, AmbientSoundscape, and ClockSyncedOSRSRadio safely in headless jsdom', () => {
     const sfx = new OSRSSoundEngine();
     sfx.setVolume(0.8);
     expect(sfx.getVolume()).toBe(0.8);
@@ -377,9 +381,19 @@ describe('ClockSyncedOSRSRadio & OSRSSoundEngine', () => {
     }).not.toThrow();
     sfx.dispose();
 
+    const ambient = new AmbientSoundscape();
+    ambient.setLevels({ rain: 0.4, campfire: 0.25, breeze: 0.1 });
+    expect(ambient.getLevels()).toEqual({ rain: 0.4, campfire: 0.25, breeze: 0.1 });
+    ambient.setMuted(true);
+    expect(ambient.isMuted()).toBe(true);
+    ambient.dispose();
+
     const radio = new ClockSyncedOSRSRadio();
     radio.setVolume(0.4);
     expect(radio.getVolume()).toBe(0.4);
+    radio.selectStation('terran');
+    expect(radio.getStationId()).toBe('terran');
+    expect(radio.getPosition().track.stationId).toBe('terran');
     radio.start();
     expect(radio.isPlaying()).toBe(true);
     radio.nextTrack();

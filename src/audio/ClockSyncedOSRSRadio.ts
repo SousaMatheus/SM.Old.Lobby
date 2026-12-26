@@ -1,16 +1,33 @@
-﻿export type RadioStyle = 'medieval' | 'lofi' | 'shanty' | 'ambient' | 'dramatic';
+export type RadioStyle = 'medieval' | 'lofi' | 'shanty' | 'ambient' | 'dramatic';
+export type RadioStationId = 'lofi' | 'terran' | 'osrs';
+export type RadioStationFilter = 'all' | RadioStationId;
+
+export interface RadioStationMeta {
+  id: RadioStationId;
+  label: string;
+  shortLabel: string;
+}
+
+export const RADIO_STATIONS: readonly RadioStationMeta[] = [
+  { id: 'lofi', label: 'Lo-Fi Chill Lobby', shortLabel: 'Lo-Fi' },
+  { id: 'terran', label: 'StarCraft II Terran Chill', shortLabel: 'Terran SC2' },
+  { id: 'osrs', label: 'OSRS Medieval Lo-Fi', shortLabel: 'OSRS Lo-Fi' },
+] as const;
 
 export interface RadioTrack {
   id: string;
   title: string;
   subtitle: string;
+  youtubeVideoId: string;
+  stationId: RadioStationId;
+  stationLabel: string;
   bpm: number;
   durationSec: number;
   keyRootMidi: number;
   scale: number[];
-  /** Scale degree indices (-1 = rest) for 16-step melody loop */
+  /** Scale degree indices (-1 = rest) for 16-step beat telemetry compatibility */
   melodyPattern: number[];
-  /** Scale degree indices (-1 = rest) for 16-step bass loop */
+  /** Scale degree indices (-1 = rest) for 16-step beat telemetry compatibility */
   bassPattern: number[];
   /** Scale degree triads cycled every 4 steps */
   chordProgression: number[][];
@@ -33,113 +50,174 @@ export interface RadioState {
   muted: boolean;
   volume: number;
   autoClockSync: boolean;
+  stationId: RadioStationFilter;
+  usingYouTube: boolean;
   trackIndex: number;
   track: RadioTrack;
   trackElapsedSec: number;
   progressRatio: number;
 }
 
+const DEFAULT_PATTERN_EMPTY = [0, -1, 2, -1, 4, -1, 2, -1, 5, -1, 4, -1, 2, -1, 0, -1];
+const DEFAULT_BASS_EMPTY = [0, -1, -1, -1, 3, -1, -1, -1, 4, -1, -1, -1, 0, -1, -1, -1];
+const DEFAULT_CHORDS = [
+  [0, 2, 4],
+  [3, 5, 7],
+  [4, 6, 8],
+  [0, 2, 4],
+];
+const RADIO_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
+
+const STORAGE_KEYS = {
+  muted: 'sm-old-lobby:radio:muted:v1',
+  volume: 'sm-old-lobby:radio:volume:v1',
+  station: 'sm-old-lobby:radio:station:v1',
+} as const;
+
 /**
- * 100% original procedural OSRS Medieval Synth + Lofi playlist.
- * Zero copyrighted melodies or external audio files.
+ * Curated clock-synced YouTube mixes across 3 stations (inspired by YudiG12/lofi-lobby):
+ * 1. Lo-Fi Chill Lobby (same verified mix as lofi-lobby + Lofi Girl sessions)
+ * 2. StarCraft II Terran Chill (acoustic frontier guitar mixes)
+ * 3. OSRS Medieval Lo-Fi (calm study & skilling mixes)
+ *
+ * Audio is played strictly through the official YouTube IFrame Player API —
+ * zero procedural synth beep loops and zero redistributed audio files.
  */
 export const OSRS_RADIO_PLAYLIST: readonly RadioTrack[] = [
   {
-    id: 'oakbridge_courtyard',
-    title: 'Oakbridge Courtyard (Medieval Synth)',
-    subtitle: 'Harpsichord & Castle Flute • 96 BPM',
-    bpm: 96,
-    durationSec: 64,
-    keyRootMidi: 62, // D4 Dorian/Major medieval
-    scale: [0, 2, 4, 5, 7, 9, 11, 12],
-    melodyPattern: [0, 2, 4, 2, 5, 4, 2, -1, 4, 5, 7, 5, 4, 2, 1, 0],
-    bassPattern: [0, -1, 0, -1, 3, -1, 3, -1, 4, -1, 4, -1, 0, -1, 4, -1],
-    chordProgression: [
-      [0, 2, 4],
-      [3, 5, 7],
-      [4, 6, 8],
-      [0, 2, 4],
-    ],
-    style: 'medieval',
-  },
-  {
-    id: 'autumn_willowglen',
-    title: 'Autumn in Willowglen (Medieval Lofi)',
-    subtitle: 'Warm Rhodes & Willow Chimes • 80 BPM',
-    bpm: 80,
-    durationSec: 64,
-    keyRootMidi: 57, // A3 minor lofi
+    id: 'lofi_lobby_mix',
+    title: 'Lofi Lobby Chill Mix',
+    subtitle: 'Lo-Fi Study Beats • 2h55m',
+    youtubeVideoId: 'x6ujm9B-vAc',
+    stationId: 'lofi',
+    stationLabel: 'Lo-Fi Chill Lobby',
+    bpm: 78,
+    durationSec: 10555,
+    keyRootMidi: 57,
     scale: [0, 2, 3, 5, 7, 8, 10, 12],
-    melodyPattern: [0, -1, 2, 4, 3, -1, 2, 0, 5, -1, 4, 2, 3, 2, 0, -1],
-    bassPattern: [0, -1, -1, 0, 3, -1, -1, 3, 5, -1, -1, 4, 0, -1, 4, -1],
-    chordProgression: [
-      [0, 2, 4, 6],
-      [3, 5, 7, 9],
-      [5, 7, 9, 11],
-      [4, 6, 8, 10],
-    ],
+    melodyPattern: DEFAULT_PATTERN_EMPTY,
+    bassPattern: DEFAULT_BASS_EMPTY,
+    chordProgression: DEFAULT_CHORDS,
     style: 'lofi',
   },
   {
-    id: 'river_oak_shanty',
-    title: 'River Oak Shanty',
-    subtitle: 'Harbor Lute & Fishing Whistle • 112 BPM',
-    bpm: 112,
-    durationSec: 64,
-    keyRootMidi: 60, // C4 major
+    id: 'lofi_1am_study',
+    title: '1 A.M Study Session',
+    subtitle: 'Lofi Girl • Chill Beats',
+    youtubeVideoId: 'lTRiuFIWV54',
+    stationId: 'lofi',
+    stationLabel: 'Lo-Fi Chill Lobby',
+    bpm: 80,
+    durationSec: 3684,
+    keyRootMidi: 60,
     scale: [0, 2, 4, 5, 7, 9, 11, 12],
-    melodyPattern: [0, 2, 4, 4, 5, 4, 2, 0, 2, 4, 5, 7, 5, 4, 2, -1],
-    bassPattern: [0, -1, 4, -1, 3, -1, 0, -1, 4, -1, 2, -1, 4, -1, 0, -1],
-    chordProgression: [
-      [0, 2, 4],
-      [3, 5, 7],
-      [4, 6, 8],
-      [0, 2, 4],
-    ],
-    style: 'shanty',
+    melodyPattern: DEFAULT_PATTERN_EMPTY,
+    bassPattern: DEFAULT_BASS_EMPTY,
+    chordProgression: DEFAULT_CHORDS,
+    style: 'lofi',
   },
   {
-    id: 'yew_grove_chill',
-    title: 'Yew Grove Chill',
-    subtitle: 'Forest Harp & Lofi Pads • 76 BPM',
+    id: 'lofi_2am_study',
+    title: '2 A.M Study Session',
+    subtitle: 'Lofi Girl • Midnight Chill',
+    youtubeVideoId: 'wAPCSnAhhC8',
+    stationId: 'lofi',
+    stationLabel: 'Lo-Fi Chill Lobby',
     bpm: 76,
-    durationSec: 64,
-    keyRootMidi: 64, // E4 pentatonic/lydian
-    scale: [0, 2, 4, 7, 9, 12, 14, 16],
-    melodyPattern: [0, 1, 2, -1, 4, 3, 2, -1, 5, 4, 2, 1, 2, -1, 0, -1],
-    bassPattern: [0, -1, -1, -1, 2, -1, -1, -1, 3, -1, -1, -1, 0, -1, -1, -1],
-    chordProgression: [
-      [0, 2, 3],
-      [1, 3, 4],
-      [2, 4, 5],
-      [0, 2, 3],
-    ],
+    durationSec: 3678,
+    keyRootMidi: 57,
+    scale: [0, 2, 3, 5, 7, 8, 10, 12],
+    melodyPattern: DEFAULT_PATTERN_EMPTY,
+    bassPattern: DEFAULT_BASS_EMPTY,
+    chordProgression: DEFAULT_CHORDS,
+    style: 'lofi',
+  },
+  {
+    id: 'sc2_terran_guitar',
+    title: 'Terran Frontier Guitar Mix',
+    subtitle: 'StarCraft II Acoustic & Study • 1h',
+    youtubeVideoId: 'cWkgAFnQtxI',
+    stationId: 'terran',
+    stationLabel: 'StarCraft II Terran Chill',
+    bpm: 86,
+    durationSec: 3600,
+    keyRootMidi: 62,
+    scale: [0, 2, 4, 5, 7, 9, 11, 12],
+    melodyPattern: DEFAULT_PATTERN_EMPTY,
+    bassPattern: DEFAULT_BASS_EMPTY,
+    chordProgression: DEFAULT_CHORDS,
     style: 'ambient',
   },
   {
-    id: 'embercrags_shadow',
-    title: "Embercrag's Shadow",
-    subtitle: 'Dragon Lair Harp & Brass • 92 BPM',
-    bpm: 92,
-    durationSec: 64,
-    keyRootMidi: 55, // G3 harmonic minor
-    scale: [0, 2, 3, 5, 7, 8, 11, 12],
-    melodyPattern: [0, 2, 3, 4, 5, 4, 3, -1, 6, 5, 4, 3, 2, 3, 0, -1],
-    bassPattern: [0, -1, 0, -1, 4, -1, 4, -1, 5, -1, 4, -1, 0, -1, 6, -1],
-    chordProgression: [
-      [0, 2, 4],
-      [3, 5, 7],
-      [4, 6, 8],
-      [0, 2, 4],
-    ],
-    style: 'dramatic',
+    id: 'sc2_terran_relax',
+    title: 'Mar Sara Cantina Chill',
+    subtitle: 'Relaxing Terran Guitar Soundtrack',
+    youtubeVideoId: '-ieZHZbHYOc',
+    stationId: 'terran',
+    stationLabel: 'StarCraft II Terran Chill',
+    bpm: 84,
+    durationSec: 2100,
+    keyRootMidi: 64,
+    scale: [0, 2, 4, 7, 9, 12, 14, 16],
+    melodyPattern: DEFAULT_PATTERN_EMPTY,
+    bassPattern: DEFAULT_BASS_EMPTY,
+    chordProgression: DEFAULT_CHORDS,
+    style: 'ambient',
+  },
+  {
+    id: 'osrs_lofi_grind',
+    title: 'OSRS Lofi Beats to Skill To',
+    subtitle: 'OSRSBeatz • Chill Mix',
+    youtubeVideoId: '84dPx9sP2Mg',
+    stationId: 'osrs',
+    stationLabel: 'OSRS Medieval Lo-Fi',
+    bpm: 82,
+    durationSec: 3600,
+    keyRootMidi: 62,
+    scale: [0, 2, 4, 5, 7, 9, 11, 12],
+    melodyPattern: DEFAULT_PATTERN_EMPTY,
+    bassPattern: DEFAULT_BASS_EMPTY,
+    chordProgression: DEFAULT_CHORDS,
+    style: 'medieval',
+  },
+  {
+    id: 'osrs_chill_dmca_free',
+    title: 'Oakbridge Tavern & Chill',
+    subtitle: 'Old-School Medieval Lo-Fi Mix',
+    youtubeVideoId: 'ZLVBk23C2ZA',
+    stationId: 'osrs',
+    stationLabel: 'OSRS Medieval Lo-Fi',
+    bpm: 80,
+    durationSec: 3600,
+    keyRootMidi: 57,
+    scale: [0, 2, 3, 5, 7, 8, 10, 12],
+    melodyPattern: DEFAULT_PATTERN_EMPTY,
+    bassPattern: DEFAULT_BASS_EMPTY,
+    chordProgression: DEFAULT_CHORDS,
+    style: 'medieval',
+  },
+  {
+    id: 'osrs_lofi_1hr',
+    title: 'Gielinor Midnight Study',
+    subtitle: '1 Hour OSRS Lo-Fi Mix',
+    youtubeVideoId: 'pyOizkPRf8I',
+    stationId: 'osrs',
+    stationLabel: 'OSRS Medieval Lo-Fi',
+    bpm: 78,
+    durationSec: 3600,
+    keyRootMidi: 60,
+    scale: [0, 2, 4, 5, 7, 9, 11, 12],
+    melodyPattern: DEFAULT_PATTERN_EMPTY,
+    bassPattern: DEFAULT_BASS_EMPTY,
+    chordProgression: DEFAULT_CHORDS,
+    style: 'lofi',
   },
 ];
 
 /**
  * Pure deterministic clock-synced position calculator.
  * Given the same `nowMs` (wall-clock epoch ms) and playlist, every browser tab
- * and player computes the EXACT same track, elapsed second, and musical step.
+ * and player computes the exact same track, elapsed second, and progress ratio.
  */
 export function computeClockSyncedPosition(
   nowMs: number,
@@ -161,7 +239,8 @@ export function computeClockSyncedPosition(
     const track = playlist[trackIndex];
     trackElapsedSec = (safeNowMs / 1000) % track.durationSec;
   } else {
-    let cursor = (safeNowMs / 1000) % totalPlaylistDurationSec;
+    const elapsedSinceEpochSec = Math.max(0, (safeNowMs - RADIO_EPOCH_MS) / 1000);
+    let cursor = elapsedSinceEpochSec % Math.max(1, totalPlaylistDurationSec);
     for (let i = 0; i < playlist.length; i++) {
       if (cursor < playlist[i].durationSec) {
         trackIndex = i;
@@ -173,7 +252,6 @@ export function computeClockSyncedPosition(
   }
 
   const track = playlist[trackIndex];
-  // 8th-note steps (2 steps per beat)
   const stepDurationMs = (60 / track.bpm / 2) * 1000;
   const totalSteps = Math.max(
     1,
@@ -197,50 +275,176 @@ export function computeClockSyncedPosition(
   };
 }
 
-function midiToFreq(midi: number): number {
-  return 440 * Math.pow(2, (midi - 69) / 12);
+interface YouTubePlayerLike {
+  playVideo?: () => void;
+  pauseVideo?: () => void;
+  mute?: () => void;
+  unMute?: () => void;
+  setVolume?: (volume: number) => void;
+  seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
+  loadVideoById?: (opts: { videoId: string; startSeconds?: number }) => void;
+  getCurrentTime?: () => number;
+  getDuration?: () => number;
+  getPlayerState?: () => number;
+  getVideoData?: () => { video_id?: string };
+  destroy?: () => void;
 }
 
-type AudioContextConstructor = typeof AudioContext;
+interface YouTubeApiNamespace {
+  Player: new (
+    element: HTMLElement,
+    options: {
+      width: number;
+      height: number;
+      videoId: string;
+      playerVars?: Record<string, number | string>;
+      events?: {
+        onReady?: (event: { target: YouTubePlayerLike }) => void;
+        onStateChange?: (event: { target: YouTubePlayerLike; data: number }) => void;
+        onError?: (event: { target: YouTubePlayerLike; data: number }) => void;
+      };
+    },
+  ) => YouTubePlayerLike;
+  PlayerState?: {
+    ENDED?: number;
+    PLAYING?: number;
+    BUFFERING?: number;
+  };
+}
 
-function getAudioContextConstructor(): AudioContextConstructor | null {
-  if (typeof window === 'undefined') {
+interface WindowWithYT extends Window {
+  YT?: YouTubeApiNamespace;
+  onYouTubeIframeAPIReady?: () => void;
+}
+
+let ytApiPromise: Promise<YouTubeApiNamespace | null> | null = null;
+
+function loadYouTubeIframeApi(): Promise<YouTubeApiNamespace | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(null);
+  }
+  const win = window as WindowWithYT;
+  if (win.YT?.Player) {
+    return Promise.resolve(win.YT);
+  }
+  if (ytApiPromise) {
+    return ytApiPromise;
+  }
+
+  ytApiPromise = new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://www.youtube.com/iframe_api"]',
+    );
+    const timeoutId = setTimeout(() => {
+      resolve(win.YT?.Player ? win.YT : null);
+    }, 10_000);
+
+    const prevReady = win.onYouTubeIframeAPIReady;
+    win.onYouTubeIframeAPIReady = () => {
+      clearTimeout(timeoutId);
+      prevReady?.();
+      resolve(win.YT?.Player ? win.YT : null);
+    };
+
+    if (!existing) {
+      const script = document.createElement('script');
+      script.src = 'https://www.youtube.com/iframe_api';
+      script.async = true;
+      script.onerror = () => {
+        clearTimeout(timeoutId);
+        ytApiPromise = null;
+        resolve(null);
+      };
+      document.head.appendChild(script);
+    }
+  });
+
+  return ytApiPromise;
+}
+
+function readStorageString(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
     return null;
   }
-  const win = window as unknown as {
-    AudioContext?: AudioContextConstructor;
-    webkitAudioContext?: AudioContextConstructor;
-  };
-  return win.AudioContext ?? win.webkitAudioContext ?? null;
+}
+
+function writeStorageString(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+function isValidStationFilter(val: string | null): val is RadioStationFilter {
+  return val === 'all' || val === 'lofi' || val === 'terran' || val === 'osrs';
 }
 
 /**
- * Clock-Synced OSRS Medieval Synth + Lofi Radio Engine.
- * Uses `Date.now()` (with optional server clock offset) so every player in the lobby
- * hears the same track and beat at the exact same moment.
+ * Clock-Synced YouTube Radio Engine inspired by YudiG12/lofi-lobby.
+ * Computes the exact track & elapsed second from the synchronized wall clock so
+ * everyone tuned into the same station hears the exact same moment together.
+ * Gracefully degrades to silent progress telemetry in offline/jsdom environments.
  */
 export class ClockSyncedOSRSRadio {
   private readonly playlist: readonly RadioTrack[];
-  private ctx: AudioContext | null = null;
-  private masterGain: GainNode | null = null;
   private playing = false;
   private muted = false;
-  private volume = 0.35;
+  private volume = 0.45;
+  private stationId: RadioStationFilter = 'all';
   private manualTrackIndex: number | null = null;
   private clockOffsetMs = 0;
-  private stepTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastPlayedStepKey = '';
+
+  private playerContainer: HTMLElement | null = null;
+  private ytPlayer: YouTubePlayerLike | null = null;
+  private ytLoadedVideoId: string | null = null;
+  private ytInitInFlight = false;
+  private usingYouTube = false;
+  private readonly brokenVideos = new Set<string>();
+  private readonly learnedDurations = new Map<string, number>();
+
+  private syncTimer: ReturnType<typeof setInterval> | null = null;
+  private uiTickTimer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<(state: RadioState) => void>();
 
   public constructor(playlist: readonly RadioTrack[] = OSRS_RADIO_PLAYLIST) {
     this.playlist = playlist;
+    const savedMuted = readStorageString(STORAGE_KEYS.muted);
+    if (savedMuted === '1') {
+      this.muted = true;
+    }
+    const savedVol = readStorageString(STORAGE_KEYS.volume);
+    if (savedVol !== null) {
+      const parsed = Number.parseFloat(savedVol);
+      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
+        this.volume = parsed;
+      }
+    }
+    const savedStation = readStorageString(STORAGE_KEYS.station);
+    if (isValidStationFilter(savedStation)) {
+      this.stationId = savedStation;
+    }
   }
 
   public getPlaylist(): readonly RadioTrack[] {
     return this.playlist;
   }
 
-  /** Optional server-to-client clock offset so multiplayer lobbies stay millisecond-aligned */
+  public attachPlayerContainer(element: HTMLElement): void {
+    if (this.playerContainer === element) {
+      return;
+    }
+    this.playerContainer = element;
+    if (this.playing && !this.ytPlayer) {
+      void this.ensureYouTubePlayer();
+    }
+  }
+
+  /** Optional server-to-client clock offset so multiplayer lobbies stay aligned */
   public setClockOffsetMs(offsetMs: number): void {
     if (Number.isFinite(offsetMs)) {
       this.clockOffsetMs = offsetMs;
@@ -251,8 +455,65 @@ export class ClockSyncedOSRSRadio {
     return Date.now() + this.clockOffsetMs;
   }
 
+  public getStationId(): RadioStationFilter {
+    return this.stationId;
+  }
+
+  public selectStation(stationId: RadioStationFilter): void {
+    this.stationId = stationId;
+    this.manualTrackIndex = null;
+    writeStorageString(STORAGE_KEYS.station, stationId);
+    this.ytLoadedVideoId = null;
+    if (this.playing) {
+      this.syncYouTubePlayback();
+    }
+    this.emit();
+  }
+
   public getPosition(nowMs = this.getSynchronizedNowMs()): ClockSyncedRadioPosition {
-    return computeClockSyncedPosition(nowMs, this.playlist, this.manualTrackIndex);
+    const candidateIndices = this.getActiveTrackIndices();
+    if (
+      this.manualTrackIndex !== null &&
+      this.manualTrackIndex >= 0 &&
+      this.manualTrackIndex < this.playlist.length
+    ) {
+      const track = this.playlist[this.manualTrackIndex];
+      const duration = this.getEffectiveDurationSec(track);
+      const safeNowMs = Number.isFinite(nowMs) && nowMs >= 0 ? nowMs : 0;
+      const trackElapsedSec = (safeNowMs / 1000) % Math.max(1, duration);
+      return this.buildPosition(
+        this.manualTrackIndex,
+        track,
+        trackElapsedSec,
+        duration,
+      );
+    }
+
+    const safeNowMs = Number.isFinite(nowMs) && nowMs >= 0 ? nowMs : 0;
+    const elapsedSinceEpochSec = Math.max(0, (safeNowMs - RADIO_EPOCH_MS) / 1000);
+    const totalDuration = candidateIndices.reduce(
+      (sum, idx) => sum + this.getEffectiveDurationSec(this.playlist[idx]),
+      0,
+    );
+    let cursor = elapsedSinceEpochSec % Math.max(1, totalDuration);
+
+    for (const idx of candidateIndices) {
+      const track = this.playlist[idx];
+      const duration = this.getEffectiveDurationSec(track);
+      if (cursor < duration) {
+        return this.buildPosition(idx, track, cursor, duration);
+      }
+      cursor -= duration;
+    }
+
+    const fallbackIdx = candidateIndices[0] ?? 0;
+    const fallbackTrack = this.playlist[fallbackIdx];
+    return this.buildPosition(
+      fallbackIdx,
+      fallbackTrack,
+      0,
+      this.getEffectiveDurationSec(fallbackTrack),
+    );
   }
 
   public getState(): RadioState {
@@ -262,6 +523,8 @@ export class ClockSyncedOSRSRadio {
       muted: this.muted,
       volume: this.volume,
       autoClockSync: this.manualTrackIndex === null,
+      stationId: this.stationId,
+      usingYouTube: this.usingYouTube,
       trackIndex: pos.trackIndex,
       track: pos.track,
       trackElapsedSec: pos.trackElapsedSec,
@@ -280,24 +543,22 @@ export class ClockSyncedOSRSRadio {
   public start(): void {
     if (this.playing) return;
     this.playing = true;
-    const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {
-        // Autoplay policy will unlock on next gesture
-      });
+    this.startTimers();
+    if (this.playerContainer) {
+      if (this.ytPlayer) {
+        this.syncYouTubePlayback();
+      } else {
+        void this.ensureYouTubePlayer();
+      }
     }
-    this.lastPlayedStepKey = '';
-    this.scheduleNextTick();
     this.emit();
   }
 
   public stop(): void {
     if (!this.playing) return;
     this.playing = false;
-    if (this.stepTimer !== null) {
-      clearTimeout(this.stepTimer);
-      this.stepTimer = null;
-    }
+    this.stopTimers();
+    this.ytPlayer?.pauseVideo?.();
     this.emit();
   }
 
@@ -316,7 +577,15 @@ export class ClockSyncedOSRSRadio {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    this.syncMasterGain();
+    writeStorageString(STORAGE_KEYS.muted, muted ? '1' : '0');
+    if (this.ytPlayer) {
+      if (muted) {
+        this.ytPlayer.mute?.();
+      } else {
+        this.ytPlayer.unMute?.();
+        this.ytPlayer.setVolume?.(Math.round(this.volume * 100));
+      }
+    }
     this.emit();
   }
 
@@ -326,7 +595,8 @@ export class ClockSyncedOSRSRadio {
 
   public setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
-    this.syncMasterGain();
+    writeStorageString(STORAGE_KEYS.volume, String(this.volume));
+    this.ytPlayer?.setVolume?.(Math.round(this.volume * 100));
     this.emit();
   }
 
@@ -343,248 +613,282 @@ export class ClockSyncedOSRSRadio {
         ((index % this.playlist.length) + this.playlist.length) % this.playlist.length;
       this.manualTrackIndex = normalized;
     }
-    this.lastPlayedStepKey = '';
+    this.ytLoadedVideoId = null;
     if (this.playing) {
-      if (this.stepTimer !== null) {
-        clearTimeout(this.stepTimer);
-      }
-      this.scheduleNextTick();
+      this.syncYouTubePlayback();
     }
     this.emit();
   }
 
   public nextTrack(): void {
+    const indices = this.getActiveTrackIndices();
     const current = this.getPosition().trackIndex;
-    this.selectTrack((current + 1) % this.playlist.length);
+    const posInGroup = indices.indexOf(current);
+    const nextIdx =
+      posInGroup >= 0
+        ? indices[(posInGroup + 1) % indices.length]
+        : (current + 1) % this.playlist.length;
+    this.selectTrack(nextIdx);
   }
 
   public prevTrack(): void {
+    const indices = this.getActiveTrackIndices();
     const current = this.getPosition().trackIndex;
-    this.selectTrack((current - 1 + this.playlist.length) % this.playlist.length);
+    const posInGroup = indices.indexOf(current);
+    const prevIdx =
+      posInGroup >= 0
+        ? indices[(posInGroup - 1 + indices.length) % indices.length]
+        : (current - 1 + this.playlist.length) % this.playlist.length;
+    this.selectTrack(prevIdx);
   }
 
   public dispose(): void {
     this.stop();
     this.listeners.clear();
-    if (this.ctx) {
-      void this.ctx.close().catch(() => {
-        // ignore close errors
-      });
-      this.ctx = null;
-      this.masterGain = null;
+    if (this.ytPlayer) {
+      try {
+        this.ytPlayer.destroy?.();
+      } catch {
+        // Ignore teardown errors
+      }
+      this.ytPlayer = null;
+      this.usingYouTube = false;
+      this.ytLoadedVideoId = null;
     }
   }
 
-  private scheduleNextTick(): void {
-    if (!this.playing) return;
-
-    const pos = this.getPosition();
-    const stepKey = `${pos.track.id}:${pos.stepIndex}`;
-
-    if (stepKey !== this.lastPlayedStepKey) {
-      this.lastPlayedStepKey = stepKey;
-      this.renderStep(pos);
-      this.emit();
-    }
-
-    this.stepTimer = setTimeout(() => {
-      this.scheduleNextTick();
-    }, pos.nextStepDelayMs);
-  }
-
-  private renderStep(pos: ClockSyncedRadioPosition): void {
-    const ctx = this.ensureContext();
-    const master = this.masterGain;
-    if (!ctx || !master || this.muted || this.volume <= 0) return;
-
-    const now = ctx.currentTime;
-    const { track, stepIndex, stepDurationMs } = pos;
-    const stepSec = stepDurationMs / 1000;
-    const patIdx = stepIndex % 16;
-
-    // 1. Melody voice
-    const melodyDeg = track.melodyPattern[patIdx];
-    if (melodyDeg >= 0) {
-      const midi = this.degreeToMidi(track, melodyDeg, 12);
-      this.playMelodyVoice(
-        ctx,
-        master,
-        midiToFreq(midi),
-        now,
-        stepSec * 0.92,
-        track.style,
-      );
-    }
-
-    // 2. Bass voice
-    const bassDeg = track.bassPattern[patIdx];
-    if (bassDeg >= 0) {
-      const midi = this.degreeToMidi(track, bassDeg, -12);
-      this.playBassVoice(
-        ctx,
-        master,
-        midiToFreq(midi),
-        now,
-        stepSec * 1.4,
-        track.style,
-      );
-    }
-
-    // 3. Chord pad every 4 steps
-    if (patIdx % 4 === 0) {
-      const chordIdx = Math.floor(patIdx / 4) % track.chordProgression.length;
-      const chord = track.chordProgression[chordIdx];
-      for (const deg of chord) {
-        const midi = this.degreeToMidi(track, deg, 0);
-        this.playPadVoice(
-          ctx,
-          master,
-          midiToFreq(midi),
-          now,
-          stepSec * 3.8,
-          track.style,
-        );
+  private getActiveTrackIndices(): number[] {
+    const matching: number[] = [];
+    for (let i = 0; i < this.playlist.length; i++) {
+      const track = this.playlist[i];
+      if (this.stationId !== 'all' && track.stationId !== this.stationId) {
+        continue;
+      }
+      if (!this.brokenVideos.has(track.youtubeVideoId)) {
+        matching.push(i);
       }
     }
-
-    // 4. Soft lofi/shanty beat pulse on beats 0, 4, 8, 12
-    if ((track.style === 'lofi' || track.style === 'shanty') && patIdx % 4 === 0) {
-      this.playSoftPulse(ctx, master, now, patIdx % 8 === 0);
+    if (matching.length > 0) {
+      return matching;
     }
+    // Fallback if every track in the active station errored
+    const anyHealthy: number[] = [];
+    for (let i = 0; i < this.playlist.length; i++) {
+      if (!this.brokenVideos.has(this.playlist[i].youtubeVideoId)) {
+        anyHealthy.push(i);
+      }
+    }
+    return anyHealthy.length > 0 ? anyHealthy : this.playlist.map((_, idx) => idx);
   }
 
-  private degreeToMidi(
+  private getEffectiveDurationSec(track: RadioTrack): number {
+    if (this.brokenVideos.has(track.youtubeVideoId)) {
+      return 1;
+    }
+    return this.learnedDurations.get(track.youtubeVideoId) ?? track.durationSec;
+  }
+
+  private buildPosition(
+    trackIndex: number,
     track: RadioTrack,
-    degree: number,
-    octaveShiftSemitones: number,
-  ): number {
-    const scaleLen = track.scale.length;
-    const octave = Math.floor(degree / scaleLen);
-    const idx = ((degree % scaleLen) + scaleLen) % scaleLen;
-    return track.keyRootMidi + track.scale[idx] + octave * 12 + octaveShiftSemitones;
+    trackElapsedSec: number,
+    durationSec: number,
+  ): ClockSyncedRadioPosition {
+    const stepDurationMs = (60 / track.bpm / 2) * 1000;
+    const totalSteps = Math.max(1, Math.floor((durationSec * 1000) / stepDurationMs));
+    const rawStep = Math.floor((trackElapsedSec * 1000) / stepDurationMs);
+    const stepIndex = rawStep % totalSteps;
+    const stepRemainderMs = (trackElapsedSec * 1000) % stepDurationMs;
+    const nextStepDelayMs = Math.max(15, stepDurationMs - stepRemainderMs);
+    const progressRatio = Math.max(
+      0,
+      Math.min(1, trackElapsedSec / Math.max(1, durationSec)),
+    );
+
+    return {
+      trackIndex,
+      track,
+      trackElapsedSec,
+      stepIndex,
+      totalSteps,
+      stepDurationMs,
+      progressRatio,
+      nextStepDelayMs,
+    };
   }
 
-  private playMelodyVoice(
-    ctx: AudioContext,
-    dest: AudioNode,
-    freq: number,
-    start: number,
-    dur: number,
-    style: RadioStyle,
-  ): void {
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-
-    osc.type = style === 'medieval' || style === 'dramatic' ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(freq, start);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(style === 'lofi' ? 1150 : 2100, start);
-    filter.frequency.exponentialRampToValueAtTime(600, start + dur);
-
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.linearRampToValueAtTime(0.14, start + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(dest);
-    osc.start(start);
-    osc.stop(start + dur + 0.03);
+  private startTimers(): void {
+    this.stopTimers();
+    this.syncTimer = setInterval(() => {
+      this.syncYouTubePlayback();
+    }, 5000);
+    this.uiTickTimer = setInterval(() => {
+      if (this.playing) {
+        this.emit();
+      }
+    }, 1000);
   }
 
-  private playBassVoice(
-    ctx: AudioContext,
-    dest: AudioNode,
-    freq: number,
-    start: number,
-    dur: number,
-    style: RadioStyle,
-  ): void {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = style === 'lofi' ? 'sine' : 'triangle';
-    osc.frequency.setValueAtTime(freq, start);
-
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.linearRampToValueAtTime(0.16, start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start(start);
-    osc.stop(start + dur + 0.03);
-  }
-
-  private playPadVoice(
-    ctx: AudioContext,
-    dest: AudioNode,
-    freq: number,
-    start: number,
-    dur: number,
-    style: RadioStyle,
-  ): void {
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-
-    osc.type = style === 'ambient' || style === 'lofi' ? 'sine' : 'triangle';
-    osc.frequency.setValueAtTime(freq, start);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(900, start);
-
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.linearRampToValueAtTime(0.055, start + 0.12);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(dest);
-    osc.start(start);
-    osc.stop(start + dur + 0.05);
-  }
-
-  private playSoftPulse(
-    ctx: AudioContext,
-    dest: AudioNode,
-    start: number,
-    isDownbeat: boolean,
-  ): void {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(isDownbeat ? 115 : 165, start);
-    osc.frequency.exponentialRampToValueAtTime(42, start + 0.08);
-    gain.gain.setValueAtTime(isDownbeat ? 0.14 : 0.07, start);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.09);
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start(start);
-    osc.stop(start + 0.1);
-  }
-
-  private ensureContext(): AudioContext | null {
-    if (this.ctx) return this.ctx;
-    const Ctor = getAudioContextConstructor();
-    if (!Ctor) return null;
-    try {
-      this.ctx = new Ctor();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.connect(this.ctx.destination);
-      this.syncMasterGain();
-      return this.ctx;
-    } catch {
-      return null;
+  private stopTimers(): void {
+    if (this.syncTimer !== null) {
+      clearInterval(this.syncTimer);
+      this.syncTimer = null;
+    }
+    if (this.uiTickTimer !== null) {
+      clearInterval(this.uiTickTimer);
+      this.uiTickTimer = null;
     }
   }
 
-  private syncMasterGain(): void {
-    if (!this.masterGain || !this.ctx) return;
-    const target = this.muted ? 0 : this.volume;
-    this.masterGain.gain.setValueAtTime(target, this.ctx.currentTime);
+  private async ensureYouTubePlayer(): Promise<void> {
+    if (this.ytPlayer || this.ytInitInFlight || !this.playerContainer) {
+      return;
+    }
+    this.ytInitInFlight = true;
+    try {
+      const YT = await loadYouTubeIframeApi();
+      if (!YT?.Player || !this.playerContainer || this.ytPlayer) {
+        return;
+      }
+
+      const mountEl = document.createElement('div');
+      this.playerContainer.innerHTML = '';
+      this.playerContainer.appendChild(mountEl);
+
+      const pos = this.getPosition();
+      this.ytLoadedVideoId = pos.track.youtubeVideoId;
+
+      const isCoarsePointer =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches;
+
+      this.ytPlayer = new YT.Player(mountEl, {
+        width: 224,
+        height: 126,
+        videoId: pos.track.youtubeVideoId,
+        playerVars: {
+          autoplay: 1,
+          controls: 0,
+          disablekb: 1,
+          modestbranding: 1,
+          rel: 0,
+          playsinline: 1,
+          start: Math.floor(pos.trackElapsedSec),
+        },
+        events: {
+          onReady: (event) => {
+            const p = event.target;
+            this.usingYouTube = true;
+            p.setVolume?.(Math.round(this.volume * 100));
+            if (isCoarsePointer) {
+              p.mute?.();
+              const unmuteOnTouch = () => {
+                if (this.muted) return;
+                p.unMute?.();
+                p.setVolume?.(Math.round(this.volume * 100));
+                if (this.playing) {
+                  p.playVideo?.();
+                }
+              };
+              window.addEventListener('pointerdown', unmuteOnTouch, {
+                once: true,
+                capture: true,
+              });
+            }
+            if (this.muted) {
+              p.mute?.();
+            }
+            const reported = Math.floor(p.getDuration?.() ?? 0);
+            if (reported > 10) {
+              this.learnedDurations.set(pos.track.youtubeVideoId, reported);
+            }
+            if (this.playing) {
+              this.syncYouTubePlayback();
+              p.playVideo?.();
+            } else {
+              p.pauseVideo?.();
+            }
+            this.emit();
+          },
+          onStateChange: (event) => {
+            const p = event.target;
+            const win = window as WindowWithYT;
+            const playingState = win.YT?.PlayerState?.PLAYING ?? 1;
+            const endedState = win.YT?.PlayerState?.ENDED ?? 0;
+            if (!this.playing && event.data === playingState) {
+              p.pauseVideo?.();
+              return;
+            }
+            if (event.data === playingState) {
+              const currentPos = this.getPosition();
+              const reported = Math.floor(p.getDuration?.() ?? 0);
+              if (
+                reported > 10 &&
+                !this.learnedDurations.has(currentPos.track.youtubeVideoId)
+              ) {
+                this.learnedDurations.set(currentPos.track.youtubeVideoId, reported);
+              }
+            }
+            if (event.data === endedState && this.playing) {
+              this.ytLoadedVideoId = null;
+              this.syncYouTubePlayback();
+            }
+          },
+          onError: () => {
+            const failingId = this.ytLoadedVideoId;
+            if (failingId) {
+              this.brokenVideos.add(failingId);
+            }
+            this.ytLoadedVideoId = null;
+            if (this.brokenVideos.size < this.playlist.length && this.playing) {
+              this.syncYouTubePlayback();
+            }
+            this.emit();
+          },
+        },
+      });
+    } finally {
+      this.ytInitInFlight = false;
+    }
+  }
+
+  private syncYouTubePlayback(): void {
+    const p = this.ytPlayer;
+    if (!this.playing || !p?.getPlayerState) {
+      return;
+    }
+    const pos = this.getPosition();
+    const desiredId = pos.track.youtubeVideoId;
+    const loadedId = p.getVideoData?.()?.video_id ?? this.ytLoadedVideoId;
+
+    if (desiredId !== this.ytLoadedVideoId || desiredId !== loadedId) {
+      this.ytLoadedVideoId = desiredId;
+      if (loadedId === desiredId) {
+        p.seekTo?.(pos.trackElapsedSec, true);
+      } else {
+        p.loadVideoById?.({
+          videoId: desiredId,
+          startSeconds: Math.floor(pos.trackElapsedSec),
+        });
+      }
+      return;
+    }
+
+    const win = window as WindowWithYT;
+    const bufferingState = win.YT?.PlayerState?.BUFFERING ?? 3;
+    const playingState = win.YT?.PlayerState?.PLAYING ?? 1;
+    const state = p.getPlayerState();
+    if (state === bufferingState) {
+      return;
+    }
+    const current = p.getCurrentTime?.() ?? 0;
+    if (Math.abs(current - pos.trackElapsedSec) > 3) {
+      p.seekTo?.(pos.trackElapsedSec, true);
+    }
+    if (state !== playingState) {
+      p.playVideo?.();
+    }
   }
 
   private emit(): void {

@@ -1,4 +1,4 @@
-﻿import type { SkillId } from '../types/contracts';
+import type { SkillId } from '../types/contracts';
 
 type AudioContextConstructor = typeof AudioContext;
 
@@ -320,46 +320,136 @@ export class OSRSSoundEngine {
     });
   }
 
-  /** Celebratory medieval OSRS-style trumpet/harp arpeggio fanfare */
+  /**
+   * Epic layered Level-Up celebration fanfare (~2.0s):
+   * warm brass horn phrase + harp chord bloom + timpani kettle-drum hit +
+   * crystalline StarCraft-inspired shimmer chimes with soft delay echoes.
+   */
   public playLevelUp(): void {
     const ctx = this.ensureContext();
     const master = this.masterGain;
     if (!ctx || !master || this.muted || this.volume <= 0) return;
 
     const now = ctx.currentTime;
-    // Medieval C major fanfare: C5, E5, G5, C6, B5, C6
-    const melody = [
-      { freq: 523.25, time: 0.0, dur: 0.14 },
-      { freq: 659.25, time: 0.13, dur: 0.14 },
-      { freq: 783.99, time: 0.26, dur: 0.14 },
-      { freq: 1046.5, time: 0.39, dur: 0.24 },
-      { freq: 987.77, time: 0.62, dur: 0.12 },
-      { freq: 1046.5, time: 0.74, dur: 0.5 },
+
+    // 1. Warm Brass & Horn Lead (D Major triumphant arpeggio + resolution)
+    const hornPhrase = [
+      { freq: 587.33, time: 0.0, dur: 0.14, peak: 0.16 }, // D5
+      { freq: 739.99, time: 0.13, dur: 0.14, peak: 0.17 }, // F#5
+      { freq: 880.0, time: 0.26, dur: 0.15, peak: 0.19 }, // A5
+      { freq: 1174.66, time: 0.42, dur: 0.56, peak: 0.21 }, // D6 (climax)
+      { freq: 1108.73, time: 0.96, dur: 0.18, peak: 0.17 }, // C#6
+      { freq: 1174.66, time: 1.14, dur: 0.82, peak: 0.2 }, // D6 (warm hold)
     ];
 
-    for (const note of melody) {
+    for (const note of hornPhrase) {
       const start = now + note.time;
+      // Dual slightly-detuned voices for lush warm brass body
+      for (const [type, detuneCents, gainScale] of [
+        ['triangle', -4, 0.72],
+        ['sawtooth', 5, 0.34],
+      ] as const) {
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(note.freq, start);
+        osc.detune.setValueAtTime(detuneCents, start);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(2600, start);
+        filter.frequency.exponentialRampToValueAtTime(980, start + note.dur);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(note.peak * gainScale, start + 0.03);
+        gain.gain.setValueAtTime(
+          note.peak * gainScale * 0.82,
+          start + Math.min(0.09, note.dur * 0.4),
+        );
+        gain.gain.exponentialRampToValueAtTime(0.0008, start + note.dur);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(master);
+        osc.start(start);
+        osc.stop(start + note.dur + 0.05);
+      }
+    }
+
+    // 2. Supporting Warm Chord Pad & Harp Sweep (Dmaj9 bloom)
+    const harpChord = [293.66, 440.0, 739.99, 880.0, 1318.51];
+    harpChord.forEach((freq, idx) => {
+      const start = now + 0.4 + idx * 0.035;
       const osc = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
       const gain = ctx.createGain();
 
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(note.freq, start);
-
+      osc.type = idx < 2 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(2200, start);
-      filter.frequency.exponentialRampToValueAtTime(900, start + note.dur);
+      filter.frequency.setValueAtTime(2400, start);
 
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.22, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + note.dur);
+      gain.gain.linearRampToValueAtTime(idx < 2 ? 0.13 : 0.085, start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0008, start + 1.55);
 
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(master);
       osc.start(start);
-      osc.stop(start + note.dur + 0.03);
+      osc.stop(start + 1.6);
+    });
+
+    // 3. Triumphant Timpani Kettle-Drum Punches
+    for (const hit of [
+      { startFreq: 146.83, endFreq: 110.0, time: 0.0, gain: 0.24 },
+      { startFreq: 196.0, endFreq: 146.83, time: 0.42, gain: 0.32 },
+    ]) {
+      const t = now + hit.time;
+      const drum = ctx.createOscillator();
+      const drumGain = ctx.createGain();
+      drum.type = 'sine';
+      drum.frequency.setValueAtTime(hit.startFreq, t);
+      drum.frequency.exponentialRampToValueAtTime(hit.endFreq, t + 0.24);
+      drumGain.gain.setValueAtTime(0.001, t);
+      drumGain.gain.linearRampToValueAtTime(hit.gain, t + 0.012);
+      drumGain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      drum.connect(drumGain);
+      drumGain.connect(master);
+      drum.start(t);
+      drum.stop(t + 0.48);
+
+      this.playNoiseBurst(ctx, master, {
+        startTime: t,
+        duration: 0.06,
+        filterType: 'lowpass',
+        frequency: 650,
+        q: 1.2,
+        gain: 0.16,
+      });
     }
+
+    // 4. Crystalline StarCraft-inspired Shimmer Chimes with warm echo tail
+    const chimes = [1174.66, 1760.0, 2349.32, 2959.96];
+    chimes.forEach((freq, idx) => {
+      const baseTime = now + 0.52 + idx * 0.095;
+      for (let tap = 0; tap < 2; tap++) {
+        const start = baseTime + tap * 0.22;
+        const peak = tap === 0 ? 0.085 : 0.036;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.0008, start);
+        gain.gain.linearRampToValueAtTime(peak, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0006, start + 0.72);
+        osc.connect(gain);
+        gain.connect(master);
+        osc.start(start);
+        osc.stop(start + 0.76);
+      }
+    });
   }
 
   /** Deep resonant dragon roar + fire breath whoosh for Cindermaw */

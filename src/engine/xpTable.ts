@@ -98,19 +98,19 @@ export function levelProgressRatio(xp: number): number {
 }
 
 const SKILL_TICK_BOUNDS_MS: Record<SkillId, { lv1: number; lv99: number }> = {
-  woodcutting: { lv1: 3600, lv99: 2200 },
-  mining: { lv1: 3600, lv99: 2200 },
-  fishing: { lv1: 3600, lv99: 2200 },
-  cooking: { lv1: 2800, lv99: 1800 },
-  firemaking: { lv1: 2400, lv99: 1600 },
+  woodcutting: { lv1: 4800, lv99: 2600 },
+  mining: { lv1: 5400, lv99: 2800 },
+  fishing: { lv1: 4800, lv99: 2600 },
+  cooking: { lv1: 3600, lv99: 2200 },
+  firemaking: { lv1: 3200, lv99: 2000 },
 };
 
 /**
  * Returns the active skilling duration (in milliseconds) required to complete
- * one unit of work for the given skill and level.
+ * one unit/attempt of work for the given skill and level.
  *
  * All 5 skills are playable at Level 1 with no level gates; higher levels
- * smoothly speed up gather/action ticks (e.g., 3.6s at Lv 1 -> 2.2s at Lv 99).
+ * smoothly speed up gather/action ticks (e.g., 4.8s at Lv 1 -> 2.6s at Lv 99).
  */
 export function getSkillTickDurationMs(skill: SkillId, level: number): number {
   const clamped = Math.max(
