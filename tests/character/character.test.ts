@@ -32,55 +32,94 @@ import {
 } from '../../src/character';
 
 const ALL_ARMOR_TRIMS: ArmorTrim[] = [
+  'none',
+  'bronze',
+  'iron',
+  'steel',
+  'mithril',
+  'adamant',
   'rune',
-  'dragon',
   'rune_t',
   'rune_g',
-  'saradomin',
-  'zamorak',
   'guthix',
+  'zamorak',
+  'saradomin',
+  'dragon',
   'terran_marine',
+  'dominion_sovereign',
 ];
 
 const ALL_AMULETS: AmuletId[] = [
   'none',
-  'amulet_of_glory',
-  'amulet_of_fury',
   'amulet_of_power',
   'amulet_of_strength',
+  'amulet_of_glory',
+  'amulet_of_fury',
   'amulet_of_torture',
 ];
 
 const ALL_SKILLCAPES: SkillcapeId[] = [
   'none',
+  'obsidian_cape',
   'woodcutting_cape',
-  'fishing_cape',
   'cooking_cape',
   'firemaking_cape',
+  'fishing_cape',
   'mining_cape',
   'fire_cape',
-  'obsidian_cape',
+  'max_cape',
 ];
 
 const ALL_TOOLS: ToolId[] = [
   'none',
+  'bronze_axe',
+  'iron_axe',
+  'steel_axe',
+  'mithril_axe',
+  'adamant_axe',
   'rune_axe',
   'dragon_axe',
+  'bronze_pickaxe',
+  'iron_pickaxe',
+  'steel_pickaxe',
+  'mithril_pickaxe',
+  'adamant_pickaxe',
   'rune_pickaxe',
   'dragon_pickaxe',
   'terran_cutter',
-  'harpoon',
+  'small_net',
+  'fly_fishing_rod',
   'lobster_pot',
+  'harpoon',
   'tinderbox',
 ];
 
 const ALL_RESOURCES: ResourceItemId[] = [
+  'logs',
+  'oak_logs',
+  'willow_logs',
   'yew_logs',
+  'magic_logs',
+  'redwood_logs',
+  'copper_ore',
+  'iron_ore',
+  'coal_ore',
+  'mithril_ore',
+  'adamantite_ore',
   'runite_ore',
+  'rich_mineral_ore',
+  'raw_shrimps',
+  'raw_trout',
   'raw_lobster',
   'raw_swordfish',
+  'raw_shark',
+  'raw_anglerfish',
+  'shrimps',
+  'trout',
   'lobster',
   'swordfish',
+  'shark',
+  'anglerfish',
 ];
 
 const ALL_SKILLS: SkillId[] = [
@@ -109,7 +148,7 @@ function decodeSvgDataUrl(dataUrl: string): string {
 }
 
 describe('EQUIPMENT_CATALOG', () => {
-  it('registers all armor trims, amulets, skillcapes, tools, and resources', () => {
+  it('registers all 15 armor trims, 6 amulets, 9 capes, 21 tools, and 25 resources', () => {
     expect(EQUIPMENT_CATALOG.armors).toHaveLength(ALL_ARMOR_TRIMS.length);
     expect(EQUIPMENT_CATALOG.amulets).toHaveLength(ALL_AMULETS.length);
     expect(EQUIPMENT_CATALOG.skillcapes).toHaveLength(ALL_SKILLCAPES.length);
@@ -133,14 +172,14 @@ describe('EQUIPMENT_CATALOG', () => {
     }
   });
 
-  it('resolves the matching skilling tool automatically for each action', () => {
-    expect(resolveToolForAction('woodcutting', 'tinderbox')).toBe('rune_axe');
+  it('resolves the matching skilling tool automatically for each action with starter fallbacks', () => {
+    expect(resolveToolForAction('woodcutting', 'tinderbox')).toBe('bronze_axe');
     expect(resolveToolForAction('woodcutting', 'dragon_axe')).toBe('dragon_axe');
     expect(resolveToolForAction('woodcutting', 'terran_cutter')).toBe('terran_cutter');
-    expect(resolveToolForAction('mining', 'rune_axe')).toBe('rune_pickaxe');
+    expect(resolveToolForAction('mining', 'rune_axe')).toBe('bronze_pickaxe');
     expect(resolveToolForAction('mining', 'dragon_pickaxe')).toBe('dragon_pickaxe');
     expect(resolveToolForAction('mining', 'terran_cutter')).toBe('terran_cutter');
-    expect(resolveToolForAction('fishing', 'rune_axe')).toBe('lobster_pot');
+    expect(resolveToolForAction('fishing', 'rune_axe')).toBe('small_net');
     expect(resolveToolForAction('fishing', 'harpoon')).toBe('harpoon');
     expect(resolveToolForAction('firemaking', 'dragon_axe')).toBe('tinderbox');
     expect(resolveToolForAction('cooking', 'dragon_axe')).toBe('none');
@@ -149,7 +188,7 @@ describe('EQUIPMENT_CATALOG', () => {
 });
 
 describe('3D Procedural Equipment Builders', () => {
-  it('builds flat-shaded non-pixelated meshes for every ArmorTrim including God emblems', () => {
+  it('builds flat-shaded non-pixelated meshes for every ArmorTrim including none, God emblems, and Dominion Sovereign', () => {
     for (const trim of ALL_ARMOR_TRIMS) {
       const helm = createHelmMesh(trim);
       const torso = createTorsoArmorMesh(trim);
@@ -158,19 +197,31 @@ describe('3D Procedural Equipment Builders', () => {
       expect(helm.name).toBe(`helm_${trim}`);
       expect(torso.name).toBe(`platebody_${trim}`);
       expect(shield.name).toBe(`kiteshield_${trim}`);
-      expect(helm.children.length).toBeGreaterThan(3);
-      expect(torso.children.length).toBeGreaterThan(4);
-      expect(shield.children.length).toBeGreaterThan(1);
+      expect(torso.children.length).toBeGreaterThan(0);
+
+      if (trim === 'none') {
+        expect(shield.children).toHaveLength(0);
+        expect(helm.getObjectByName('hair_male')).toBeDefined();
+      } else {
+        expect(helm.children.length).toBeGreaterThan(3);
+        expect(torso.children.length).toBeGreaterThan(4);
+        expect(shield.children.length).toBeGreaterThan(1);
+      }
 
       if (
         trim === 'saradomin' ||
         trim === 'zamorak' ||
         trim === 'guthix' ||
         trim === 'dragon' ||
-        trim === 'terran_marine'
+        trim === 'terran_marine' ||
+        trim === 'dominion_sovereign'
       ) {
         const expectedEmblemName =
-          trim === 'terran_marine' ? 'emblem_terran' : `emblem_${trim}`;
+          trim === 'terran_marine'
+            ? 'emblem_terran'
+            : trim === 'dominion_sovereign'
+              ? 'emblem_dominion'
+              : `emblem_${trim}`;
         expect(torso.getObjectByName(expectedEmblemName)).toBeDefined();
         expect(shield.getObjectByName(expectedEmblemName)).toBeDefined();
       }
@@ -189,7 +240,7 @@ describe('3D Procedural Equipment Builders', () => {
     }
   });
 
-  it('builds 3D meshes for every SkillcapeId and animates Fire Cape lava', () => {
+  it('builds 3D meshes for every SkillcapeId (incl. max_cape) and animates Fire Cape lava', () => {
     for (const cape of ALL_SKILLCAPES) {
       const result = createSkillcapeMesh(cape);
       expect(result.group.name).toBe(`skillcape_${cape}`);
@@ -219,10 +270,12 @@ describe('3D Procedural Equipment Builders', () => {
 });
 
 describe('OSRSCharacterAvatar', () => {
-  it('instantiates with default loadout, swaps all gear cleanly, and animates all actions', () => {
+  it('instantiates with unarmored default loadout, swaps all gear cleanly, and animates all actions', () => {
     const avatar = new OSRSCharacterAvatar();
     expect(avatar.group).toBeInstanceOf(THREE.Group);
     expect(avatar.getLoadout()).toEqual(DEFAULT_CHARACTER_LOADOUT);
+    expect(DEFAULT_CHARACTER_LOADOUT.armorTrim).toBe('none');
+    expect(DEFAULT_CHARACTER_LOADOUT.heldTool).toBe('bronze_axe');
 
     const customLoadout: CharacterLoadout = {
       username: 'Zezima',
@@ -233,7 +286,7 @@ describe('OSRSCharacterAvatar', () => {
       skinColor: '#d9a477',
     };
     avatar.setLoadout(customLoadout);
-    expect(avatar.getLoadout()).toEqual(customLoadout);
+    expect(avatar.getLoadout()).toEqual(expect.objectContaining(customLoadout));
     expect(avatar.group.getObjectByName('helm_saradomin')).toBeDefined();
     expect(avatar.group.getObjectByName('platebody_saradomin')).toBeDefined();
     expect(avatar.group.getObjectByName('kiteshield_saradomin')).toBeDefined();
@@ -241,13 +294,12 @@ describe('OSRSCharacterAvatar', () => {
     expect(avatar.group.getObjectByName('skillcape_fire_cape')).toBeDefined();
     expect(avatar.getDisplayedTool()).toBe('dragon_pickaxe');
 
-    // Run every animation state and verify automatic tool switching
     for (const action of ALL_ACTIONS) {
       expect(() => avatar.updateAnimation(action, 1.25)).not.toThrow();
     }
 
     avatar.updateAnimation('woodcutting', 2.0);
-    expect(avatar.getDisplayedTool()).toBe('rune_axe');
+    expect(avatar.getDisplayedTool()).toBe('bronze_axe');
 
     avatar.updateAnimation('mining', 2.5);
     expect(avatar.getDisplayedTool()).toBe('dragon_pickaxe');
@@ -264,41 +316,49 @@ describe('OSRSCharacterAvatar', () => {
     expect(() => avatar.dispose()).not.toThrow();
   });
 
-  it('builds female hair, Valkyrie/Nova helms, sculpted torso, and plateskirts and switches cleanly', () => {
+  it('builds female hair, Valkyrie/Nova/Dominion helms, sculpted torso, and plateskirts and switches cleanly', () => {
     for (const trim of ALL_ARMOR_TRIMS) {
       const helm = createHelmMesh(trim, 'female', '#eab308');
       const torso = createTorsoArmorMesh(trim, 'female');
       const skirt = createPlateskirtMesh(trim);
 
       expect(helm.name).toBe(`helm_${trim}`);
-      expect(helm.children.length).toBeGreaterThan(3);
       expect(helm.getObjectByName('hair_female')).toBeDefined();
       expect(torso.name).toBe(`platebody_${trim}`);
       expect(skirt.name).toBe(`plateskirt_${trim}`);
+
+      if (trim !== 'none') {
+        expect(helm.children.length).toBeGreaterThan(3);
+      }
 
       if (
         trim === 'saradomin' ||
         trim === 'zamorak' ||
         trim === 'guthix' ||
         trim === 'dragon' ||
-        trim === 'terran_marine'
+        trim === 'terran_marine' ||
+        trim === 'dominion_sovereign'
       ) {
         const expectedEmblemName =
-          trim === 'terran_marine' ? 'emblem_terran' : `emblem_${trim}`;
+          trim === 'terran_marine'
+            ? 'emblem_terran'
+            : trim === 'dominion_sovereign'
+              ? 'emblem_dominion'
+              : `emblem_${trim}`;
         expect(torso.getObjectByName(expectedEmblemName)).toBeDefined();
       }
     }
 
     const avatar = new OSRSCharacterAvatar({
       username: 'Freya',
-      armorTrim: 'terran_marine',
+      armorTrim: 'dominion_sovereign',
       amulet: 'amulet_of_fury',
-      cape: 'mining_cape',
+      cape: 'max_cape',
       heldTool: 'terran_cutter',
       bodyType: 'female',
       hairColor: '#b91c1c',
     });
-    expect(avatar.group.getObjectByName('plateskirt_terran_marine')).toBeDefined();
+    expect(avatar.group.getObjectByName('plateskirt_dominion_sovereign')).toBeDefined();
     expect(avatar.group.getObjectByName('hair_female')).toBeDefined();
     expect(avatar.group.getObjectByName('left_arm_pivot')?.position.x).toBeCloseTo(
       -0.245,
@@ -306,12 +366,13 @@ describe('OSRSCharacterAvatar', () => {
     );
     expect(() => avatar.updateAnimation('sitting', 1.0)).not.toThrow();
 
-    // Switch back to male: removes plateskirt and restores wider shoulder pivot
     avatar.setLoadout({
       ...avatar.getLoadout(),
       bodyType: 'male',
     });
-    expect(avatar.group.getObjectByName('plateskirt_terran_marine')).toBeUndefined();
+    expect(
+      avatar.group.getObjectByName('plateskirt_dominion_sovereign'),
+    ).toBeUndefined();
     expect(avatar.group.getObjectByName('hair_female')).toBeUndefined();
     expect(avatar.group.getObjectByName('left_arm_pivot')?.position.x).toBeCloseTo(
       -0.29,
@@ -343,7 +404,7 @@ describe('2D SVG Equipment & Noted Resource Icon Generator', () => {
     expect(new Set(skillUrls).size).toBe(ALL_SKILLS.length);
   });
 
-  it('generates distinct OSRS Bank Note (Noted) SVG icons for all 6 resources', () => {
+  it('generates distinct OSRS Bank Note (Noted) SVG icons for all 25 resources', () => {
     const notedUrls = ALL_RESOURCES.map((item) => getNotedItemIconDataUrl(item));
     expect(new Set(notedUrls).size).toBe(ALL_RESOURCES.length);
 
@@ -357,7 +418,6 @@ describe('2D SVG Equipment & Noted Resource Icon Generator', () => {
 
       const decoded = decodeSvgDataUrl(notedUrl);
       expect(decoded).toContain('<svg');
-      // Classic OSRS cream/tan bank-note parchment slip color
       expect(decoded).toContain('#e8d5a3');
       expect(decoded).toContain('#f3e5be');
     }

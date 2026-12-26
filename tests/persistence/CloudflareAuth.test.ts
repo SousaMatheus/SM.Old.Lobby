@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultPlayerState } from '../../src/persistence';
-import type { PlayerState } from '../../src/types/contracts';
+import { xpForLevel } from '../../src/engine/xpTable';
+import { CURRENT_ECONOMY_VERSION, type PlayerState } from '../../src/types/contracts';
 import { hashPassword, verifyPassword } from '../../worker/auth';
 import type { D1DatabaseLike, D1PreparedStatementLike } from '../../worker/db';
 import { handleApiRequest, type WorkerEnv } from '../../worker/index';
@@ -26,12 +27,15 @@ interface MemState {
   updated_at: number;
 }
 
-function createInMemoryD1(): D1DatabaseLike {
+function createInMemoryD1(): {
+  db: D1DatabaseLike;
+  setRawState: (userId: string, state: PlayerState, updatedAt: number) => void;
+} {
   const users = new Map<string, MemUser>();
   const sessions = new Map<string, MemSession>();
   const states = new Map<string, MemState>();
 
-  return {
+  const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedStatementLike {
       let args: unknown[] = [];
       const stmt: D1PreparedStatementLike = {
@@ -115,6 +119,17 @@ function createInMemoryD1(): D1DatabaseLike {
       return stmt;
     },
   };
+
+  return {
+    db,
+    setRawState: (userId, state, updatedAt) => {
+      states.set(userId, {
+        user_id: userId,
+        state_json: JSON.stringify(state),
+        updated_at: updatedAt,
+      });
+    },
+  };
 }
 
 describe('Cloudflare Worker Auth & D1 Persistence', () => {
@@ -132,11 +147,13 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     ).toBe(false);
   });
 
-  it('registers with clean state, logs in, saves/loads legitimate progression, and logs out via D1', async () => {
-    const env: WorkerEnv = { DB: createInMemoryD1() };
+  it('registers unarmored v2 accounts, enforces ownership/coins on PUT, and persists legitimate progression', async () => {
+    const env: WorkerEnv = { DB: createInMemoryD1().db };
     const t0 = 1_700_000_000_000;
     const tamperedGuestState = createDefaultPlayerState('guest-1', 'ZezimaLobby', t0);
     tamperedGuestState.loadout.armorTrim = 'dragon';
+    tamperedGuestState.loadout.bodyType = 'female';
+    tamperedGuestState.loadout.hairColor = '#eab308';
     tamperedGuestState.inventory.yew_logs = {
       itemId: 'yew_logs',
       noted: true,
@@ -147,7 +164,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
       lastAcquiredAt: t0,
     };
 
-    // 1. Register: server ignores tampered guest items/XP and initializes clean D1 state
     const regRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
         method: 'POST',
@@ -170,9 +186,16 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     expect(regData.user.username).toBe('ZezimaLobby');
     expect(regData.token).toHaveLength(64);
     expect(regData.state.inventory).toEqual({});
-    expect(regData.state.loadout.armorTrim).toBe('dragon');
+    expect(regData.state.coins).toBe(0);
+    expect(regData.state.economyVersion).toBe(CURRENT_ECONOMY_VERSION);
+    expect(regData.state.loadout.armorTrim).toBe('none');
+    expect(regData.state.loadout.amulet).toBe('none');
+    expect(regData.state.loadout.cape).toBe('none');
+    expect(regData.state.loadout.heldTool).toBe('bronze_axe');
+    expect(regData.state.loadout.bodyType).toBe('female');
+    expect(regData.state.loadout.hairColor).toBe('#eab308');
 
-    // 2. Duplicate username rejected
+    // Duplicate username rejected
     const dupRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
         method: 'POST',
@@ -184,7 +207,7 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(dupRes.status).toBe(409);
 
-    // 3. Load clean player state via Bearer token
+    // Load clean state via Bearer token
     const loadRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'GET',
@@ -197,7 +220,7 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     const loadData = (await loadRes.json()) as { state: PlayerState };
     expect(loadData.state.inventory).toEqual({});
 
-    // 4. Logout invalidates token
+    // Logout invalidates token
     const logoutRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/logout', {
         method: 'POST',
@@ -218,7 +241,7 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(meAfterLogout.status).toBe(401);
 
-    // 5. Login succeeds with correct password and fails with wrong password
+    // Bad & good login
     const badLogin = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/login', {
         method: 'POST',
@@ -242,12 +265,20 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     expect(goodLogin.status).toBe(200);
     const loginData = (await goodLogin.json()) as { token: string };
 
-    // 6. Save legitimate gameplay progression (2 yew_logs earned over 7.2s)
+    // Save legitimate progression; server ignores spoofed coins, ownedEquipment, and locked armor/cape
     const nextState: PlayerState = {
       ...loadData.state,
+      coins: 999_999_999,
+      ownedEquipment: {
+        armors: ['none', 'dominion_sovereign'],
+        amulets: ['none', 'amulet_of_torture'],
+        capes: ['none', 'max_cape'],
+        tools: ['none', 'terran_cutter'],
+      },
       loadout: {
         ...loadData.state.loadout,
         armorTrim: 'saradomin',
+        cape: 'woodcutting_cape',
         bodyType: 'female',
         hairColor: '#eab308',
       },
@@ -292,15 +323,261 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     const reloadedData = (await reloadedRes.json()) as { state: PlayerState };
     expect(reloadedData.state.inventory.yew_logs?.quantity).toBe(2);
     expect(reloadedData.state.skills.woodcutting.xp).toBe(350);
+    expect(reloadedData.state.coins).toBe(0);
+    expect(reloadedData.state.ownedEquipment.armors).toEqual(['none']);
+    expect(reloadedData.state.loadout.armorTrim).toBe('none');
+    expect(reloadedData.state.loadout.cape).toBe('none');
     expect(reloadedData.state.loadout.bodyType).toBe('female');
     expect(reloadedData.state.loadout.hairColor).toBe('#eab308');
   });
 
-  it('prevents cross-account item theft/modification and rejects malicious item/XP tampering (sad path)', async () => {
-    const env: WorkerEnv = { DB: createInMemoryD1() };
+  it('auto-resets legacy economyVersion accounts on GET /api/player/state while preserving avatar identity', async () => {
+    const store = createInMemoryD1();
+    const env: WorkerEnv = { DB: store.db };
     const t0 = 1_700_000_000_000;
 
-    // Register User A and earn 1 yew_log legitimately
+    const regRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'LegacyPlayer', password: 'password123' }),
+      }),
+      env,
+      t0,
+    );
+    const { user, token, state } = (await regRes.json()) as {
+      user: { id: string };
+      token: string;
+      state: PlayerState;
+    };
+
+    const legacyState: PlayerState = {
+      ...state,
+      economyVersion: 1,
+      coins: 500_000,
+      loadout: {
+        ...state.loadout,
+        armorTrim: 'dragon',
+        cape: 'fire_cape',
+        bodyType: 'female',
+        skinColor: '#c68642',
+        hairColor: '#b91c1c',
+      },
+      skills: {
+        ...state.skills,
+        mining: { skill: 'mining', level: 99, xp: xpForLevel(99) },
+      },
+    };
+    store.setRawState(user.id, legacyState, t0);
+
+    const loadRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/player/state', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+      t0 + 5_000,
+    );
+    expect(loadRes.status).toBe(200);
+    const loaded = (await loadRes.json()) as { state: PlayerState };
+    expect(loaded.state.economyVersion).toBe(CURRENT_ECONOMY_VERSION);
+    expect(loaded.state.coins).toBe(0);
+    expect(loaded.state.skills.mining).toEqual({ skill: 'mining', level: 1, xp: 0 });
+    expect(loaded.state.loadout.armorTrim).toBe('none');
+    expect(loaded.state.loadout.cape).toBe('none');
+    expect(loaded.state.loadout.bodyType).toBe('female');
+    expect(loaded.state.loadout.skinColor).toBe('#c68642');
+    expect(loaded.state.loadout.hairColor).toBe('#b91c1c');
+  });
+
+  it('supports authoritative /api/shop/sell and /api/shop/buy with GP and Lv 99 Skillcape locks', async () => {
+    const store = createInMemoryD1();
+    const env: WorkerEnv = { DB: store.db };
+    const t0 = 1_700_000_000_000;
+
+    const regRes = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'MerchantTester', password: 'password123' }),
+      }),
+      env,
+      t0,
+    );
+    const { user, token, state } = (await regRes.json()) as {
+      user: { id: string };
+      token: string;
+      state: PlayerState;
+    };
+
+    // Seed legitimate inventory resources directly in D1
+    store.setRawState(
+      user.id,
+      {
+        ...state,
+        inventory: {
+          yew_logs: {
+            itemId: 'yew_logs',
+            noted: true,
+            quantity: 10,
+            totalAcquisitionMs: 36_000,
+            lastUnitAcquisitionMs: 3_600,
+            firstAcquiredAt: t0,
+            lastAcquiredAt: t0,
+          },
+          rich_mineral_ore: {
+            itemId: 'rich_mineral_ore',
+            noted: true,
+            quantity: 2,
+            totalAcquisitionMs: 12_000,
+            lastUnitAcquisitionMs: 6_000,
+            firstAcquiredAt: t0,
+            lastAcquiredAt: t0,
+          },
+        },
+      },
+      t0,
+    );
+
+    // 1. Sell 4 yew_logs (4 * 85 = 340 GP)
+    const sellSingle = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/shop/sell', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ itemId: 'yew_logs', quantity: 4 }),
+      }),
+      env,
+      t0 + 1_000,
+    );
+    expect(sellSingle.status).toBe(200);
+    const s1 = (await sellSingle.json()) as { gpDelta: number; state: PlayerState };
+    expect(s1.gpDelta).toBe(340);
+    expect(s1.state.coins).toBe(340);
+    expect(s1.state.inventory.yew_logs?.quantity).toBe(6);
+
+    // 2. Sell all remaining (6 * 85 + 2 * 245 = 510 + 490 = 1,000 GP)
+    const sellAll = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/shop/sell', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ sellAll: true }),
+      }),
+      env,
+      t0 + 2_000,
+    );
+    expect(sellAll.status).toBe(200);
+    const s2 = (await sellAll.json()) as { gpDelta: number; state: PlayerState };
+    expect(s2.gpDelta).toBe(1_000);
+    expect(s2.state.coins).toBe(1_340);
+    expect(s2.state.inventory).toEqual({});
+
+    // 3. Buy iron_axe (600 GP) succeeds and auto-equips
+    const buyOk = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/shop/buy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ shopItemId: 'iron_axe', autoEquip: true }),
+      }),
+      env,
+      t0 + 3_000,
+    );
+    expect(buyOk.status).toBe(200);
+    const b1 = (await buyOk.json()) as { gpDelta: number; state: PlayerState };
+    expect(b1.gpDelta).toBe(-600);
+    expect(b1.state.coins).toBe(740);
+    expect(b1.state.ownedEquipment.tools).toContain('iron_axe');
+    expect(b1.state.loadout.heldTool).toBe('iron_axe');
+
+    // 4. Buying expensive armor without enough GP -> 400
+    const buyTooExpensive = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/shop/buy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ shopItemId: 'dominion_sovereign' }),
+      }),
+      env,
+      t0 + 4_000,
+    );
+    expect(buyTooExpensive.status).toBe(400);
+
+    // 5. Buying Lv 99 skillcape without Lv 99 -> 400
+    store.setRawState(user.id, { ...b1.state, coins: 10_000_000 }, t0 + 5_000);
+    const buyWcCapeLocked = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/shop/buy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ shopItemId: 'woodcutting_cape' }),
+      }),
+      env,
+      t0 + 6_000,
+    );
+    expect(buyWcCapeLocked.status).toBe(400);
+
+    const buyMaxCapeLocked = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/shop/buy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ shopItemId: 'max_cape' }),
+      }),
+      env,
+      t0 + 7_000,
+    );
+    expect(buyMaxCapeLocked.status).toBe(400);
+
+    // 6. Grant Lv 99 Woodcutting -> woodcutting_cape succeeds, max_cape still locked
+    store.setRawState(
+      user.id,
+      {
+        ...b1.state,
+        coins: 10_000_000,
+        skills: {
+          ...b1.state.skills,
+          woodcutting: { skill: 'woodcutting', level: 99, xp: xpForLevel(99) },
+        },
+      },
+      t0 + 8_000,
+    );
+    const buyWcCapeOk = await handleApiRequest(
+      new Request('https://lobby.workers.dev/api/shop/buy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ shopItemId: 'woodcutting_cape', autoEquip: true }),
+      }),
+      env,
+      t0 + 9_000,
+    );
+    expect(buyWcCapeOk.status).toBe(200);
+    const bCape = (await buyWcCapeOk.json()) as { state: PlayerState };
+    expect(bCape.state.ownedEquipment.capes).toContain('woodcutting_cape');
+    expect(bCape.state.loadout.cape).toBe('woodcutting_cape');
+    expect(bCape.state.coins).toBe(10_000_000 - 99_000);
+  });
+
+  it('prevents cross-account item theft/modification and rejects malicious item/XP tampering (sad path)', async () => {
+    const env: WorkerEnv = { DB: createInMemoryD1().db };
+    const t0 = 1_700_000_000_000;
+
     const regA = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
         method: 'POST',
@@ -347,7 +624,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
       t0 + 4000,
     );
 
-    // Register User B (attacker)
     const regB = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
         method: 'POST',
@@ -363,7 +639,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
       state: PlayerState;
     };
 
-    // Attack 1: Attacker tries to overwrite Victim's state by spoofing state.id = Victim's id
     const spoofIdState: PlayerState = {
       ...dataB.state,
       id: dataA.user.id,
@@ -382,7 +657,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
       t0 + 5000,
     );
 
-    // Verify Victim's items are completely untouched
     const checkVictim = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'GET',
@@ -394,7 +668,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     const victimLoaded = (await checkVictim.json()) as { state: PlayerState };
     expect(victimLoaded.state.inventory.yew_logs?.quantity).toBe(1);
 
-    // Attack 2: Attacker tries to inject 500 runite_ore in 1 second
     const massInject: PlayerState = {
       ...dataB.state,
       inventory: {
@@ -423,7 +696,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(injectRes.status).toBe(400);
 
-    // Attack 3: Attacker tries to inject 1 item with 0 acquisition time
     const zeroTimeInject: PlayerState = {
       ...dataB.state,
       inventory: {
@@ -452,7 +724,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(zeroTimeRes.status).toBe(400);
 
-    // Attack 4: Attacker tries unknown item ID, noted: false, or combatLevel !== 3
     const badItemRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'PUT',
@@ -482,7 +753,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(badItemRes.status).toBe(400);
 
-    // Attack 5: Firemaking XP without any yew_logs or woodcutting XP -> 400
     const fmNoLogsRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'PUT',
@@ -505,7 +775,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(fmNoLogsRes.status).toBe(400);
 
-    // Attack 6: Exhausting grace budget at elapsedMs=0 blocks immediate second burst -> 400
     const burst1Res = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'PUT',
@@ -539,7 +808,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(burst1Res.status).toBe(200);
 
-    // Immediate second burst at same timestamp (elapsedMs = 0) exceeds remaining budget
     const burst2Res = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'PUT',
@@ -573,7 +841,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(burst2Res.status).toBe(400);
 
-    // Verify Attacker still only has the 2 yew_logs from burst1
     const checkAttacker = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'GET',
@@ -587,13 +854,14 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
   });
 
   it('rejects unauthenticated requests, expired sessions, invalid credentials, and malformed payloads (sad path)', async () => {
-    const env: WorkerEnv = { DB: createInMemoryD1() };
+    const env: WorkerEnv = { DB: createInMemoryD1().db };
 
-    // 1. Unauthenticated access to protected routes
     for (const [method, path] of [
       ['GET', '/api/auth/me'],
       ['GET', '/api/player/state'],
       ['PUT', '/api/player/state'],
+      ['POST', '/api/shop/sell'],
+      ['POST', '/api/shop/buy'],
     ] as const) {
       const res = await handleApiRequest(
         new Request(`https://lobby.workers.dev${path}`, { method }),
@@ -602,7 +870,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
       expect(res.status).toBe(401);
     }
 
-    // 2. Invalid registration credentials
     const shortUser = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
         method: 'POST',
@@ -633,7 +900,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(shortPass.status).toBe(400);
 
-    // 3. Malformed JSON bodies
     const badRegJson = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
         method: 'POST',
@@ -654,7 +920,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(badLoginJson.status).toBe(400);
 
-    // 4. Register valid user, then test bad PUT, 404, and expired session
     const t0 = 1_700_000_000_000;
     const regRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/auth/register', {
@@ -668,7 +933,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     expect(regRes.status).toBe(201);
     const { token } = (await regRes.json()) as { token: string };
 
-    // Missing/non-object state in PUT -> 400
     const badPut = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'PUT',
@@ -683,7 +947,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(badPut.status).toBe(400);
 
-    // Unknown authenticated route -> 404
     const notFoundRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/unknown/route', {
         method: 'GET',
@@ -694,7 +957,6 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(notFoundRes.status).toBe(404);
 
-    // Expired session (> 30 days later) -> 401
     const expiredRes = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/player/state', {
         method: 'GET',
