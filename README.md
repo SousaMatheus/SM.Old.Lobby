@@ -14,8 +14,9 @@ Inspired by Yudi Ganeko's [`lofi-lobby`](https://github.com/YudiG12/lofi-lobby),
 - **Customizable Combat Level 3 Skiller**: Mix and match iconic armor trims (`rune`, `dragon`, `rune_t`, `rune_g`, `saradomin`, `zamorak`, `guthix`), amulets (`glory`, `fury`, `power`, `strength`, `torture`), skillcapes (`woodcutting`, `fishing`, `cooking`, `firemaking`, `mining`, `fire`, `obsidian`), and tools.
 - **Stress-Free Infinite Skilling & Noted Items**: Train Woodcutting, Mining, Fishing, Firemaking, and Cooking on infinite nodes. Resources stack as **infinite noted items** (`NotedItemStack`) with acquisition timing telemetry — no tedious banking loops.
 - **Clock-Synced Lo-Fi Radio**: Deterministic epoch-aligned procedural lo-fi audio so everyone in the lobby vibes to the same beat, online or offline.
-- **Offline-First Persistence (DB-Ready)**: Saves progress locally in IndexedDB with automatic versioned `localStorage` fallback and JSON snapshot export/import, behind a hexagonal `PlayerRepository` port ready for future SQL / PostgreSQL / SQLite / Cloudflare D1 integration.
-- **Optional Free Multiplayer**: Run the lightweight Node WebSocket (`ws`) server to see other `(level-3)` skillers, overhead chat bubbles, shared campfires, and synced radio timestamps. When the server is not running, the browser client degrades seamlessly to single-player offline mode.
+- **Cloud Account Persistence (Cloudflare D1 SQLite)**: Authenticated accounts (username/password with WebCrypto `PBKDF2-SHA256` or **GitHub OAuth Device Flow**) save appearance, skills/XP, and Noted items in free Cloudflare D1 SQLite behind the hexagonal `PlayerRepository` port (`CloudflarePlayerRepository` / `RemoteDatabasePlayerRepository`).
+- **Real-Time Multiplayer (Free SQLite Durable Objects)**: Production rooms run on free SQLite-backed Cloudflare Durable Objects (`worker/lobbyRoom.ts` via the WebSocket Hibernation API at `/ws/<room>`) for live `(level-3)` presence, overhead chat bubbles, shared campfires, and clock-synced radio — with an optional local Node `ws` server (`server/index.mjs`) for local dev and graceful offline degradation if the socket is unreachable.
+- **Zero-Disruption Deploy Detection**: Exposes `GET /api/version` via Cloudflare Workers `[version_metadata]` and shows a non-intrusive reload banner (`startVersionWatcher`) when a new version is deployed.
 
 ---
 
@@ -41,11 +42,13 @@ flowchart LR
   Audio["Clock-Synced Lo-Fi Audio (src/audio)"] --> App
   Contracts["Shared Contracts (src/types/contracts.ts)"] -.-> App
   App --> RepoPort["PlayerRepository Port"]
-  RepoPort --> IDB["BrowserPlayerRepository (IndexedDB + localStorage)"]
-  RepoPort --> RemoteDB["RemoteDatabasePlayerRepository (Future SQL / D1)"]
-  App --> Net["LobbyNetworkClient (src/network)"]
-  Net <-->|"Optional WebSocket (ws://localhost:8787)"| Server["Free Node ws Server (server/index.mjs)"]
-  Server --> Snapshot["server/data/lobby-state.json"]
+  RepoPort --> CFRepo["CloudflarePlayerRepository (D1 Auth + State)"]
+  RepoPort --> RemoteDB["RemoteDatabasePlayerRepository (Generic SQL / HTTP)"]
+  App --> Net["LobbyNetworkClient + VersionWatcher (src/network)"]
+  CFRepo <-->|"/api/auth/*, /api/player/state, /api/stats"| Worker["Cloudflare Worker (worker/index.ts)"]
+  Worker --> D1["Cloudflare D1 SQLite (users, sessions, player_states)"]
+  Net <-->|"wss://<host>/ws/oakbridge (Prod)"| DO["LobbyRoom Durable Object (worker/lobbyRoom.ts)"]
+  Net <-->|"ws://localhost:8787 (Optional Local Dev)"| Server["Free Node ws Server (server/index.mjs)"]
 ```
 
 ### Architecture Decisions & Docs
@@ -60,12 +63,12 @@ flowchart LR
 
 ---
 
-## Cloud Authentication & Persistence (Cloudflare Workers + D1 SQLite)
+## Cloud Authentication, Persistence & Multiplayer (Cloudflare Workers Free)
 
 All player state persistence goes through `PlayerRepository` (`src/types/contracts.ts`):
 
-- **Default (Zero Cost / Guest Mode)**: `BrowserPlayerRepository` (`src/persistence/BrowserPlayerRepository.ts`) stores versioned envelopes (`schemaVersion: 1`) in **IndexedDB** with automatic fallback to **localStorage**, allowing instant offline/Guest play without an account.
-- **Cloudflare Workers + D1 SQLite (`CloudflarePlayerRepository`)**: `worker/index.ts` provides native WebCrypto `PBKDF2-SHA256` user registration/login, hashed session tokens, and D1 SQLite persistence (`worker/migrations/0001_init.sql`) for accounts, appearance, skills/XP, and Noted inventory + acquisition timers, while serving the compiled `dist/` frontend from the same free `*.workers.dev` URL.
+- **Cloudflare Workers + D1 SQLite (`CloudflarePlayerRepository`)**: `worker/index.ts` provides native WebCrypto `PBKDF2-SHA256` registration/login, **GitHub OAuth Device Flow** (`POST /api/auth/github/start` & `/poll`, requiring only a public `GITHUB_CLIENT_ID` with Device Flow enabled), hashed session tokens, `GET /api/stats`, `GET /api/version`, and D1 SQLite persistence (`worker/migrations/0001_init.sql`, `0002_github_oauth.sql`), while serving the compiled `dist/` frontend from the same free `*.workers.dev` URL.
+- **SQLite-Backed Durable Objects (`worker/lobbyRoom.ts`)**: Handles `/ws` and `/ws/<room>` using the WebSocket Hibernation API (`new_sqlite_classes = ["LobbyRoom"]` in `wrangler.toml`, 100% compatible with Cloudflare Workers Free).
 
 ### Deploy to Cloudflare Workers + D1 (100% Free Tier)
 
@@ -74,6 +77,7 @@ npx wrangler login
 npx wrangler d1 create sm-old-lobby-db
 # Paste the returned database_id into wrangler.toml
 npx wrangler d1 migrations apply sm-old-lobby-db --remote
+# Optional: set GITHUB_CLIENT_ID in Cloudflare Workers Settings -> Variables and Secrets
 npm run build
 npx wrangler deploy
 ```
@@ -92,15 +96,15 @@ npx wrangler deploy
 npm install
 ```
 
-### Run Locally (Single-Player / Offline Mode)
+### Run Locally
 
 ```bash
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser. Everything works out of the box with local IndexedDB persistence.
+Open `http://localhost:5173` in your browser. To test authenticated D1 persistence and `/api/*` locally, run the Worker with `npx wrangler dev`.
 
-### Run Optional Multiplayer Lobby Server
+### Run Optional Local Multiplayer Server
 
 In a second terminal:
 

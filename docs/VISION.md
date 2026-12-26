@@ -12,7 +12,7 @@
 2. **Crisp Low-Poly Old-School Medieval Nostalgia**:
    - Authentic flat-shaded low-poly silhouettes, iconic Rune/Dragon/God-trimmed armor sets, amulets, skillcapes, and classic yellow overhead chat & `(level-3)` nametags — rendered cleanly at native display resolution without artificial pixelation.
 3. **Shared Presence, Zero Friction**:
-   - Works 100% offline in single-player with local IndexedDB persistence.
-   - Optionally connects to a free, lightweight local or self-hosted Node WebSocket (`ws`) server for real-time multiplayer presence, shared fires, chat bubbles, and clock-synced lo-fi radio.
+   - Persists adventurer accounts, appearance, skills/XP, and Noted inventory directly in free Cloudflare D1 SQLite with password or GitHub OAuth Device Flow sign-in.
+   - Connects to free SQLite-backed Cloudflare Durable Objects (`LobbyRoom`, WebSocket Hibernation API) in production — or an optional local Node WebSocket (`ws`) server in dev — for real-time multiplayer presence, shared fires, chat bubbles, and clock-synced lo-fi radio, while degrading gracefully if the room socket is unreachable.
 4. **100% Free & Open Source**:
    - Built strictly with free, MIT-compatible libraries and procedural/open assets. No paid subscriptions, no paywalls, no proprietary backends.
