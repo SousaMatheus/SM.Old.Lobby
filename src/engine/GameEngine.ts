@@ -1,31 +1,37 @@
-import type {
-  CharacterLoadout,
-  NotedItemStack,
-  PlayerState,
-  ResourceItemId,
-  SkillId,
-  SkillProgress,
-  ToolId,
-  WorldFire,
-  WorldInteractableNode,
+import {
+  CURRENT_ECONOMY_VERSION,
+  type CharacterLoadout,
+  type LogItemId,
+  type NotedItemStack,
+  type OwnedEquipment,
+  type PlayerState,
+  type ResourceItemId,
+  type SkillId,
+  type SkillProgress,
+  type ToolId,
+  type WorldFire,
+  type WorldInteractableNode,
 } from '../types/contracts';
 import type { EngineEvent } from './events';
 import {
   addNotedItem,
   consumeNotedItem,
+  getBurnableLog,
   getCookableRawFish,
-  getItemQuantity,
+  isLogItemId,
   type CookableFishId,
 } from './inventory';
 import {
   COOKING_MESSAGES,
   COOKING_RECIPES,
   FIREMAKING_RECIPE,
+  FIREMAKING_RECIPES,
   GATHER_RECIPES,
   getGatherSuccessChance,
   isGatherNodeKind,
   resolveToolForSkill,
 } from './recipes';
+import { createStarterOwnedEquipment } from './shopCatalog';
 import {
   ALL_SKILLS,
   COMBAT_LEVEL,
@@ -64,11 +70,13 @@ interface PendingWalkTarget {
 
 const DEFAULT_LOADOUT: CharacterLoadout = {
   username: 'Skiller',
-  armorTrim: 'rune',
-  amulet: 'amulet_of_glory',
+  armorTrim: 'none',
+  amulet: 'none',
   cape: 'none',
-  heldTool: 'rune_axe',
+  heldTool: 'bronze_axe',
   skinColor: '#d8a984',
+  bodyType: 'male',
+  hairColor: '#5c3317',
 };
 
 function createInitialSkills(): Record<SkillId, SkillProgress> {
@@ -81,8 +89,33 @@ function createInitialSkills(): Record<SkillId, SkillProgress> {
   };
 }
 
+function sanitizeOwnedEquipment(raw?: Partial<OwnedEquipment>): OwnedEquipment {
+  const starter = createStarterOwnedEquipment();
+  if (!raw || typeof raw !== 'object') {
+    return starter;
+  }
+  const mergeUnique = <T extends string>(base: readonly T[], extra: unknown): T[] => {
+    const set = new Set<T>(base);
+    if (Array.isArray(extra)) {
+      for (const item of extra) {
+        if (typeof item === 'string' && item.length > 0) {
+          set.add(item as T);
+        }
+      }
+    }
+    return Array.from(set);
+  };
+  return {
+    armors: mergeUnique(starter.armors, raw.armors),
+    amulets: mergeUnique(starter.amulets, raw.amulets),
+    capes: mergeUnique(starter.capes, raw.capes),
+    tools: mergeUnique(starter.tools, raw.tools),
+  };
+}
+
 /**
- * Creates a fresh OSRS Level 3 Skiller `PlayerState` with all 5 skills at Level 1 (0 XP).
+ * Creates a fresh OSRS Level 3 Skiller `PlayerState` with all 5 skills at Level 1 (0 XP),
+ * unarmored starter clothing, 0 GP, and basic gathering tools only.
  */
 export function createInitialPlayerState(
   loadout?: Partial<CharacterLoadout>,
@@ -98,6 +131,9 @@ export function createInitialPlayerState(
     },
     skills: createInitialSkills(),
     inventory: {},
+    coins: 0,
+    ownedEquipment: createStarterOwnedEquipment(),
+    economyVersion: CURRENT_ECONOMY_VERSION,
     position: {
       x: 0,
       y: 0,
@@ -118,6 +154,7 @@ export function createInitialPlayerState(
  * - `combatLevel` is ALWAYS strictly `3`
  * - All 5 skills exist with `level === levelForXp(xp)`
  * - Every inventory stack has `noted: true` and valid non-negative timers/quantities
+ * - `coins` is non-negative safe integer and `ownedEquipment` always includes starter tools
  */
 export function sanitizePlayerState(state: PlayerState, now = Date.now()): PlayerState {
   const skills = createInitialSkills();
@@ -153,6 +190,11 @@ export function sanitizePlayerState(state: PlayerState, now = Date.now()): Playe
     }
   }
 
+  const safeCoins =
+    typeof state.coins === 'number' && Number.isFinite(state.coins)
+      ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(state.coins)))
+      : 0;
+
   return {
     id: state.id || 'local-player',
     combatLevel: COMBAT_LEVEL,
@@ -162,6 +204,9 @@ export function sanitizePlayerState(state: PlayerState, now = Date.now()): Playe
     },
     skills,
     inventory,
+    coins: safeCoins,
+    ownedEquipment: sanitizeOwnedEquipment(state.ownedEquipment),
+    economyVersion: state.economyVersion ?? CURRENT_ECONOMY_VERSION,
     position: {
       x: Number.isFinite(state.position?.x) ? state.position.x : 0,
       y: Number.isFinite(state.position?.y) ? state.position.y : 0,
@@ -177,6 +222,7 @@ export function sanitizePlayerState(state: PlayerState, now = Date.now()): Playe
         }
       : { type: 'idle', startedAt: now, elapsedSkillMs: 0 },
     updatedAt: state.updatedAt || now,
+    progressionBudgetMs: state.progressionBudgetMs,
   };
 }
 
@@ -215,6 +261,11 @@ export class GameEngine {
 
   public getState(): PlayerState {
     return this.player;
+  }
+
+  public replaceState(nextState: PlayerState): void {
+    this.player = sanitizePlayerState(nextState);
+    this.accumulatedAttemptMs = 0;
   }
 
   public getFires(): WorldFire[] {
@@ -341,6 +392,17 @@ export class GameEngine {
       ];
     }
 
+    if (node.kind === 'merchant_npc') {
+      return [
+        {
+          type: 'game_message',
+          text: node.examineText || 'Gideon — Mercador de Oakbridge.',
+          category: 'info',
+          timestamp: now,
+        },
+      ];
+    }
+
     if (node.kind === 'radio_booth') {
       return [
         {
@@ -455,11 +517,26 @@ export class GameEngine {
   }
 
   /**
-   * Starts Firemaking using Tinderbox + 1 `yew_logs` from inventory.
-   * Fails with an OSRS game message if `yew_logs` quantity < 1.
+   * Starts Firemaking using Tinderbox + 1 eligible log from inventory.
    */
-  public startFiremaking(now = Date.now()): EngineEvent[] {
-    if (getItemQuantity(this.player.inventory, FIREMAKING_RECIPE.consumes) < 1) {
+  public startFiremaking(now = Date.now(), preferredLog?: LogItemId): EngineEvent[] {
+    const fmLevel = this.player.skills.firemaking.level;
+    if (preferredLog) {
+      const req = FIREMAKING_RECIPES[preferredLog].requiredLevel;
+      if (fmLevel < req) {
+        return [
+          {
+            type: 'game_message',
+            text: `You need level ${req} Firemaking to burn ${preferredLog.replace(/_/g, ' ')}.`,
+            category: 'warning',
+            timestamp: now,
+          },
+        ];
+      }
+    }
+
+    const logId = getBurnableLog(this.player.inventory, preferredLog, fmLevel);
+    if (!logId) {
       return [
         {
           type: 'game_message',
@@ -470,12 +547,13 @@ export class GameEngine {
       ];
     }
 
+    const recipe = FIREMAKING_RECIPES[logId];
     this.walkTarget = null;
     this.soundAccumulatorMs = 0;
     this.player.loadout.heldTool = 'tinderbox';
     this.player.activeAction = {
       type: 'firemaking',
-      targetItem: 'yew_logs',
+      targetItem: logId,
       startedAt: now,
       elapsedSkillMs: 0,
     };
@@ -490,7 +568,7 @@ export class GameEngine {
       },
       {
         type: 'game_message',
-        text: FIREMAKING_RECIPE.startMessage,
+        text: recipe.startMessage,
         category: 'skill',
         timestamp: now,
       },
@@ -498,17 +576,33 @@ export class GameEngine {
   }
 
   /**
-   * Starts Cooking caught raw fish (`raw_lobster` or `raw_swordfish`) on an active
-   * `WorldFire` (`campfire`) or `cooking_range`.
-   * STRICT RULE: fails with a clear OSRS game message if the player has no caught
-   * raw fish or if there is no active fire / cooking range.
+   * Starts Cooking caught raw fish on an active `WorldFire` (`campfire`) or `cooking_range`.
    */
   public startCooking(
     targetNodeOrFireId?: string,
     preferredFish?: CookableFishId,
     now = Date.now(),
   ): EngineEvent[] {
-    const rawFish = getCookableRawFish(this.player.inventory, preferredFish);
+    const cookingLevel = this.player.skills.cooking.level;
+    if (preferredFish) {
+      const req = COOKING_RECIPES[preferredFish].requiredLevel;
+      if (cookingLevel < req) {
+        return [
+          {
+            type: 'game_message',
+            text: `You need level ${req} Cooking to cook ${preferredFish.replace(/_/g, ' ')}.`,
+            category: 'warning',
+            timestamp: now,
+          },
+        ];
+      }
+    }
+
+    const rawFish = getCookableRawFish(
+      this.player.inventory,
+      preferredFish,
+      cookingLevel,
+    );
     if (!rawFish) {
       return [
         {
@@ -556,10 +650,7 @@ export class GameEngine {
       },
       {
         type: 'game_message',
-        text:
-          rawFish === 'raw_lobster'
-            ? 'You begin cooking your raw lobster...'
-            : 'You begin cooking your raw swordfish...',
+        text: COOKING_RECIPES[rawFish].startMessage,
         category: 'skill',
         timestamp: now,
       },
@@ -645,7 +736,43 @@ export class GameEngine {
 
     if (isGatherNodeKind(node.kind)) {
       const recipe = GATHER_RECIPES[node.kind];
-      const tool = resolveToolForSkill(recipe.skill, this.player.loadout, node.kind);
+      const currentLevel = this.player.skills[recipe.skill].level;
+      if (currentLevel < recipe.requiredLevel) {
+        this.walkTarget = null;
+        this.stopAction(now);
+        return [
+          {
+            type: 'game_message',
+            text: `Você precisa de Nível ${recipe.requiredLevel} em ${SKILL_DISPLAY_NAMES[recipe.skill]} para coletar ${node.label}.`,
+            category: 'warning',
+            timestamp: now,
+          },
+        ];
+      }
+
+      if (
+        recipe.requiredTool &&
+        !this.player.ownedEquipment.tools.includes(recipe.requiredTool)
+      ) {
+        this.walkTarget = null;
+        this.stopAction(now);
+        const toolName = recipe.requiredToolLabel ?? recipe.requiredTool;
+        return [
+          {
+            type: 'game_message',
+            text: `Você precisa de ${toolName}. Compre com Gideon, o Mercador de Oakbridge!`,
+            category: 'warning',
+            timestamp: now,
+          },
+        ];
+      }
+
+      const tool = resolveToolForSkill(
+        recipe.skill,
+        this.player.loadout,
+        node.kind,
+        this.player.ownedEquipment,
+      );
       this.walkTarget = null;
       this.soundAccumulatorMs = 0;
       this.accumulatedAttemptMs = 0;
@@ -850,7 +977,12 @@ export class GameEngine {
       events.push({
         type: 'skill_sound_tick',
         skill,
-        tool: resolveToolForSkill(skill, this.player.loadout, targetNode?.kind),
+        tool: resolveToolForSkill(
+          skill,
+          this.player.loadout,
+          targetNode?.kind,
+          this.player.ownedEquipment,
+        ),
         nodeKind: targetNode?.kind,
         timestamp: now,
       });
@@ -865,7 +997,13 @@ export class GameEngine {
       }
 
       const currentLevel = this.player.skills[skill].level;
-      const tickDurationMs = getSkillTickDurationMs(skill, currentLevel);
+      const activeTool = resolveToolForSkill(
+        skill,
+        this.player.loadout,
+        targetNode?.kind,
+        this.player.ownedEquipment,
+      );
+      const tickDurationMs = getSkillTickDurationMs(skill, currentLevel, activeTool);
 
       if (this.player.activeAction.elapsedSkillMs < tickDurationMs) {
         break;
@@ -920,17 +1058,19 @@ export class GameEngine {
     const recipe = GATHER_RECIPES[node.kind];
     this.accumulatedAttemptMs += unitAcquisitionMs;
     const currentLevel = this.player.skills[skill].level;
-    const successChance = getGatherSuccessChance(
+    const activeTool = resolveToolForSkill(
+      skill,
+      this.player.loadout,
       node.kind,
-      currentLevel,
-      this.player.loadout.heldTool,
+      this.player.ownedEquipment,
     );
+    const successChance = getGatherSuccessChance(node.kind, currentLevel, activeTool);
 
     if (this.rng() >= successChance) {
       events.push({
         type: 'skill_sound_tick',
         skill,
-        tool: resolveToolForSkill(skill, this.player.loadout, node.kind),
+        tool: activeTool,
         nodeKind: node.kind,
         timestamp: now,
       });
@@ -970,12 +1110,26 @@ export class GameEngine {
   }
 
   private completeFiremakingCycle(now: number, events: EngineEvent[]): boolean {
-    const consumed = consumeNotedItem(
-      this.player.inventory,
-      FIREMAKING_RECIPE.consumes,
-      1,
-    );
+    const fmLevel = this.player.skills.firemaking.level;
+    const preferredLog =
+      this.player.activeAction.targetItem &&
+      isLogItemId(this.player.activeAction.targetItem)
+        ? this.player.activeAction.targetItem
+        : undefined;
+    const logId = getBurnableLog(this.player.inventory, preferredLog, fmLevel);
+    if (!logId) {
+      this.stopAction(now);
+      events.push({
+        type: 'game_message',
+        text: FIREMAKING_RECIPE.missingLogsMessage,
+        category: 'warning',
+        timestamp: now,
+      });
+      return false;
+    }
 
+    const recipe = FIREMAKING_RECIPES[logId];
+    const consumed = consumeNotedItem(this.player.inventory, logId, 1);
     if (!consumed.ok) {
       this.stopAction(now);
       events.push({
@@ -989,7 +1143,7 @@ export class GameEngine {
 
     events.push({
       type: 'item_consumed',
-      itemId: FIREMAKING_RECIPE.consumes,
+      itemId: logId,
       quantityRemoved: 1,
       remainingQuantity: consumed.remaining,
       skill: 'firemaking',
@@ -1004,7 +1158,8 @@ export class GameEngine {
 
     let fire: WorldFire;
     if (nearbyFire) {
-      nearbyFire.expiresAt = now + FIREMAKING_RECIPE.fireDurationMs;
+      nearbyFire.expiresAt = now + recipe.fireDurationMs;
+      nearbyFire.logType = logId;
       fire = nearbyFire;
     } else {
       this.fireCounter += 1;
@@ -1014,7 +1169,8 @@ export class GameEngine {
         z: this.player.position.z,
         litBy: this.player.loadout.username || this.player.id,
         createdAt: now,
-        expiresAt: now + FIREMAKING_RECIPE.fireDurationMs,
+        expiresAt: now + recipe.fireDurationMs,
+        logType: logId,
       };
       this.fires.push(fire);
     }
@@ -1025,16 +1181,22 @@ export class GameEngine {
       timestamp: now,
     });
 
-    this.grantXp('firemaking', FIREMAKING_RECIPE.xp, now, events);
+    this.grantXp('firemaking', recipe.xp, now, events);
 
     events.push({
       type: 'game_message',
-      text: FIREMAKING_RECIPE.litMessage,
+      text: recipe.litMessage,
       category: 'skill',
       timestamp: now,
     });
 
-    if (getItemQuantity(this.player.inventory, FIREMAKING_RECIPE.consumes) >= 1) {
+    const nextLog = getBurnableLog(
+      this.player.inventory,
+      preferredLog,
+      this.player.skills.firemaking.level,
+    );
+    if (nextLog) {
+      this.player.activeAction.targetItem = nextLog;
       return true;
     }
 
@@ -1062,13 +1224,19 @@ export class GameEngine {
       return false;
     }
 
+    const cookingLevel = this.player.skills.cooking.level;
+    const rawItemCandidate = this.player.activeAction.targetItem;
     const preferred =
-      this.player.activeAction.targetItem === 'raw_lobster' ||
-      this.player.activeAction.targetItem === 'raw_swordfish'
-        ? this.player.activeAction.targetItem
+      rawItemCandidate === 'raw_shrimps' ||
+      rawItemCandidate === 'raw_trout' ||
+      rawItemCandidate === 'raw_lobster' ||
+      rawItemCandidate === 'raw_swordfish' ||
+      rawItemCandidate === 'raw_shark' ||
+      rawItemCandidate === 'raw_anglerfish'
+        ? rawItemCandidate
         : undefined;
 
-    const rawFish = getCookableRawFish(this.player.inventory, preferred);
+    const rawFish = getCookableRawFish(this.player.inventory, preferred, cookingLevel);
     if (!rawFish) {
       this.stopAction(now);
       events.push({
@@ -1136,8 +1304,11 @@ export class GameEngine {
       timestamp: now,
     });
 
-    // Check if player still has another caught raw fish to keep cooking
-    const nextFish = getCookableRawFish(this.player.inventory, preferred);
+    const nextFish = getCookableRawFish(
+      this.player.inventory,
+      preferred,
+      this.player.skills.cooking.level,
+    );
     if (!nextFish) {
       this.stopAction(now);
       events.push({

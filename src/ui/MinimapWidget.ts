@@ -175,18 +175,53 @@ export class MinimapWidget {
       let color = '#e2e8f0';
       let radius = 2.6;
       switch (node.kind) {
+        case 'normal_tree':
+        case 'oak_tree':
+        case 'willow_tree':
         case 'yew_tree':
-          color = '#22c55e';
+        case 'magic_tree':
+        case 'redwood_tree':
+          color =
+            node.kind === 'magic_tree'
+              ? '#38bdf8'
+              : node.kind === 'redwood_tree'
+                ? '#dc2626'
+                : '#22c55e';
           radius = 3.2;
           break;
+        case 'copper_rock':
+        case 'iron_rock':
+        case 'coal_rock':
+        case 'mithril_rock':
+        case 'adamantite_rock':
         case 'runite_rock':
-          color = '#22d3ee';
+        case 'rich_mineral_rock':
+          color =
+            node.kind === 'rich_mineral_rock'
+              ? '#facc15'
+              : node.kind === 'runite_rock'
+                ? '#22d3ee'
+                : node.kind === 'adamantite_rock'
+                  ? '#16a34a'
+                  : node.kind === 'mithril_rock'
+                    ? '#6366f1'
+                    : node.kind === 'copper_rock'
+                      ? '#d97706'
+                      : '#94a3b8';
           radius = 3.0;
           break;
+        case 'fishing_spot_net':
+        case 'fishing_spot_fly':
         case 'fishing_spot_cage':
         case 'fishing_spot_harpoon':
-          color = '#60a5fa';
+        case 'fishing_spot_shark':
+        case 'fishing_spot_angler':
+          color = node.kind === 'fishing_spot_angler' ? '#22d3ee' : '#60a5fa';
           radius = 2.8;
+          break;
+        case 'merchant_npc':
+          color = '#fbbf24';
+          radius = 4.2;
           break;
         case 'cooking_range':
         case 'campfire':

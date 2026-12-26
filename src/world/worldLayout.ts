@@ -105,6 +105,17 @@ export const BENCH_SEATS: readonly BenchSeatTransform[] = [
 ];
 
 export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
+  // Oakbridge Merchant Stall (Human NPC — buys noted goods & sells equipment)
+  {
+    id: 'merchant-gideon',
+    kind: 'merchant_npc',
+    label: 'Gideon (Merchant)',
+    position: { x: -6.2, y: 0, z: -6.8 },
+    infinite: true,
+    examineText:
+      'Gideon, the Oakbridge Merchant. Sell Noted resources for GP and buy tools, armour, amulets, and capes.',
+  },
+
   // Oakbridge Castle Kitchen Corner
   {
     id: 'oakbridge-cooking-range',
@@ -113,7 +124,7 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     position: { x: -13.5, y: 0, z: 9.8 },
     infinite: true,
     examineText:
-      'The Oakbridge Castle kitchen range. Ideal for cooking caught lobster and swordfish.',
+      'The Oakbridge Castle kitchen range. Ideal for cooking raw fish into fine meals.',
   },
 
   // Lofi Social Hangout Plaza — Benches & Town Radio Booth
@@ -151,115 +162,201 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
       'A medieval-lofi town radio booth broadcasting clock-synced classic medieval melodies.',
   },
 
-  // River Oak — Infinite Cage & Harpoon Fishing Spots (ripples & bubbles only)
+  // River Oak — Tiered Fishing Spots (ripples & bubbles only — zero fish animals!)
+  {
+    id: 'fishing-net-1',
+    kind: 'fishing_spot_net',
+    label: 'Net Fishing spot (Lv 1)',
+    position: { x: 14.9, y: -0.3, z: 5.5 },
+    infinite: true,
+    examineText: 'Gentle shore ripples ideal for small fishing net shrimps (Lv 1).',
+  },
+  {
+    id: 'fishing-fly-1',
+    kind: 'fishing_spot_fly',
+    label: 'Fly Fishing spot (Lv 20)',
+    position: { x: 15.1, y: -0.3, z: -4.2 },
+    infinite: true,
+    examineText: 'Silver river splashes for fly fishing rod trout (Lv 20).',
+  },
   {
     id: 'fishing-cage-1',
     kind: 'fishing_spot_cage',
-    label: 'Cage Fishing spot',
+    label: 'Cage Fishing spot (Lv 40)',
     position: { x: 17.3, y: -0.3, z: 8.8 },
     infinite: true,
-    examineText: 'Bubbling River Oak waters rich with raw lobster. Use a lobster pot.',
+    examineText:
+      'Bubbling River Oak water rich with raw lobster (Lv 40). Use a lobster pot.',
   },
   {
     id: 'fishing-cage-2',
     kind: 'fishing_spot_cage',
-    label: 'Cage Fishing spot',
+    label: 'Cage Fishing spot (Lv 40)',
     position: { x: 17.3, y: -0.3, z: 11.4 },
     infinite: true,
-    examineText: 'Rippling currents teeming with infinite raw lobster.',
+    examineText: 'Rippling currents teeming with raw lobster (Lv 40).',
   },
   {
     id: 'fishing-harpoon-1',
     kind: 'fishing_spot_harpoon',
-    label: 'Harpoon Fishing spot',
+    label: 'Harpoon Fishing spot (Lv 50)',
     position: { x: 16.5, y: -0.3, z: 14.3 },
     infinite: true,
-    examineText: 'Deep River Oak currents where raw swordfish can be harpooned.',
+    examineText: 'Foamy River Oak current where swordfish can be harpooned (Lv 50).',
   },
   {
-    id: 'fishing-harpoon-2',
-    kind: 'fishing_spot_harpoon',
-    label: 'Harpoon Fishing spot',
+    id: 'fishing-shark-1',
+    kind: 'fishing_spot_shark',
+    label: 'Deep Vortex spot (Lv 76)',
     position: { x: 14.6, y: -0.3, z: -7.5 },
     infinite: true,
     examineText:
-      'Swirling river water north of the wooden bridge. Ideal for harpooning.',
+      'A deep blue vortex teeming with raw shark (Lv 76). Requires a harpoon.',
+  },
+  {
+    id: 'fishing-angler-1',
+    kind: 'fishing_spot_angler',
+    label: 'Koprulu Current spot (Lv 82)',
+    position: { x: 19.6, y: -0.3, z: -11.5 },
+    infinite: true,
+    examineText:
+      'Bioluminescent cyan-gold river glow home to raw anglerfish (Lv 82). Requires a harpoon.',
   },
 
-  // Ancient Yew Grove — Infinite Yew Trees
+  // Woodcutting Grove — All 6 Tiered Tree Kinds
+  {
+    id: 'normal-tree-1',
+    kind: 'normal_tree',
+    label: 'Tree (Lv 1)',
+    position: { x: -7.6, y: 0, z: 11.8 },
+    infinite: true,
+    examineText: 'A young green timber tree. Good for starting Woodcutting (Lv 1).',
+  },
+  {
+    id: 'oak-tree-1',
+    kind: 'oak_tree',
+    label: 'Oak tree (Lv 15)',
+    position: { x: -9.8, y: 0, z: 16.2 },
+    infinite: true,
+    examineText: 'A sturdy wide-trunk oak tree (Lv 15 Woodcutting).',
+  },
+  {
+    id: 'willow-tree-1',
+    kind: 'willow_tree',
+    label: 'Willow tree (Lv 30)',
+    position: { x: 10.2, y: 0, z: 14.4 },
+    infinite: true,
+    examineText: 'A graceful weeping willow by the riverbank (Lv 30 Woodcutting).',
+  },
   {
     id: 'yew-tree-1',
     kind: 'yew_tree',
-    label: 'Yew tree',
+    label: 'Yew tree (Lv 60)',
     position: { x: -3.2, y: 0, z: 17.2 },
     infinite: true,
-    examineText: 'An ancient gnarled Yew tree with endlessly replenishing timber.',
+    examineText: 'An ancient gnarled Yew tree (Lv 60 Woodcutting).',
   },
   {
     id: 'yew-tree-2',
     kind: 'yew_tree',
-    label: 'Yew tree',
+    label: 'Yew tree (Lv 60)',
     position: { x: 4.2, y: 0, z: 19.4 },
     infinite: true,
-    examineText: 'A towering Oakbridge Yew tree swaying gently in the breeze.',
+    examineText: 'A towering Oakbridge Yew tree swaying gently in the breeze (Lv 60).',
   },
   {
-    id: 'yew-tree-3',
-    kind: 'yew_tree',
-    label: 'Yew tree',
+    id: 'magic-tree-1',
+    kind: 'magic_tree',
+    label: 'Magic tree (Lv 75)',
     position: { x: 9.2, y: 0, z: 22.8 },
     infinite: true,
-    examineText: 'An old-growth Yew tree near the southern riverbank.',
+    examineText:
+      'An arcane shimmering indigo tree humming with energy (Lv 75 Woodcutting).',
   },
   {
-    id: 'yew-tree-4',
-    kind: 'yew_tree',
-    label: 'Yew tree',
+    id: 'magic-tree-2',
+    kind: 'magic_tree',
+    label: 'Magic tree (Lv 75)',
     position: { x: 26.2, y: 0, z: 9.0 },
     infinite: true,
-    examineText: 'A venerable Yew tree on the eastern bank of the River Oak.',
+    examineText: 'A luminous Magic tree on the eastern bank of River Oak (Lv 75).',
   },
   {
-    id: 'yew-tree-5',
-    kind: 'yew_tree',
-    label: 'Yew tree',
+    id: 'redwood-tree-1',
+    kind: 'redwood_tree',
+    label: 'Redwood tree (Lv 90)',
     position: { x: 26.8, y: 0, z: -7.5 },
     infinite: true,
-    examineText: 'A twisted Yew tree overlooking the eastern meadow.',
+    examineText:
+      'A colossal crimson Koprulu ancient redwood with golden crown (Lv 90 Woodcutting).',
   },
 
-  // Runite Mining Outcrop — Infinite Runite Rocks
+  // Mining Outcrop — All 7 Tiered Ore & SC2 Mineral Crystal Kinds
+  {
+    id: 'copper-rock-1',
+    kind: 'copper_rock',
+    label: 'Copper rocks (Lv 1)',
+    position: { x: -4.2, y: 0, z: -13.2 },
+    infinite: true,
+    examineText: 'Warm orange copper veins ready for starter Mining (Lv 1).',
+  },
+  {
+    id: 'iron-rock-1',
+    kind: 'iron_rock',
+    label: 'Iron rocks (Lv 15)',
+    position: { x: -1.4, y: 0, z: -16.2 },
+    infinite: true,
+    examineText: 'A rust-red iron boulder (Lv 15 Mining).',
+  },
+  {
+    id: 'coal-rock-1',
+    kind: 'coal_rock',
+    label: 'Coal rocks (Lv 30)',
+    position: { x: -5.8, y: 0, z: -19.5 },
+    infinite: true,
+    examineText: 'Dense matte-black fuel ore (Lv 30 Mining).',
+  },
+  {
+    id: 'mithril-rock-1',
+    kind: 'mithril_rock',
+    label: 'Mithril rocks (Lv 55)',
+    position: { x: -1.2, y: 0, z: -22.2 },
+    infinite: true,
+    examineText: 'Deep indigo mithril crystal veins (Lv 55 Mining).',
+  },
+  {
+    id: 'adamantite-rock-1',
+    kind: 'adamantite_rock',
+    label: 'Adamantite rocks (Lv 70)',
+    position: { x: 9.8, y: 0, z: -16.4 },
+    infinite: true,
+    examineText: 'Emerald-green adamantite ore veins (Lv 70 Mining).',
+  },
   {
     id: 'runite-rock-1',
     kind: 'runite_rock',
-    label: 'Runite rocks',
+    label: 'Runite rocks (Lv 85)',
     position: { x: 3.2, y: 0, z: -18.2 },
     infinite: true,
-    examineText: 'A rich craggy outcrop gleaming with infinite cyan Runite ore.',
+    examineText: 'Luminous cyan Blue Mineral crystal veins (Lv 85 Mining).',
   },
   {
-    id: 'runite-rock-2',
-    kind: 'runite_rock',
-    label: 'Runite rocks',
+    id: 'rich-mineral-1',
+    kind: 'rich_mineral_rock',
+    label: 'Rich Gold Mineral (Lv 92)',
     position: { x: 7.4, y: 0, z: -20.6 },
     infinite: true,
-    examineText: 'Dense volcanic rock laced with luminous Runite ore veins.',
+    examineText:
+      'Radiant golden Koprulu mineral crystal spires — highest yield ore (Lv 92 Mining).',
   },
   {
-    id: 'runite-rock-3',
-    kind: 'runite_rock',
-    label: 'Runite rocks',
-    position: { x: 9.8, y: 0, z: -16.4 },
-    infinite: true,
-    examineText: 'Pristine Runite ore veins ready to be mined.',
-  },
-  {
-    id: 'runite-rock-4',
-    kind: 'runite_rock',
-    label: 'Runite rocks',
+    id: 'rich-mineral-2',
+    kind: 'rich_mineral_rock',
+    label: 'Rich Gold Mineral (Lv 92)',
     position: { x: 26.5, y: 0, z: -17.2 },
     infinite: true,
-    examineText: 'An eastern Runite outcrop across the River Oak.',
+    examineText:
+      'An eastern Rich Gold Mineral cluster across River Oak (Lv 92 Mining).',
   },
 
   // StarCraft II Koprulu Landmarks (scenic examine nodes)
@@ -279,7 +376,7 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     position: { x: 10.8, y: 0, z: -24.2 },
     infinite: true,
     examineText:
-      'A bubbling emerald Vespene vent drifting up from the basalt fissures north of the mineral field.',
+      'A bubbling emerald Vespene vent drifting up from basalt fissures north of the mineral field.',
   },
   {
     id: 'terran-bunker-outpost',
@@ -324,6 +421,8 @@ export const STATIC_BOX_OBSTACLES: readonly BoxObstacle[] = [
 ];
 
 export const STATIC_CIRCLE_OBSTACLES: readonly CircleObstacle[] = [
+  // Merchant Gideon Stall
+  { id: 'merchant-gideon', x: -6.2, z: -6.8, radius: 1.45 },
   // Castle Twin Front Towers
   { id: 'castle-tower-north', x: -17.6, z: -7.5, radius: 2.7 },
   { id: 'castle-tower-south', x: -17.6, z: 7.5, radius: 2.7 },
@@ -331,17 +430,24 @@ export const STATIC_CIRCLE_OBSTACLES: readonly CircleObstacle[] = [
   { id: 'courtyard-fountain', x: -10.5, z: 0, radius: 2.1 },
   // Cooking Range hearth
   { id: 'cooking-range-body', x: -13.5, z: 9.8, radius: 1.15 },
-  // Yew Tree trunks
+  // Tiered Tree trunks
+  { id: 'normal-trunk-1', x: -7.6, z: 11.8, radius: 0.9 },
+  { id: 'oak-trunk-1', x: -9.8, z: 16.2, radius: 1.05 },
+  { id: 'willow-trunk-1', x: 10.2, z: 14.4, radius: 1.0 },
   { id: 'yew-trunk-1', x: -3.2, z: 17.2, radius: 1.1 },
   { id: 'yew-trunk-2', x: 4.2, z: 19.4, radius: 1.1 },
-  { id: 'yew-trunk-3', x: 9.2, z: 22.8, radius: 1.1 },
-  { id: 'yew-trunk-4', x: 26.2, z: 9.0, radius: 1.1 },
-  { id: 'yew-trunk-5', x: 26.8, z: -7.5, radius: 1.1 },
-  // Runite / Mineral Crystal formations
+  { id: 'magic-trunk-1', x: 9.2, z: 22.8, radius: 1.15 },
+  { id: 'magic-trunk-2', x: 26.2, z: 9.0, radius: 1.15 },
+  { id: 'redwood-trunk-1', x: 26.8, z: -7.5, radius: 1.35 },
+  // Tiered Mining rocks / Mineral Crystal formations
+  { id: 'copper-body-1', x: -4.2, z: -13.2, radius: 1.1 },
+  { id: 'iron-body-1', x: -1.4, z: -16.2, radius: 1.1 },
+  { id: 'coal-body-1', x: -5.8, z: -19.5, radius: 1.15 },
+  { id: 'mithril-body-1', x: -1.2, z: -22.2, radius: 1.15 },
+  { id: 'adamantite-body-1', x: 9.8, z: -16.4, radius: 1.2 },
   { id: 'runite-body-1', x: 3.2, z: -18.2, radius: 1.3 },
-  { id: 'runite-body-2', x: 7.4, z: -20.6, radius: 1.3 },
-  { id: 'runite-body-3', x: 9.8, z: -16.4, radius: 1.3 },
-  { id: 'runite-body-4', x: 26.5, z: -17.2, radius: 1.3 },
+  { id: 'rich-mineral-body-1', x: 7.4, z: -20.6, radius: 1.3 },
+  { id: 'rich-mineral-body-2', x: 26.5, z: -17.2, radius: 1.3 },
   // StarCraft II Koprulu landmarks
   { id: 'protoss-pylon', x: 9.2, z: -8.8, radius: 1.1 },
   { id: 'vespene-geyser', x: 10.8, z: -24.2, radius: 1.5 },

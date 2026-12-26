@@ -1,9 +1,11 @@
-import type {
-  PlayerState,
-  ResourceItemId,
-  SkillId,
-  SkillProgress,
+import {
+  CURRENT_ECONOMY_VERSION,
+  type PlayerState,
+  type ResourceItemId,
+  type SkillId,
+  type SkillProgress,
 } from '../types/contracts';
+import { createStarterOwnedEquipment } from '../engine/shopCatalog';
 
 export const ALL_SKILLS: readonly SkillId[] = [
   'woodcutting',
@@ -14,12 +16,31 @@ export const ALL_SKILLS: readonly SkillId[] = [
 ] as const;
 
 export const ALL_RESOURCE_ITEMS: readonly ResourceItemId[] = [
+  'logs',
+  'oak_logs',
+  'willow_logs',
   'yew_logs',
+  'magic_logs',
+  'redwood_logs',
+  'copper_ore',
+  'iron_ore',
+  'coal_ore',
+  'mithril_ore',
+  'adamantite_ore',
   'runite_ore',
+  'rich_mineral_ore',
+  'raw_shrimps',
+  'raw_trout',
   'raw_lobster',
   'raw_swordfish',
+  'raw_shark',
+  'raw_anglerfish',
+  'shrimps',
+  'trout',
   'lobster',
   'swordfish',
+  'shark',
+  'anglerfish',
 ] as const;
 
 export function createInitialSkills(): Record<SkillId, SkillProgress> {
@@ -42,14 +63,19 @@ export function createDefaultPlayerState(
     combatLevel: 3,
     loadout: {
       username,
-      armorTrim: 'rune_g',
-      amulet: 'amulet_of_glory',
-      cape: 'woodcutting_cape',
-      heldTool: 'rune_axe',
+      armorTrim: 'none',
+      amulet: 'none',
+      cape: 'none',
+      heldTool: 'bronze_axe',
       skinColor: '#d9b18c',
+      bodyType: 'male',
+      hairColor: '#5c3317',
     },
     skills: createInitialSkills(),
     inventory: {},
+    coins: 0,
+    ownedEquipment: createStarterOwnedEquipment(),
+    economyVersion: CURRENT_ECONOMY_VERSION,
     position: {
       x: 0,
       y: 0,

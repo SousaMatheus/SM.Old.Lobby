@@ -1837,3 +1837,255 @@ body {
     display: none;
   }
 }
+
+/* =========================================================
+   GP Pill & Gideon Merchant Shop Modal
+   ========================================================= */
+.osrs-gp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(24, 18, 12, 0.82);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fde047;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.osrs-gp-pill:hover {
+  border-color: #facc15;
+  background: rgba(48, 34, 16, 0.92);
+}
+
+.osrs-gp-pill.is-large {
+  font-size: 13px;
+  padding: 5px 12px;
+  cursor: default;
+}
+
+.osrs-shop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 8, 6, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.osrs-shop-overlay[hidden] {
+  display: none;
+}
+
+.osrs-shop-panel {
+  width: min(760px, 100%);
+  max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(26, 21, 16, 0.96);
+  border: 2px solid #9f793e;
+  border-radius: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.75);
+  color: #f3e5c3;
+  overflow: hidden;
+}
+
+.osrs-shop-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background: linear-gradient(180deg, rgba(66, 52, 34, 0.9), rgba(34, 27, 20, 0.95));
+  border-bottom: 1px solid rgba(255, 152, 31, 0.28);
+}
+
+.osrs-shop-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.osrs-shop-title {
+  margin: 0;
+  font-size: 16px;
+  color: #ffbd4a;
+}
+
+.osrs-shop-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #cbbba0;
+}
+
+.osrs-shop-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 8px 16px;
+  background: rgba(18, 14, 10, 0.85);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.osrs-shop-tab {
+  cursor: pointer;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid #594832;
+  background: #2b231b;
+  color: #dfd0b6;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.osrs-shop-tab.is-active {
+  background: #8a5614;
+  border-color: #facc15;
+  color: #fff8e6;
+}
+
+.osrs-shop-status {
+  padding: 7px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(30, 58, 138, 0.35);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.osrs-shop-status[data-tone='success'] {
+  background: rgba(22, 101, 52, 0.45);
+  color: #bbf7d0;
+}
+
+.osrs-shop-status[data-tone='error'] {
+  background: rgba(153, 27, 27, 0.45);
+  color: #fecaca;
+}
+
+.osrs-shop-body {
+  padding: 12px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.osrs-shop-sell-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(250, 204, 21, 0.08);
+  border: 1px solid rgba(250, 204, 21, 0.3);
+  font-size: 12px;
+}
+
+.osrs-shop-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.osrs-shop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.osrs-shop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.osrs-shop-row.is-owned {
+  border-color: rgba(74, 222, 128, 0.32);
+}
+
+.osrs-shop-row.is-locked {
+  opacity: 0.72;
+}
+
+.osrs-shop-row-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.osrs-shop-item-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.osrs-shop-meta {
+  font-size: 11px;
+  color: #bfb095;
+  margin-top: 2px;
+}
+
+.osrs-shop-qty {
+  color: #fde047;
+  font-weight: 700;
+}
+
+.osrs-shop-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.osrs-shop-price {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde047;
+  white-space: nowrap;
+}
+
+.osrs-shop-price.is-unaffordable {
+  color: #f87171;
+}
+
+.osrs-shop-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.osrs-shop-badge.is-owned {
+  background: rgba(22, 101, 52, 0.65);
+  color: #86efac;
+}
+
+.osrs-shop-badge.is-lock {
+  background: rgba(124, 45, 18, 0.65);
+  color: #fdba74;
+}
+
+.osrs-shop-empty {
+  text-align: center;
+  padding: 28px 16px;
+  color: #cbbba0;
+  font-size: 13px;
+}
+
+.osrs-chip.is-locked {
+  opacity: 0.48;
+  cursor: not-allowed;
+}

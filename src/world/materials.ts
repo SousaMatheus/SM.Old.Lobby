@@ -53,6 +53,37 @@ export interface WorldMaterialPalette {
   flowerRed: THREE.MeshStandardMaterial;
   flowerYellow: THREE.MeshStandardMaterial;
   flowerBlue: THREE.MeshStandardMaterial;
+  // Tiered tree materials
+  normalBark: THREE.MeshStandardMaterial;
+  normalLeaves: THREE.MeshStandardMaterial;
+  oakBark: THREE.MeshStandardMaterial;
+  oakLeaves: THREE.MeshStandardMaterial;
+  willowBark: THREE.MeshStandardMaterial;
+  willowLeaves: THREE.MeshStandardMaterial;
+  magicBark: THREE.MeshStandardMaterial;
+  magicLeaves: THREE.MeshStandardMaterial;
+  magicSparkle: THREE.MeshStandardMaterial;
+  redwoodBark: THREE.MeshStandardMaterial;
+  redwoodLeaves: THREE.MeshStandardMaterial;
+  // Tiered mining rock vein materials
+  copperVein: THREE.MeshStandardMaterial;
+  ironVein: THREE.MeshStandardMaterial;
+  coalVein: THREE.MeshStandardMaterial;
+  mithrilVein: THREE.MeshStandardMaterial;
+  adamantiteVein: THREE.MeshStandardMaterial;
+  // Colored campfire flames
+  flameMagicOuter: THREE.MeshBasicMaterial;
+  flameMagicInner: THREE.MeshBasicMaterial;
+  flameRedwoodOuter: THREE.MeshBasicMaterial;
+  flameRedwoodInner: THREE.MeshBasicMaterial;
+  // Fishing spot tier accents
+  waterRippleSilver: THREE.MeshBasicMaterial;
+  waterRippleDeep: THREE.MeshBasicMaterial;
+  waterRippleAngler: THREE.MeshBasicMaterial;
+  // Merchant stall
+  merchantAwningCream: THREE.MeshStandardMaterial;
+  merchantAwningAmber: THREE.MeshStandardMaterial;
+  merchantTunic: THREE.MeshStandardMaterial;
 }
 
 export function createWorldMaterialPalette(): WorldMaterialPalette {
@@ -355,6 +386,155 @@ export function createWorldMaterialPalette(): WorldMaterialPalette {
     flowerBlue: new THREE.MeshStandardMaterial({
       color: 0x60a5fa,
       roughness: 0.72,
+      flatShading: true,
+    }),
+    normalBark: new THREE.MeshStandardMaterial({
+      color: 0x7a5130,
+      roughness: 0.92,
+      flatShading: true,
+    }),
+    normalLeaves: new THREE.MeshStandardMaterial({
+      color: 0x4ca645,
+      roughness: 0.84,
+      flatShading: true,
+    }),
+    oakBark: new THREE.MeshStandardMaterial({
+      color: 0x5c3d22,
+      roughness: 0.93,
+      flatShading: true,
+    }),
+    oakLeaves: new THREE.MeshStandardMaterial({
+      color: 0x3b7a2e,
+      roughness: 0.86,
+      flatShading: true,
+    }),
+    willowBark: new THREE.MeshStandardMaterial({
+      color: 0x555e49,
+      roughness: 0.9,
+      flatShading: true,
+    }),
+    willowLeaves: new THREE.MeshStandardMaterial({
+      color: 0x7da356,
+      roughness: 0.84,
+      flatShading: true,
+    }),
+    magicBark: new THREE.MeshStandardMaterial({
+      color: 0x312e81,
+      roughness: 0.65,
+      metalness: 0.25,
+      flatShading: true,
+    }),
+    magicLeaves: new THREE.MeshStandardMaterial({
+      color: 0x0e7490,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.35,
+      roughness: 0.55,
+      flatShading: true,
+    }),
+    magicSparkle: new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.4,
+      roughness: 0.15,
+      flatShading: true,
+    }),
+    redwoodBark: new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      roughness: 0.86,
+      flatShading: true,
+    }),
+    redwoodLeaves: new THREE.MeshStandardMaterial({
+      color: 0xb45309,
+      emissive: 0x7c2d12,
+      emissiveIntensity: 0.18,
+      roughness: 0.78,
+      flatShading: true,
+    }),
+    copperVein: new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      metalness: 0.65,
+      roughness: 0.36,
+      flatShading: true,
+    }),
+    ironVein: new THREE.MeshStandardMaterial({
+      color: 0x9a3412,
+      metalness: 0.55,
+      roughness: 0.48,
+      flatShading: true,
+    }),
+    coalVein: new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      metalness: 0.18,
+      roughness: 0.88,
+      flatShading: true,
+    }),
+    mithrilVein: new THREE.MeshStandardMaterial({
+      color: 0x4f46e5,
+      emissive: 0x1e1b4b,
+      emissiveIntensity: 0.35,
+      metalness: 0.65,
+      roughness: 0.3,
+      flatShading: true,
+    }),
+    adamantiteVein: new THREE.MeshStandardMaterial({
+      color: 0x16a34a,
+      emissive: 0x14532d,
+      emissiveIntensity: 0.3,
+      metalness: 0.6,
+      roughness: 0.34,
+      flatShading: true,
+    }),
+    flameMagicOuter: new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.9,
+    }),
+    flameMagicInner: new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.95,
+    }),
+    flameRedwoodOuter: new THREE.MeshBasicMaterial({
+      color: 0xdc2626,
+      transparent: true,
+      opacity: 0.9,
+    }),
+    flameRedwoodInner: new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.95,
+    }),
+    waterRippleSilver: new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+    }),
+    waterRippleDeep: new THREE.MeshBasicMaterial({
+      color: 0x1d4ed8,
+      transparent: true,
+      opacity: 0.7,
+      side: THREE.DoubleSide,
+    }),
+    waterRippleAngler: new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+    }),
+    merchantAwningCream: new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      roughness: 0.78,
+      flatShading: true,
+    }),
+    merchantAwningAmber: new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      roughness: 0.72,
+      flatShading: true,
+    }),
+    merchantTunic: new THREE.MeshStandardMaterial({
+      color: 0x1e3a8a,
+      roughness: 0.8,
       flatShading: true,
     }),
   };

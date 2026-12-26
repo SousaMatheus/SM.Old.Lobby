@@ -3,6 +3,7 @@ export {
   type AuthResult,
   type AuthUser,
   type CloudflareRepositoryOptions,
+  type ShopTransactionResult,
 } from './CloudflarePlayerRepository';
 export {
   PERSISTENCE_SCHEMA_VERSION,

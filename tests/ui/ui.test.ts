@@ -8,11 +8,18 @@ import {
   RADIO_STATIONS,
   computeClockSyncedPosition,
 } from '../../src/audio';
-import type { CharacterLoadout, PlayerState } from '../../src/types/contracts';
+import {
+  CURRENT_ECONOMY_VERSION,
+  type CharacterLoadout,
+  type OwnedEquipment,
+  type PlayerState,
+} from '../../src/types/contracts';
+import { createStarterOwnedEquipment } from '../../src/engine/shopCatalog';
 import {
   AuthModal,
   CharacterCreatorModal,
   GameHUD,
+  ShopModal,
   formatDuration,
   formatOSRSStackCount,
 } from '../../src/ui';
@@ -64,6 +71,9 @@ function createMockPlayerState(overrides?: Partial<PlayerState>): PlayerState {
         lastAcquiredAt: 1_700_003_665_000,
       },
     },
+    coins: 12_500,
+    ownedEquipment: createStarterOwnedEquipment(),
+    economyVersion: CURRENT_ECONOMY_VERSION,
     position: { x: 0, y: 0, z: 0, rotationY: 0 },
     activeAction: { type: 'idle', startedAt: 0, elapsedSkillMs: 0 },
     updatedAt: 1_700_000_872_000,
@@ -103,7 +113,7 @@ describe('OSRS Stack & Duration Formatting', () => {
 });
 
 describe('CharacterCreatorModal', () => {
-  it('renders Combat Level 3, updates loadout live, and confirms selection', () => {
+  it('renders Combat Level 3, updates owned loadout live, and confirms selection', () => {
     const onLoadoutChange = vi.fn();
     const onConfirm = vi.fn();
     const initial: CharacterLoadout = {
@@ -113,10 +123,17 @@ describe('CharacterCreatorModal', () => {
       cape: 'woodcutting_cape',
       heldTool: 'rune_axe',
     };
+    const ownedEquipment: OwnedEquipment = {
+      armors: ['none', 'rune', 'saradomin'],
+      amulets: ['none', 'amulet_of_glory', 'amulet_of_fury'],
+      capes: ['none', 'woodcutting_cape', 'fire_cape'],
+      tools: ['none', 'bronze_axe', 'rune_axe', 'dragon_axe'],
+    };
 
     const modal = new CharacterCreatorModal({
       container: document.body,
       initialLoadout: initial,
+      ownedEquipment,
       onLoadoutChange,
       onConfirm,
     });
@@ -125,13 +142,11 @@ describe('CharacterCreatorModal', () => {
     expect(modal.isOpen()).toBe(true);
     expect(document.body.textContent).toContain('Combat Level: 3');
 
-    // Change username
     const input = document.querySelector<HTMLInputElement>('[data-field="username"]');
     expect(input).not.toBeNull();
     input!.value = 'LumbySkiller';
     input!.dispatchEvent(new Event('input', { bubbles: true }));
 
-    // Select Saradomin armor, Amulet of Fury, Fire Cape, Dragon Axe
     document
       .querySelector<HTMLButtonElement>(
         '[data-field="armorTrim"][data-value="saradomin"]',
@@ -160,7 +175,6 @@ describe('CharacterCreatorModal', () => {
       heldTool: 'dragon_axe',
     });
 
-    // Confirm closes modal and emits final loadout
     document.querySelector<HTMLButtonElement>('[data-action="confirm"]')?.click();
     expect(modal.isOpen()).toBe(false);
     expect(onConfirm).toHaveBeenCalledWith({
@@ -174,6 +188,37 @@ describe('CharacterCreatorModal', () => {
     modal.destroy();
   });
 
+  it('disables unowned armors and locked Lv 99 skillcapes for starter players', () => {
+    const modal = new CharacterCreatorModal({
+      container: document.body,
+      initialLoadout: {
+        username: 'Starter',
+        armorTrim: 'none',
+        amulet: 'none',
+        cape: 'none',
+        heldTool: 'bronze_axe',
+      },
+      ownedEquipment: createStarterOwnedEquipment(),
+      onLoadoutChange: vi.fn(),
+      onConfirm: vi.fn(),
+    });
+    modal.open();
+
+    const sarBtn = document.querySelector<HTMLButtonElement>(
+      '[data-field="armorTrim"][data-value="saradomin"]',
+    );
+    const maxBtn = document.querySelector<HTMLButtonElement>(
+      '[data-field="cape"][data-value="max_cape"]',
+    );
+    expect(sarBtn?.disabled).toBe(true);
+    expect(sarBtn?.classList.contains('is-locked')).toBe(true);
+    expect(maxBtn?.disabled).toBe(true);
+
+    sarBtn?.click();
+    expect(modal.getLoadout().armorTrim).toBe('none');
+    modal.destroy();
+  });
+
   it('supports switching between Masculino and Feminino with custom hair color', () => {
     const onConfirm = vi.fn();
     const modal = new CharacterCreatorModal({
@@ -184,6 +229,12 @@ describe('CharacterCreatorModal', () => {
         amulet: 'amulet_of_fury',
         cape: 'mining_cape',
         heldTool: 'terran_cutter',
+      },
+      ownedEquipment: {
+        armors: ['none', 'terran_marine'],
+        amulets: ['none', 'amulet_of_fury'],
+        capes: ['none', 'mining_cape'],
+        tools: ['none', 'bronze_axe', 'terran_cutter'],
       },
       onLoadoutChange: vi.fn(),
       onConfirm,
@@ -211,6 +262,50 @@ describe('CharacterCreatorModal', () => {
         hairColor: '#eab308',
       }),
     );
+
+    modal.destroy();
+  });
+});
+
+describe('ShopModal (Gideon Merchant)', () => {
+  it('sells Noted stacks, triggers Vender Tudo, switches to Buy tab, and shows Lv 99 skillcape locks', async () => {
+    const onSellItem = vi.fn().mockResolvedValue(undefined);
+    const onSellAll = vi.fn().mockResolvedValue(undefined);
+    const onBuyItem = vi.fn().mockResolvedValue(undefined);
+    const onEquipItem = vi.fn();
+    const modal = new ShopModal({
+      container: document.body,
+      callbacks: { onSellItem, onSellAll, onBuyItem, onEquipItem },
+    });
+
+    const state = createMockPlayerState({ coins: 1_500 });
+    modal.open(state, 'sell');
+
+    expect(modal.isOpen()).toBe(true);
+    expect(document.body.textContent).toContain('1,500 GP');
+
+    document
+      .querySelector<HTMLButtonElement>('[data-sell-item="yew_logs"] [data-qty="10"]')
+      ?.click();
+    expect(onSellItem).toHaveBeenCalledWith('yew_logs', 10);
+
+    document.querySelector<HTMLButtonElement>('[data-action="sell-all"]')?.click();
+    expect(onSellAll).toHaveBeenCalledTimes(1);
+
+    document.querySelector<HTMLButtonElement>('[data-shop-tab="buy"]')?.click();
+    const buyIronAxe = document.querySelector<HTMLButtonElement>(
+      '[data-shop-item="iron_axe"] button',
+    );
+    expect(buyIronAxe?.disabled).toBe(false);
+    buyIronAxe?.click();
+    expect(onBuyItem).toHaveBeenCalledWith('iron_axe');
+
+    const wcCapeRow = document.querySelector('[data-shop-item="woodcutting_cape"]');
+    expect(wcCapeRow?.textContent).toContain('99');
+    expect(wcCapeRow?.querySelector<HTMLButtonElement>('button')?.disabled).toBe(true);
+
+    const domRow = document.querySelector('[data-shop-item="dominion_sovereign"]');
+    expect(domRow?.textContent).toContain('260,000,000');
 
     modal.destroy();
   });
@@ -308,6 +403,7 @@ describe('GameHUD Inventory Tooltip, Firemaking & Cooking Flows', () => {
     hud.setActiveTab('equipment');
     expect(document.body.textContent).toContain('Combat Level: 3');
     expect(document.body.textContent).toContain('Rune (g)');
+    expect(document.body.textContent).toContain('12,500 GP');
     document.querySelector<HTMLButtonElement>('[data-action="edit-gear"]')?.click();
     expect(callbacks.onOpenCharacterCreator).toHaveBeenCalledTimes(1);
 

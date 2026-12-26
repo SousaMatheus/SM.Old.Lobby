@@ -1,4 +1,5 @@
 import type {
+  CookedFishItemId,
   NotedItemStack,
   ResourceItemId,
   SkillId,
@@ -56,7 +57,7 @@ export type EngineEvent =
   | {
       type: 'fish_cooked';
       rawItemId: CookableFishId;
-      cookedItemId: 'lobster' | 'swordfish';
+      cookedItemId: CookedFishItemId;
       stack: NotedItemStack;
       timestamp: number;
     }

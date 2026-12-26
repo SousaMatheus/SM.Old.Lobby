@@ -23,6 +23,7 @@ import {
   WORLD_CREATURES,
 } from '../../src/world';
 import { GameEngine } from '../../src/engine/GameEngine';
+import { xpForLevel } from '../../src/engine/xpTable';
 
 const FORBIDDEN_ANIMALS = [
   'cow',
@@ -43,10 +44,26 @@ describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
   it('registers all required OSRS + Lofi Lobby + StarCraft II interactable node kinds', () => {
     const kinds = new Set(STATIC_WORLD_NODES.map((n) => n.kind));
 
+    expect(kinds.has('merchant_npc')).toBe(true);
+    expect(kinds.has('normal_tree')).toBe(true);
+    expect(kinds.has('oak_tree')).toBe(true);
+    expect(kinds.has('willow_tree')).toBe(true);
     expect(kinds.has('yew_tree')).toBe(true);
+    expect(kinds.has('magic_tree')).toBe(true);
+    expect(kinds.has('redwood_tree')).toBe(true);
+    expect(kinds.has('copper_rock')).toBe(true);
+    expect(kinds.has('iron_rock')).toBe(true);
+    expect(kinds.has('coal_rock')).toBe(true);
+    expect(kinds.has('mithril_rock')).toBe(true);
+    expect(kinds.has('adamantite_rock')).toBe(true);
     expect(kinds.has('runite_rock')).toBe(true);
+    expect(kinds.has('rich_mineral_rock')).toBe(true);
+    expect(kinds.has('fishing_spot_net')).toBe(true);
+    expect(kinds.has('fishing_spot_fly')).toBe(true);
     expect(kinds.has('fishing_spot_cage')).toBe(true);
     expect(kinds.has('fishing_spot_harpoon')).toBe(true);
+    expect(kinds.has('fishing_spot_shark')).toBe(true);
+    expect(kinds.has('fishing_spot_angler')).toBe(true);
     expect(kinds.has('cooking_range')).toBe(true);
     expect(kinds.has('bench')).toBe(true);
     expect(kinds.has('radio_booth')).toBe(true);
@@ -54,6 +71,7 @@ describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
     expect(kinds.has('scenic_landmark')).toBe(true);
 
     const ids = new Set(STATIC_WORLD_NODES.map((n) => n.id));
+    expect(ids.has('merchant-gideon')).toBe(true);
     expect(ids.has('protoss-pylon')).toBe(true);
     expect(ids.has('vespene-geyser')).toBe(true);
     expect(ids.has('terran-bunker-outpost')).toBe(true);
@@ -62,15 +80,30 @@ describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
 
   it('marks every gathering and skilling station node as infinite: true', () => {
     const skillNodeKinds = new Set([
+      'normal_tree',
+      'oak_tree',
+      'willow_tree',
       'yew_tree',
+      'magic_tree',
+      'redwood_tree',
+      'copper_rock',
+      'iron_rock',
+      'coal_rock',
+      'mithril_rock',
+      'adamantite_rock',
       'runite_rock',
+      'rich_mineral_rock',
+      'fishing_spot_net',
+      'fishing_spot_fly',
       'fishing_spot_cage',
       'fishing_spot_harpoon',
+      'fishing_spot_shark',
+      'fishing_spot_angler',
       'cooking_range',
     ]);
     const skillNodes = STATIC_WORLD_NODES.filter((n) => skillNodeKinds.has(n.kind));
 
-    expect(skillNodes.length).toBeGreaterThanOrEqual(10);
+    expect(skillNodes.length).toBeGreaterThanOrEqual(20);
     for (const node of skillNodes) {
       expect(node.infinite, `Expected ${node.id} to be infinite`).toBe(true);
     }
@@ -205,12 +238,29 @@ describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
     disposeMaterialPalette(palette);
   });
 
-  it('shares campfire geometries across fires instead of allocating per ignition', () => {
+  it('shares campfire geometries across fires (incl. colored magic/redwood flames) instead of allocating per ignition', () => {
     const palette = createWorldMaterialPalette();
     const manager = new CampfireManager(palette);
     manager.syncFires([
-      { id: 'a', x: 0, z: 0, litBy: 'x', createdAt: 0, expiresAt: 1 },
-      { id: 'b', x: 2, z: 0, litBy: 'x', createdAt: 0, expiresAt: 1 },
+      { id: 'a', x: 0, z: 0, litBy: 'x', createdAt: 0, expiresAt: 1, logType: 'logs' },
+      {
+        id: 'b',
+        x: 2,
+        z: 0,
+        litBy: 'x',
+        createdAt: 0,
+        expiresAt: 1,
+        logType: 'magic_logs',
+      },
+      {
+        id: 'c',
+        x: 4,
+        z: 0,
+        litBy: 'x',
+        createdAt: 0,
+        expiresAt: 1,
+        logType: 'redwood_logs',
+      },
     ]);
     const geometries = new Set<THREE.BufferGeometry>();
     manager.firesGroup.traverse((obj) => {
@@ -330,6 +380,11 @@ describe('Procedural 3D Environment & Cindermaw Dragon Rig', () => {
     const state = engine.getState();
     state.position.x = startX;
     state.position.z = startZ;
+    state.skills.woodcutting = {
+      skill: 'woodcutting',
+      level: 60,
+      xp: xpForLevel(60),
+    };
 
     engine.interactWithNode(yewTree!.id, 1000);
     expect(engine.getState().activeAction.type).toBe('walking');

@@ -1,18 +1,20 @@
-import type {
-  AmuletId,
-  ArmorTrim,
-  CharacterBodyType,
-  CharacterLoadout,
-  NotedItemStack,
-  PlayerActiveAction,
-  PlayerActionType,
-  PlayerPosition,
-  PlayerState,
-  ResourceItemId,
-  SkillId,
-  SkillProgress,
-  SkillcapeId,
-  ToolId,
+import {
+  CURRENT_ECONOMY_VERSION,
+  type AmuletId,
+  type ArmorTrim,
+  type CharacterBodyType,
+  type CharacterLoadout,
+  type NotedItemStack,
+  type OwnedEquipment,
+  type PlayerActiveAction,
+  type PlayerActionType,
+  type PlayerPosition,
+  type PlayerState,
+  type ResourceItemId,
+  type SkillId,
+  type SkillProgress,
+  type SkillcapeId,
+  type ToolId,
 } from '../src/types/contracts';
 import {
   ALL_SKILLS,
@@ -20,40 +22,49 @@ import {
   MAX_SKILL_XP,
   levelForXp,
 } from '../src/engine/xpTable';
+import {
+  RESOURCE_SELL_PRICES,
+  createStarterOwnedEquipment,
+  getShopItemById,
+  isEquipmentOwned,
+  meetsEquipmentRequirements,
+} from '../src/engine/shopCatalog';
 
 const VALID_BODY_TYPES: ReadonlySet<string> = new Set<CharacterBodyType>([
   'male',
   'female',
 ]);
 
-const VALID_ITEM_IDS: ReadonlySet<string> = new Set<ResourceItemId>([
-  'yew_logs',
-  'runite_ore',
-  'raw_lobster',
-  'raw_swordfish',
-  'lobster',
-  'swordfish',
-]);
+const VALID_ITEM_IDS: ReadonlySet<string> = new Set<ResourceItemId>(
+  Object.keys(RESOURCE_SELL_PRICES) as ResourceItemId[],
+);
 
 const VALID_SKILL_IDS: ReadonlySet<string> = new Set<SkillId>(ALL_SKILLS);
 
 const VALID_ARMOR_TRIMS: ReadonlySet<string> = new Set<ArmorTrim>([
+  'none',
+  'bronze',
+  'iron',
+  'steel',
+  'mithril',
+  'adamant',
   'rune',
-  'dragon',
   'rune_t',
   'rune_g',
-  'saradomin',
-  'zamorak',
   'guthix',
+  'zamorak',
+  'saradomin',
+  'dragon',
   'terran_marine',
+  'dominion_sovereign',
 ]);
 
 const VALID_AMULETS: ReadonlySet<string> = new Set<AmuletId>([
   'none',
-  'amulet_of_glory',
-  'amulet_of_fury',
   'amulet_of_power',
   'amulet_of_strength',
+  'amulet_of_glory',
+  'amulet_of_fury',
   'amulet_of_torture',
 ]);
 
@@ -64,19 +75,32 @@ const VALID_CAPES: ReadonlySet<string> = new Set<SkillcapeId>([
   'cooking_cape',
   'firemaking_cape',
   'mining_cape',
-  'fire_cape',
   'obsidian_cape',
+  'fire_cape',
+  'max_cape',
 ]);
 
 const VALID_TOOLS: ReadonlySet<string> = new Set<ToolId>([
   'none',
+  'bronze_axe',
+  'iron_axe',
+  'steel_axe',
+  'mithril_axe',
+  'adamant_axe',
   'rune_axe',
   'dragon_axe',
+  'bronze_pickaxe',
+  'iron_pickaxe',
+  'steel_pickaxe',
+  'mithril_pickaxe',
+  'adamant_pickaxe',
   'rune_pickaxe',
   'dragon_pickaxe',
   'terran_cutter',
-  'harpoon',
+  'small_net',
+  'fly_fishing_rod',
   'lobster_pot',
+  'harpoon',
   'tinderbox',
 ]);
 
@@ -91,34 +115,96 @@ const VALID_ACTION_TYPES: ReadonlySet<string> = new Set<PlayerActionType>([
   'sitting',
 ]);
 
-// Fastest action in game is Lv99 firemaking (1600ms); fastest item-producing action is Lv99 cooking (1800ms).
-const MIN_ACTION_TICK_MS = 1600;
-const MIN_ITEM_TICK_MS = 1800;
-const MAX_XP_PER_ACTION = 202.5;
+// Fastest action in game is Lv99 cooking (2200ms); allow small grace margin (2000ms).
+const MIN_ACTION_TICK_MS = 2000;
+const MIN_ITEM_TICK_MS = 2000;
+// Highest single action XP is Redwood tree (380 XP).
+const MAX_XP_PER_ACTION = 380;
 const TRANSITION_GRACE_MS = 5_000;
 
-function sanitizeLoadout(raw: unknown, username: string): CharacterLoadout {
+export function needsEconomyReset(state: PlayerState | null): boolean {
+  return !state || state.economyVersion !== CURRENT_ECONOMY_VERSION;
+}
+
+function sanitizeOwnedEquipment(raw: unknown): OwnedEquipment {
+  const starter = createStarterOwnedEquipment();
+  if (!raw || typeof raw !== 'object') {
+    return starter;
+  }
+  const obj = raw as Partial<OwnedEquipment>;
+  const filterValid = <T extends string>(
+    base: readonly T[],
+    extra: unknown,
+    validSet: ReadonlySet<string>,
+  ): T[] => {
+    const out = new Set<T>(base);
+    if (Array.isArray(extra)) {
+      for (const item of extra) {
+        if (typeof item === 'string' && validSet.has(item)) {
+          out.add(item as T);
+        }
+      }
+    }
+    return Array.from(out);
+  };
+  return {
+    armors: filterValid(starter.armors, obj.armors, VALID_ARMOR_TRIMS),
+    amulets: filterValid(starter.amulets, obj.amulets, VALID_AMULETS),
+    capes: filterValid(starter.capes, obj.capes, VALID_CAPES),
+    tools: filterValid(starter.tools, obj.tools, VALID_TOOLS),
+  };
+}
+
+function sanitizeLoadout(
+  raw: unknown,
+  username: string,
+  ownedEquipment: OwnedEquipment,
+  skills: Record<SkillId, SkillProgress>,
+): CharacterLoadout {
   const candidate =
     raw && typeof raw === 'object' ? (raw as Partial<CharacterLoadout>) : {};
+
+  const requestedArmor =
+    typeof candidate.armorTrim === 'string' &&
+    VALID_ARMOR_TRIMS.has(candidate.armorTrim)
+      ? (candidate.armorTrim as ArmorTrim)
+      : 'none';
+  const armorTrim = isEquipmentOwned(ownedEquipment, 'armor', requestedArmor)
+    ? requestedArmor
+    : 'none';
+
+  const requestedAmulet =
+    typeof candidate.amulet === 'string' && VALID_AMULETS.has(candidate.amulet)
+      ? (candidate.amulet as AmuletId)
+      : 'none';
+  const amulet = isEquipmentOwned(ownedEquipment, 'amulet', requestedAmulet)
+    ? requestedAmulet
+    : 'none';
+
+  const requestedCape =
+    typeof candidate.cape === 'string' && VALID_CAPES.has(candidate.cape)
+      ? (candidate.cape as SkillcapeId)
+      : 'none';
+  const cape =
+    isEquipmentOwned(ownedEquipment, 'cape', requestedCape) &&
+    meetsEquipmentRequirements('cape', requestedCape, skills).ok
+      ? requestedCape
+      : 'none';
+
+  const requestedTool =
+    typeof candidate.heldTool === 'string' && VALID_TOOLS.has(candidate.heldTool)
+      ? (candidate.heldTool as ToolId)
+      : 'bronze_axe';
+  const heldTool = isEquipmentOwned(ownedEquipment, 'tool', requestedTool)
+    ? requestedTool
+    : 'bronze_axe';
+
   return {
     username,
-    armorTrim:
-      typeof candidate.armorTrim === 'string' &&
-      VALID_ARMOR_TRIMS.has(candidate.armorTrim)
-        ? (candidate.armorTrim as ArmorTrim)
-        : 'rune_g',
-    amulet:
-      typeof candidate.amulet === 'string' && VALID_AMULETS.has(candidate.amulet)
-        ? (candidate.amulet as AmuletId)
-        : 'amulet_of_glory',
-    cape:
-      typeof candidate.cape === 'string' && VALID_CAPES.has(candidate.cape)
-        ? (candidate.cape as SkillcapeId)
-        : 'woodcutting_cape',
-    heldTool:
-      typeof candidate.heldTool === 'string' && VALID_TOOLS.has(candidate.heldTool)
-        ? (candidate.heldTool as ToolId)
-        : 'rune_axe',
+    armorTrim,
+    amulet,
+    cape,
+    heldTool,
     skinColor:
       typeof candidate.skinColor === 'string' &&
       /^#[0-9a-fA-F]{6}$/.test(candidate.skinColor)
@@ -219,8 +305,9 @@ function createCleanSkills(): Record<SkillId, SkillProgress> {
 }
 
 /**
- * Creates a brand-new server-authoritative PlayerState on account registration.
- * Guest inventory and XP from the client are NEVER trusted or migrated.
+ * Creates a brand-new server-authoritative PlayerState (economy v2).
+ * New players ALWAYS start unarmored with 0 GP, empty inventory, and starter tools only.
+ * Only cosmetic identity fields (bodyType, skinColor, hairColor) are accepted from client.
  */
 export function createCleanAccountState(
   userId: string,
@@ -232,14 +319,19 @@ export function createCleanAccountState(
     clientInitialState && typeof clientInitialState === 'object'
       ? (clientInitialState as { loadout?: unknown }).loadout
       : undefined;
+  const skills = createCleanSkills();
+  const ownedEquipment = createStarterOwnedEquipment();
 
   return {
     id: userId,
     combatLevel: COMBAT_LEVEL,
-    loadout: sanitizeLoadout(rawLoadout, username),
-    skills: createCleanSkills(),
+    loadout: sanitizeLoadout(rawLoadout, username, ownedEquipment, skills),
+    skills,
     inventory: {},
-    position: { x: 0, y: 0, z: 4, rotationY: 0 },
+    coins: 0,
+    ownedEquipment,
+    economyVersion: CURRENT_ECONOMY_VERSION,
+    position: { x: -2, y: 0, z: 2, rotationY: 0 },
     activeAction: { type: 'idle', startedAt: nowMs, elapsedSkillMs: 0 },
     updatedAt: nowMs,
     progressionBudgetMs: TRANSITION_GRACE_MS,
@@ -249,9 +341,28 @@ export function createCleanAccountState(
 export type StateValidationResult =
   { ok: true; state: PlayerState } | { ok: false; error: string };
 
+const LOG_IDS: readonly ResourceItemId[] = [
+  'logs',
+  'oak_logs',
+  'willow_logs',
+  'yew_logs',
+  'magic_logs',
+  'redwood_logs',
+];
+
+const RAW_FISH_IDS: readonly ResourceItemId[] = [
+  'raw_shrimps',
+  'raw_trout',
+  'raw_lobster',
+  'raw_swordfish',
+  'raw_shark',
+  'raw_anglerfish',
+];
+
 /**
  * Validates a client-submitted PlayerState against invariants and the previous
- * server-stored state to prevent item injection, XP spoofing, or negative deltas.
+ * server-stored state to prevent item injection, XP spoofing, coin minting,
+ * unowned gear equipping, or locked Skillcape equipping.
  */
 export function validatePlayerStateTransition(
   previousState: PlayerState | null,
@@ -399,25 +510,29 @@ export function validatePlayerStateTransition(
     };
   }
 
-  // Recipe input/output coupling checks (prevent XP without required inputs)
+  // Recipe input/output coupling checks (supports all 6 logs & 6 raw fish)
   if (xpDeltas.firemaking > 0) {
-    const prevLogs = previousState?.inventory?.yew_logs?.quantity ?? 0;
-    const maxWcLogs = Math.ceil(xpDeltas.woodcutting / 175);
-    const maxFmXp = (prevLogs + maxWcLogs) * 202.5;
+    const prevLogs = LOG_IDS.reduce(
+      (sum, id) => sum + (previousState?.inventory?.[id]?.quantity ?? 0),
+      0,
+    );
+    const maxWcLogs = Math.ceil(xpDeltas.woodcutting / 25);
+    const maxFmXp = (prevLogs + maxWcLogs) * 350;
     if (xpDeltas.firemaking > maxFmXp + 0.01) {
       return {
         ok: false,
-        error: 'Firemaking XP gain exceeds available yew logs.',
+        error: 'Firemaking XP gain exceeds available logs.',
       };
     }
   }
 
   if (xpDeltas.cooking > 0) {
-    const prevRawFish =
-      (previousState?.inventory?.raw_lobster?.quantity ?? 0) +
-      (previousState?.inventory?.raw_swordfish?.quantity ?? 0);
-    const maxCaughtFish = Math.ceil(xpDeltas.fishing / 90);
-    const maxCookXp = (prevRawFish + maxCaughtFish) * 140;
+    const prevRawFish = RAW_FISH_IDS.reduce(
+      (sum, id) => sum + (previousState?.inventory?.[id]?.quantity ?? 0),
+      0,
+    );
+    const maxCaughtFish = Math.ceil(xpDeltas.fishing / 10);
+    const maxCookXp = (prevRawFish + maxCaughtFish) * 230;
     if (xpDeltas.cooking > maxCookXp + 0.01) {
       return {
         ok: false,
@@ -479,6 +594,13 @@ export function validatePlayerStateTransition(
     );
   }
 
+  // Server-authoritative economy invariants: coins & ownedEquipment CANNOT be modified by PUT /api/player/state
+  const authoritativeCoins =
+    typeof previousState?.coins === 'number' && Number.isFinite(previousState.coins)
+      ? Math.max(0, Math.floor(previousState.coins))
+      : 0;
+  const authoritativeOwned = sanitizeOwnedEquipment(previousState?.ownedEquipment);
+
   const username =
     previousState?.loadout?.username ??
     (typeof next.loadout?.username === 'string' && next.loadout.username.trim()
@@ -491,9 +613,17 @@ export function validatePlayerStateTransition(
       typeof next.combatLevel === 'number' && Number.isFinite(next.combatLevel)
         ? next.combatLevel
         : COMBAT_LEVEL,
-    loadout: sanitizeLoadout(next.loadout, username),
+    loadout: sanitizeLoadout(
+      next.loadout,
+      username,
+      authoritativeOwned,
+      validatedSkills,
+    ),
     skills: validatedSkills,
     inventory: validatedInventory,
+    coins: authoritativeCoins,
+    ownedEquipment: authoritativeOwned,
+    economyVersion: CURRENT_ECONOMY_VERSION,
     position: sanitizePosition(next.position, previousState?.position),
     activeAction: sanitizeActiveAction(next.activeAction, effectiveNowMs),
     updatedAt: effectiveNowMs,
@@ -501,4 +631,172 @@ export function validatePlayerStateTransition(
   };
 
   return { ok: true, state: sanitized };
+}
+
+export type ShopExecutionResult =
+  | { ok: true; state: PlayerState; gpDelta: number; message: string }
+  | { ok: false; error: string; status: number };
+
+export function executeSellTransaction(
+  state: PlayerState,
+  payload: { itemId?: unknown; quantity?: unknown; sellAll?: unknown },
+  nowMs: number,
+): ShopExecutionResult {
+  const nextInventory: Partial<Record<ResourceItemId, NotedItemStack>> = {
+    ...state.inventory,
+  };
+  let gpGained = 0;
+  let soldCount = 0;
+
+  if (payload.sellAll === true) {
+    for (const [key, stack] of Object.entries(nextInventory)) {
+      if (!stack || stack.quantity <= 0) continue;
+      const itemId = key as ResourceItemId;
+      const unitPrice = RESOURCE_SELL_PRICES[itemId];
+      if (!unitPrice) continue;
+      gpGained += stack.quantity * unitPrice;
+      soldCount += stack.quantity;
+      delete nextInventory[itemId];
+    }
+    if (soldCount === 0) {
+      return { ok: false, error: 'Nenhum recurso para vender.', status: 400 };
+    }
+  } else {
+    if (typeof payload.itemId !== 'string' || !VALID_ITEM_IDS.has(payload.itemId)) {
+      return { ok: false, error: 'Invalid resource itemId.', status: 400 };
+    }
+    const itemId = payload.itemId as ResourceItemId;
+    const stack = nextInventory[itemId];
+    if (!stack || stack.quantity <= 0) {
+      return { ok: false, error: 'Você não possui esse recurso.', status: 400 };
+    }
+
+    const qtyToSell =
+      payload.quantity === 'all'
+        ? stack.quantity
+        : typeof payload.quantity === 'number' &&
+            Number.isSafeInteger(payload.quantity) &&
+            payload.quantity >= 1
+          ? Math.min(payload.quantity, stack.quantity)
+          : 0;
+
+    if (qtyToSell <= 0) {
+      return { ok: false, error: 'Invalid sell quantity.', status: 400 };
+    }
+
+    const unitPrice = RESOURCE_SELL_PRICES[itemId];
+    gpGained = qtyToSell * unitPrice;
+    soldCount = qtyToSell;
+
+    const remaining = stack.quantity - qtyToSell;
+    if (remaining <= 0) {
+      delete nextInventory[itemId];
+    } else {
+      nextInventory[itemId] = {
+        ...stack,
+        quantity: remaining,
+      };
+    }
+  }
+
+  const nextCoins = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    Math.max(0, Math.floor(state.coins || 0)) + gpGained,
+  );
+  const nextUpdatedAt = Math.max(nowMs, (state.updatedAt || 0) + 1);
+
+  return {
+    ok: true,
+    gpDelta: gpGained,
+    message: `Vendido ${soldCount.toLocaleString('en-US')}x por ${gpGained.toLocaleString('en-US')} GP!`,
+    state: {
+      ...state,
+      inventory: nextInventory,
+      coins: nextCoins,
+      economyVersion: CURRENT_ECONOMY_VERSION,
+      updatedAt: nextUpdatedAt,
+    },
+  };
+}
+
+export function executeBuyTransaction(
+  state: PlayerState,
+  payload: { shopItemId?: unknown; autoEquip?: unknown },
+  nowMs: number,
+): ShopExecutionResult {
+  if (typeof payload.shopItemId !== 'string') {
+    return { ok: false, error: 'Missing shopItemId.', status: 400 };
+  }
+  const spec = getShopItemById(payload.shopItemId);
+  if (!spec) {
+    return { ok: false, error: 'Item not found in shop.', status: 404 };
+  }
+
+  const owned = sanitizeOwnedEquipment(state.ownedEquipment);
+  if (isEquipmentOwned(owned, spec.slot, spec.itemId)) {
+    return { ok: false, error: 'Você já possui este item.', status: 409 };
+  }
+
+  const req = meetsEquipmentRequirements(spec.slot, spec.itemId, state.skills);
+  if (!req.ok) {
+    return {
+      ok: false,
+      error: req.reason ?? 'Requisitos de nível não atendidos.',
+      status: 400,
+    };
+  }
+
+  const currentCoins = Math.max(0, Math.floor(state.coins || 0));
+  if (currentCoins < spec.price) {
+    return {
+      ok: false,
+      error: `GP insuficiente! Precisa de ${spec.price.toLocaleString('en-US')} GP.`,
+      status: 400,
+    };
+  }
+
+  const nextOwned: OwnedEquipment = {
+    armors: [...owned.armors],
+    amulets: [...owned.amulets],
+    capes: [...owned.capes],
+    tools: [...owned.tools],
+  };
+
+  const nextLoadout: CharacterLoadout = { ...state.loadout };
+  const autoEquip = payload.autoEquip !== false;
+
+  switch (spec.slot) {
+    case 'armor':
+      nextOwned.armors.push(spec.itemId as ArmorTrim);
+      if (autoEquip) nextLoadout.armorTrim = spec.itemId as ArmorTrim;
+      break;
+    case 'amulet':
+      nextOwned.amulets.push(spec.itemId as AmuletId);
+      if (autoEquip) nextLoadout.amulet = spec.itemId as AmuletId;
+      break;
+    case 'cape':
+      nextOwned.capes.push(spec.itemId as SkillcapeId);
+      if (autoEquip) nextLoadout.cape = spec.itemId as SkillcapeId;
+      break;
+    case 'tool':
+      nextOwned.tools.push(spec.itemId as ToolId);
+      if (autoEquip) nextLoadout.heldTool = spec.itemId as ToolId;
+      break;
+  }
+
+  const nextUpdatedAt = Math.max(nowMs, (state.updatedAt || 0) + 1);
+
+  return {
+    ok: true,
+    gpDelta: -spec.price,
+    message: `Comprou ${spec.name} por ${spec.price.toLocaleString('en-US')} GP!`,
+    state: {
+      ...state,
+      coins: currentCoins - spec.price,
+      ownedEquipment: nextOwned,
+      loadout: nextLoadout,
+      economyVersion: CURRENT_ECONOMY_VERSION,
+      updatedAt: nextUpdatedAt,
+    },
+  };
 }

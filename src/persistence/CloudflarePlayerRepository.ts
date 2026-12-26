@@ -1,5 +1,13 @@
-import type { PlayerRepository, PlayerState } from '../types/contracts';
+import type { PlayerRepository, PlayerState, ResourceItemId } from '../types/contracts';
 import { PERSISTENCE_SCHEMA_VERSION } from './RemoteDatabasePlayerRepository';
+
+export interface ShopTransactionResult {
+  ok: boolean;
+  state?: PlayerState;
+  gpDelta?: number;
+  message?: string;
+  error?: string;
+}
 
 export interface AuthUser {
   id: string;
@@ -479,6 +487,105 @@ export class CloudflarePlayerRepository implements PlayerRepository {
     }
 
     throw lastError ?? new Error('Failed to save account state.');
+  }
+
+  public async sellResource(
+    itemId: ResourceItemId,
+    quantity: number | 'all',
+  ): Promise<ShopTransactionResult> {
+    if (!this.currentUser) {
+      return { ok: false, error: 'Faça login para negociar com Gideon.' };
+    }
+    try {
+      const res = await fetch(this.apiUrl('/api/shop/sell'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ itemId, quantity }),
+      });
+      const data = (await res.json()) as {
+        state?: PlayerState;
+        gpDelta?: number;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.state) {
+        return { ok: false, error: data.error ?? 'Falha ao vender recurso.' };
+      }
+      return {
+        ok: true,
+        state: data.state,
+        gpDelta: data.gpDelta,
+        message: data.message,
+      };
+    } catch {
+      return { ok: false, error: 'Erro de conexão ao vender recurso.' };
+    }
+  }
+
+  public async sellAllResources(): Promise<ShopTransactionResult> {
+    if (!this.currentUser) {
+      return { ok: false, error: 'Faça login para negociar com Gideon.' };
+    }
+    try {
+      const res = await fetch(this.apiUrl('/api/shop/sell'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ sellAll: true }),
+      });
+      const data = (await res.json()) as {
+        state?: PlayerState;
+        gpDelta?: number;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.state) {
+        return { ok: false, error: data.error ?? 'Falha ao vender recursos.' };
+      }
+      return {
+        ok: true,
+        state: data.state,
+        gpDelta: data.gpDelta,
+        message: data.message,
+      };
+    } catch {
+      return { ok: false, error: 'Erro de conexão ao vender recursos.' };
+    }
+  }
+
+  public async buyShopItem(
+    shopItemId: string,
+    autoEquip = true,
+  ): Promise<ShopTransactionResult> {
+    if (!this.currentUser) {
+      return { ok: false, error: 'Faça login para comprar equipamentos.' };
+    }
+    try {
+      const res = await fetch(this.apiUrl('/api/shop/buy'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ shopItemId, autoEquip }),
+      });
+      const data = (await res.json()) as {
+        state?: PlayerState;
+        gpDelta?: number;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.state) {
+        return { ok: false, error: data.error ?? 'Falha ao comprar item.' };
+      }
+      return {
+        ok: true,
+        state: data.state,
+        gpDelta: data.gpDelta,
+        message: data.message,
+      };
+    } catch {
+      return { ok: false, error: 'Erro de conexão ao comprar item.' };
+    }
   }
 
   public exportSnapshot(state: PlayerState): string {

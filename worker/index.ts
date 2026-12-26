@@ -33,6 +33,9 @@ import {
 } from './githubOAuth';
 import {
   createCleanAccountState,
+  executeBuyTransaction,
+  executeSellTransaction,
+  needsEconomyReset,
   validatePlayerStateTransition,
 } from './stateValidation';
 
@@ -397,6 +400,16 @@ export async function handleApiRequest(
       } catch {
         state = state ?? null;
       }
+      if (needsEconomyReset(state)) {
+        const resetState = createCleanAccountState(
+          user.id,
+          user.username,
+          state ?? undefined,
+          nowMs,
+        );
+        await upsertPlayerStateJson(env.DB, user.id, JSON.stringify(resetState), nowMs);
+        state = resetState;
+      }
     }
 
     const rawToken = generateSessionToken();
@@ -456,7 +469,10 @@ export async function handleApiRequest(
     });
   }
 
-  if (path === '/api/player/state' && request.method === 'GET') {
+  const loadOrResetPlayerState = async (): Promise<{
+    state: PlayerState;
+    rowUpdatedAt: number;
+  } | null> => {
     let row = await getPlayerStateRow(env.DB, session.user_id);
     if (!row) {
       const cleanState = createCleanAccountState(
@@ -473,14 +489,55 @@ export async function handleApiRequest(
       );
       row = await getPlayerStateRow(env.DB, session.user_id);
       if (!row) {
-        return jsonResponse(request, { state: cleanState });
+        return { state: cleanState, rowUpdatedAt: nowMs };
       }
     }
+
+    let parsed: PlayerState | null = null;
     try {
-      return jsonResponse(request, { state: JSON.parse(row.state_json) });
+      parsed = JSON.parse(row.state_json) as PlayerState;
     } catch {
-      return jsonResponse(request, { state: null });
+      parsed = null;
     }
+
+    if (needsEconomyReset(parsed)) {
+      const nextUpdatedAt = Math.max(nowMs, (row.updated_at || 0) + 1);
+      const resetState = createCleanAccountState(
+        session.user_id,
+        session.username,
+        parsed ?? undefined,
+        nextUpdatedAt,
+      );
+      const updated = await upsertPlayerStateJsonIfUnchanged(
+        env.DB,
+        session.user_id,
+        JSON.stringify(resetState),
+        nextUpdatedAt,
+        row.updated_at,
+      );
+      if (updated) {
+        return { state: resetState, rowUpdatedAt: nextUpdatedAt };
+      }
+      const reread = await getPlayerStateRow(env.DB, session.user_id);
+      if (!reread) {
+        return null;
+      }
+      try {
+        return {
+          state: JSON.parse(reread.state_json) as PlayerState,
+          rowUpdatedAt: reread.updated_at,
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    return { state: parsed as PlayerState, rowUpdatedAt: row.updated_at };
+  };
+
+  if (path === '/api/player/state' && request.method === 'GET') {
+    const loaded = await loadOrResetPlayerState();
+    return jsonResponse(request, { state: loaded?.state ?? null });
   }
 
   if (path === '/api/player/state' && request.method === 'PUT') {
@@ -494,39 +551,17 @@ export async function handleApiRequest(
       return jsonResponse(request, { error: 'Missing player state object.' }, 400);
     }
 
-    let previousRow = await getPlayerStateRow(env.DB, session.user_id);
-    if (!previousRow) {
-      const cleanState = createCleanAccountState(
-        session.user_id,
-        session.username,
-        undefined,
-        nowMs,
+    const loaded = await loadOrResetPlayerState();
+    if (!loaded) {
+      return jsonResponse(
+        request,
+        { error: 'Failed to initialize account state.' },
+        500,
       );
-      await insertPlayerStateJsonIfAbsent(
-        env.DB,
-        session.user_id,
-        JSON.stringify(cleanState),
-        nowMs,
-      );
-      previousRow = await getPlayerStateRow(env.DB, session.user_id);
-      if (!previousRow) {
-        return jsonResponse(
-          request,
-          { error: 'Failed to initialize account state.' },
-          500,
-        );
-      }
-    }
-
-    let previousState: PlayerState | null = null;
-    try {
-      previousState = JSON.parse(previousRow.state_json) as PlayerState;
-    } catch {
-      previousState = null;
     }
 
     const validation = validatePlayerStateTransition(
-      previousState,
+      loaded.state,
       payload.state,
       session.user_id,
       nowMs,
@@ -541,7 +576,7 @@ export async function handleApiRequest(
       session.user_id,
       JSON.stringify(validation.state),
       nextUpdatedAt,
-      previousRow.updated_at,
+      loaded.rowUpdatedAt,
     );
     if (!committed) {
       return jsonResponse(
@@ -551,6 +586,93 @@ export async function handleApiRequest(
       );
     }
     return jsonResponse(request, { ok: true, updatedAt: nextUpdatedAt });
+  }
+
+  if (path === '/api/shop/sell' && request.method === 'POST') {
+    let payload: { itemId?: unknown; quantity?: unknown; sellAll?: unknown };
+    try {
+      payload = (await request.json()) as {
+        itemId?: unknown;
+        quantity?: unknown;
+        sellAll?: unknown;
+      };
+    } catch {
+      return jsonResponse(request, { error: 'Invalid JSON body.' }, 400);
+    }
+
+    const loaded = await loadOrResetPlayerState();
+    if (!loaded) {
+      return jsonResponse(request, { error: 'Failed to load account state.' }, 500);
+    }
+
+    const tx = executeSellTransaction(loaded.state, payload, nowMs);
+    if (!tx.ok) {
+      return jsonResponse(request, { error: tx.error }, tx.status);
+    }
+
+    const committed = await upsertPlayerStateJsonIfUnchanged(
+      env.DB,
+      session.user_id,
+      JSON.stringify(tx.state),
+      tx.state.updatedAt,
+      loaded.rowUpdatedAt,
+    );
+    if (!committed) {
+      return jsonResponse(
+        request,
+        { error: 'Account state was updated concurrently. Please try again.' },
+        409,
+      );
+    }
+    return jsonResponse(request, {
+      ok: true,
+      state: tx.state,
+      gpDelta: tx.gpDelta,
+      message: tx.message,
+    });
+  }
+
+  if (path === '/api/shop/buy' && request.method === 'POST') {
+    let payload: { shopItemId?: unknown; autoEquip?: unknown };
+    try {
+      payload = (await request.json()) as {
+        shopItemId?: unknown;
+        autoEquip?: unknown;
+      };
+    } catch {
+      return jsonResponse(request, { error: 'Invalid JSON body.' }, 400);
+    }
+
+    const loaded = await loadOrResetPlayerState();
+    if (!loaded) {
+      return jsonResponse(request, { error: 'Failed to load account state.' }, 500);
+    }
+
+    const tx = executeBuyTransaction(loaded.state, payload, nowMs);
+    if (!tx.ok) {
+      return jsonResponse(request, { error: tx.error }, tx.status);
+    }
+
+    const committed = await upsertPlayerStateJsonIfUnchanged(
+      env.DB,
+      session.user_id,
+      JSON.stringify(tx.state),
+      tx.state.updatedAt,
+      loaded.rowUpdatedAt,
+    );
+    if (!committed) {
+      return jsonResponse(
+        request,
+        { error: 'Account state was updated concurrently. Please try again.' },
+        409,
+      );
+    }
+    return jsonResponse(request, {
+      ok: true,
+      state: tx.state,
+      gpDelta: tx.gpDelta,
+      message: tx.message,
+    });
   }
 
   return jsonResponse(request, { error: 'Not found.' }, 404);
