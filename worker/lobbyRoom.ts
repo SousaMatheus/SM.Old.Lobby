@@ -8,6 +8,7 @@ import type {
 } from '../src/types/contracts';
 
 const FIRE_TTL_MS = 120_000;
+const MAX_ACTIVE_FIRES = 24;
 const MAX_CHAT_HISTORY = 40;
 const RADIO_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 const RADIO_STATION_ID = 'oakbridge-lofi-fm';
@@ -111,7 +112,7 @@ function sendJson(ws: HibernatableWebSocketLike, payload: LobbyServerMessage): v
  */
 export class LobbyRoom {
   private readonly ctx: DurableObjectStateLike;
-  private initialized = false;
+  private loadingPromise: Promise<void> | null = null;
   private readonly fires = new Map<string, WorldFire>();
   private recentChat: LobbyChatMessage[] = [];
 
@@ -246,6 +247,14 @@ export class LobbyRoom {
         expiresAt: now + FIRE_TTL_MS,
       };
       this.fires.set(fire.id, fire);
+      while (this.fires.size > MAX_ACTIVE_FIRES) {
+        const oldestKey = this.fires.keys().next().value;
+        if (!oldestKey) {
+          break;
+        }
+        this.fires.delete(oldestKey);
+        this.broadcast({ type: 'fire_expired', fireId: oldestKey });
+      }
       await this.ctx.storage.put(STORAGE_KEY_FIRES, Array.from(this.fires.values()));
       await this.scheduleNextFireAlarm();
       this.broadcast({ type: 'fire_lit', fire });
@@ -301,25 +310,29 @@ export class LobbyRoom {
   }
 
   private async ensureLoaded(): Promise<void> {
-    if (this.initialized) {
-      return;
-    }
-    this.initialized = true;
-    const now = Date.now();
-    const storedFires = await this.ctx.storage.get<WorldFire[]>(STORAGE_KEY_FIRES);
-    if (Array.isArray(storedFires)) {
-      for (const fire of storedFires) {
-        if (fire && typeof fire.id === 'string' && fire.expiresAt > now) {
-          this.fires.set(fire.id, fire);
+    if (!this.loadingPromise) {
+      this.loadingPromise = (async () => {
+        const now = Date.now();
+        const storedFires = await this.ctx.storage.get<WorldFire[]>(STORAGE_KEY_FIRES);
+        if (Array.isArray(storedFires)) {
+          for (const fire of storedFires) {
+            if (fire && typeof fire.id === 'string' && fire.expiresAt > now) {
+              this.fires.set(fire.id, fire);
+            }
+          }
         }
-      }
+        const storedChat = await this.ctx.storage.get<LobbyChatMessage[]>(
+          STORAGE_KEY_RECENT_CHAT,
+        );
+        if (Array.isArray(storedChat)) {
+          this.recentChat = storedChat.slice(-MAX_CHAT_HISTORY);
+        }
+      })().catch((err) => {
+        this.loadingPromise = null;
+        throw err;
+      });
     }
-    const storedChat = await this.ctx.storage.get<LobbyChatMessage[]>(
-      STORAGE_KEY_RECENT_CHAT,
-    );
-    if (Array.isArray(storedChat)) {
-      this.recentChat = storedChat.slice(-MAX_CHAT_HISTORY);
-    }
+    await this.loadingPromise;
   }
 
   private async pruneExpiredFires(now: number): Promise<void> {

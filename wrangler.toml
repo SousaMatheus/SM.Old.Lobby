@@ -12,6 +12,9 @@ database_name = "sm-old-lobby-db"
 database_id = "0392799e-caa6-4084-8721-930d819e0841"
 migrations_dir = "worker/migrations"
 
+[version_metadata]
+binding = "VERSION"
+
 [durable_objects]
 bindings = [
   { name = "LOBBY_ROOM", class_name = "LobbyRoom" }
