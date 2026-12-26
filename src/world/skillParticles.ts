@@ -12,28 +12,41 @@ interface ParticleItem {
   startScale: number;
 }
 
+interface WarpInBeam {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  age: number;
+  maxAge: number;
+}
+
 const PARTICLE_COLORS: Record<SkillId, number[]> = {
   woodcutting: [0x8b5a2b, 0xa87339, 0x6b4220],
-  mining: [0x22d3ee, 0xfacc15, 0x67e8f9],
+  mining: [0x38bdf8, 0xfacc15, 0x7dd3fc],
   fishing: [0xbae6fd, 0x38bdf8, 0xe0f2fe],
   firemaking: [0xf97316, 0xfacc15, 0xfb923c],
   cooking: [0xf1f5f9, 0xe2e8f0, 0xfef3c7],
 };
 
+const LEVEL_UP_COLORS = [0xfacc15, 0x38bdf8, 0xfde047, 0x7dd3fc, 0xffffff];
+
 /**
  * Lightweight pooled-geometry 3D skilling impact & feedback particles:
  * - woodcutting: flying wood chips
- * - mining: cyan & gold ore sparks
+ * - mining: cyan & gold mineral crystal shards
  * - fishing: water splash droplets
  * - firemaking: orange flint sparks
  * - cooking: rising steam puffs
+ * - level-up burst & Protoss warp-in shimmer cylinder
  */
 export class SkillParticleSystem {
   public readonly root = new THREE.Group();
   private readonly items: ParticleItem[] = [];
+  private readonly warpBeams: WarpInBeam[] = [];
   private readonly chipGeo = new THREE.BoxGeometry(0.11, 0.06, 0.08);
   private readonly sparkGeo = new THREE.OctahedronGeometry(0.075, 0);
+  private readonly crystalShardGeo = new THREE.ConeGeometry(0.075, 0.22, 5);
   private readonly dropletGeo = new THREE.SphereGeometry(0.065, 5, 4);
+  private readonly warpGeo = new THREE.CylinderGeometry(0.65, 0.85, 3.6, 16, 1, true);
   private readonly materials = new Map<number, THREE.MeshBasicMaterial>();
 
   public constructor() {
@@ -61,20 +74,25 @@ export class SkillParticleSystem {
         group.add(new THREE.Mesh(this.sparkGeo, this.getMaterial(color)));
       }
     }
+    for (const color of LEVEL_UP_COLORS) {
+      group.add(new THREE.Mesh(this.crystalShardGeo, this.getMaterial(color)));
+    }
     return group;
   }
 
   public spawn(skill: SkillId, origin: { x: number; y?: number; z: number }): void {
     const palette = PARTICLE_COLORS[skill];
-    const count = skill === 'mining' ? 8 : skill === 'cooking' ? 5 : 6;
+    const count = skill === 'mining' ? 9 : skill === 'cooking' ? 5 : 6;
     const baseY = (origin.y ?? 0) + (skill === 'firemaking' ? 0.35 : 0.95);
 
     const geo =
       skill === 'woodcutting'
         ? this.chipGeo
-        : skill === 'fishing' || skill === 'cooking'
-          ? this.dropletGeo
-          : this.sparkGeo;
+        : skill === 'mining'
+          ? this.crystalShardGeo
+          : skill === 'fishing' || skill === 'cooking'
+            ? this.dropletGeo
+            : this.sparkGeo;
 
     for (let i = 0; i < count; i++) {
       const color = palette[i % palette.length];
@@ -109,6 +127,50 @@ export class SkillParticleSystem {
     }
   }
 
+  /**
+   * Celebratory gold + cyan firework burst when leveling up a skill.
+   */
+  public spawnLevelUpBurst(origin: { x: number; y?: number; z: number }): void {
+    const baseY = (origin.y ?? 0) + 1.25;
+    const count = 24;
+    for (let i = 0; i < count; i++) {
+      const color = LEVEL_UP_COLORS[i % LEVEL_UP_COLORS.length];
+      const geo = i % 2 === 0 ? this.crystalShardGeo : this.sparkGeo;
+      const mesh = new THREE.Mesh(geo, this.getMaterial(color));
+      const angle = (i / count) * Math.PI * 2;
+      const speed = 1.6 + (i % 3) * 0.9;
+      mesh.position.set(origin.x, baseY, origin.z);
+      this.root.add(mesh);
+      this.items.push({
+        mesh,
+        vx: Math.cos(angle) * speed,
+        vy: 3.4 + (i % 4) * 0.75,
+        vz: Math.sin(angle) * speed,
+        gravity: 4.8,
+        age: 0,
+        maxAge: 1.15 + Math.random() * 0.35,
+        startScale: 1.25,
+      });
+    }
+  }
+
+  /**
+   * Protoss warp-in shimmer cylinder when a remote player joins the lobby.
+   */
+  public spawnWarpInEffect(origin: { x: number; y?: number; z: number }): void {
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.warpGeo, material);
+    mesh.position.set(origin.x, (origin.y ?? 0) + 1.8, origin.z);
+    this.root.add(mesh);
+    this.warpBeams.push({ mesh, material, age: 0, maxAge: 0.85 });
+  }
+
   public update(dtSec: number): void {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i];
@@ -130,6 +192,21 @@ export class SkillParticleSystem {
       const scale = item.startScale * Math.max(0.05, 1 - t * 0.85);
       item.mesh.scale.setScalar(scale);
     }
+
+    for (let i = this.warpBeams.length - 1; i >= 0; i--) {
+      const beam = this.warpBeams[i];
+      beam.age += dtSec;
+      if (beam.age >= beam.maxAge) {
+        this.root.remove(beam.mesh);
+        beam.material.dispose();
+        this.warpBeams.splice(i, 1);
+        continue;
+      }
+      const t = beam.age / beam.maxAge;
+      beam.material.opacity = (1 - t) * 0.55;
+      beam.mesh.scale.set(1 + t * 0.45, 1 - t * 0.2, 1 + t * 0.45);
+      beam.mesh.rotation.y += 2.6 * dtSec;
+    }
   }
 
   public dispose(): void {
@@ -137,9 +214,16 @@ export class SkillParticleSystem {
       this.root.remove(item.mesh);
     }
     this.items.length = 0;
+    for (const beam of this.warpBeams) {
+      this.root.remove(beam.mesh);
+      beam.material.dispose();
+    }
+    this.warpBeams.length = 0;
     this.chipGeo.dispose();
     this.sparkGeo.dispose();
+    this.crystalShardGeo.dispose();
     this.dropletGeo.dispose();
+    this.warpGeo.dispose();
     for (const mat of this.materials.values()) {
       mat.dispose();
     }

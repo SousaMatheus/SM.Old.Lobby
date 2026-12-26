@@ -1,7 +1,14 @@
 export type SkillId = 'woodcutting' | 'fishing' | 'cooking' | 'firemaking' | 'mining';
 
 export type ArmorTrim =
-  'rune' | 'dragon' | 'rune_t' | 'rune_g' | 'saradomin' | 'zamorak' | 'guthix';
+  | 'rune'
+  | 'dragon'
+  | 'rune_t'
+  | 'rune_g'
+  | 'saradomin'
+  | 'zamorak'
+  | 'guthix'
+  | 'terran_marine';
 
 export type AmuletId =
   | 'none'
@@ -27,6 +34,7 @@ export type ToolId =
   | 'dragon_axe'
   | 'rune_pickaxe'
   | 'dragon_pickaxe'
+  | 'terran_cutter'
   | 'harpoon'
   | 'lobster_pot'
   | 'tinderbox';
@@ -106,7 +114,8 @@ export type WorldInteractableKind =
   | 'cooking_range'
   | 'bench'
   | 'radio_booth'
-  | 'verdant_dragon';
+  | 'verdant_dragon'
+  | 'scenic_landmark';
 
 export interface WorldInteractableNode {
   id: string;

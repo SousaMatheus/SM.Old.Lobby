@@ -121,6 +121,11 @@ export function getGatherSuccessChance(
     chance += 0.05;
   } else if (nodeKind === 'runite_rock' && heldTool === 'dragon_pickaxe') {
     chance += 0.05;
+  } else if (
+    (nodeKind === 'yew_tree' || nodeKind === 'runite_rock') &&
+    heldTool === 'terran_cutter'
+  ) {
+    chance += 0.04;
   }
 
   return Math.max(0.05, Math.min(0.92, chance));
@@ -139,7 +144,7 @@ export function isGatherNodeKind(
 
 /**
  * Resolves the active OSRS skilling tool to display/use for a given skill & node.
- * Preserves upgraded Dragon tools if the player has selected them in their loadout.
+ * Preserves upgraded Dragon tools and the Terran Fusion Cutter if selected.
  */
 export function resolveToolForSkill(
   skill: SkillId,
@@ -148,9 +153,14 @@ export function resolveToolForSkill(
 ): ToolId {
   switch (skill) {
     case 'woodcutting':
-      return loadout.heldTool === 'dragon_axe' ? 'dragon_axe' : 'rune_axe';
+      return loadout.heldTool === 'dragon_axe' || loadout.heldTool === 'terran_cutter'
+        ? loadout.heldTool
+        : 'rune_axe';
     case 'mining':
-      return loadout.heldTool === 'dragon_pickaxe' ? 'dragon_pickaxe' : 'rune_pickaxe';
+      return loadout.heldTool === 'dragon_pickaxe' ||
+        loadout.heldTool === 'terran_cutter'
+        ? loadout.heldTool
+        : 'rune_pickaxe';
     case 'fishing':
       return nodeKind === 'fishing_spot_harpoon' ? 'harpoon' : 'lobster_pot';
     case 'firemaking':

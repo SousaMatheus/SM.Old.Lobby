@@ -156,6 +156,35 @@ function createGodEmblemMesh(spec: ArmorSetSpec, scale = 1): THREE.Group | null 
     );
     gem.position.set(0, -0.02 * scale, 0.008 * scale);
     group.add(gem);
+  } else if (spec.emblem === 'terran') {
+    // Terran Dominion winged chevron + cyan core
+    const leftWing = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08 * scale, 0.024 * scale, 0.022 * scale),
+      secondaryMat,
+    );
+    leftWing.position.set(-0.04 * scale, 0.025 * scale, 0);
+    leftWing.rotation.z = -0.35;
+    group.add(leftWing);
+
+    const rightWing = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08 * scale, 0.024 * scale, 0.022 * scale),
+      secondaryMat,
+    );
+    rightWing.position.set(0.04 * scale, 0.025 * scale, 0);
+    rightWing.rotation.z = 0.35;
+    group.add(rightWing);
+
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.036 * scale, 0),
+      flatMat(spec.emblemPrimaryColor, {
+        metalness: 0.4,
+        roughness: 0.2,
+        emissive: spec.emblemPrimaryColor,
+        emissiveIntensity: 0.9,
+      }),
+    );
+    core.position.set(0, -0.015 * scale, 0.01 * scale);
+    group.add(core);
   }
 
   return group;
@@ -178,6 +207,60 @@ export function createHelmMesh(armorTrim: ArmorTrim): THREE.Group {
     ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
     : darkMat;
   const plumeMat = flatMat(spec.plumeColor, { metalness: 0.15, roughness: 0.65 });
+
+  if (armorTrim === 'terran_marine') {
+    const visorMat = flatMat('#38bdf8', {
+      metalness: 0.35,
+      roughness: 0.12,
+      emissive: '#0ea5e9',
+      emissiveIntensity: 0.95,
+    });
+    const shell = new THREE.Mesh(new THREE.DodecahedronGeometry(0.215, 1), armorMat);
+    shell.position.set(0, 0.06, -0.01);
+    shell.scale.set(1.06, 1.02, 1.08);
+    shell.castShadow = true;
+    group.add(shell);
+
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.24, 0.08, 10),
+      darkMat,
+    );
+    collar.position.set(0, -0.075, 0);
+    group.add(collar);
+
+    // Curved glowing cyan CMC visor face-shield
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.12, 0.08), visorMat);
+    visor.position.set(0, 0.055, 0.18);
+    group.add(visor);
+
+    // Chin respirator vent
+    const resp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.065, 0.08), darkMat);
+    resp.position.set(0, -0.025, 0.195);
+    group.add(resp);
+
+    // Brow lamp + side comm-antenna
+    const lamp = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 0.05, 6),
+      flatMat('#fef08a', { emissive: '#facc15', emissiveIntensity: 1.1 }),
+    );
+    lamp.rotation.x = Math.PI / 2;
+    lamp.position.set(0.14, 0.16, 0.13);
+    group.add(lamp);
+
+    const antenna = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.009, 0.012, 0.22, 5),
+      darkMat,
+    );
+    antenna.position.set(-0.21, 0.22, -0.04);
+    antenna.rotation.z = 0.12;
+    group.add(antenna);
+
+    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.02, 0), visorMat);
+    tip.position.set(-0.225, 0.33, -0.04);
+    group.add(tip);
+
+    return group;
+  }
 
   // Main faceted full helm dome
   const dome = new THREE.Mesh(
@@ -363,11 +446,56 @@ export function createTorsoArmorMesh(armorTrim: ArmorTrim): THREE.Group {
     group.add(rightPauldronTrim);
   }
 
-  // Raised God / Dragon emblem on chest
+  // Raised God / Dragon / Terran emblem on chest
   const chestEmblem = createGodEmblemMesh(spec, 1.05);
   if (chestEmblem) {
     chestEmblem.position.set(0, 0.07, 0.182);
     group.add(chestEmblem);
+  }
+
+  if (armorTrim === 'terran_marine') {
+    const cyanGlow = flatMat('#38bdf8', {
+      metalness: 0.2,
+      roughness: 0.2,
+      emissive: '#0ea5e9',
+      emissiveIntensity: 1.0,
+    });
+    // Iconic oversized curved CMC-300 shoulder pauldrons
+    for (const side of [-1, 1]) {
+      const heavyPauldron = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.175, 0),
+        armorMat,
+      );
+      heavyPauldron.position.set(side * 0.31, 0.22, 0.01);
+      heavyPauldron.scale.set(1.18, 1.02, 1.18);
+      heavyPauldron.castShadow = true;
+      group.add(heavyPauldron);
+
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.24), trimMat);
+      stripe.position.set(side * 0.32, 0.3, 0.01);
+      group.add(stripe);
+    }
+    // Twin rear thruster-pack cylinders with cyan vents
+    const packBase = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.36, 0.16), darkMat);
+    packBase.position.set(0, 0.08, -0.2);
+    packBase.castShadow = true;
+    group.add(packBase);
+    for (const side of [-1, 1]) {
+      const cyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.068, 0.078, 0.38, 7),
+        armorMat,
+      );
+      cyl.position.set(side * 0.12, 0.1, -0.24);
+      cyl.castShadow = true;
+      group.add(cyl);
+
+      const vent = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.045, 0.05, 0.04, 6),
+        cyanGlow,
+      );
+      vent.position.set(side * 0.12, -0.09, -0.24);
+      group.add(vent);
+    }
   }
 
   return group;
@@ -700,6 +828,20 @@ export function createKiteshieldMesh(armorTrim: ArmorTrim): THREE.Group {
       spike.position.set(sx, sy, 0.055);
       group.add(spike);
     }
+  }
+
+  if (armorTrim === 'terran_marine') {
+    const strip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.04, 0.055),
+      flatMat('#38bdf8', {
+        metalness: 0.3,
+        roughness: 0.2,
+        emissive: '#0ea5e9',
+        emissiveIntensity: 0.95,
+      }),
+    );
+    strip.position.set(0, 0.14, 0.032);
+    group.add(strip);
   }
 
   group.scale.setScalar(1.12);

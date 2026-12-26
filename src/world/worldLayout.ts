@@ -262,6 +262,44 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     examineText: 'An eastern Runite outcrop across the River Oak.',
   },
 
+  // StarCraft II Koprulu Landmarks (scenic examine nodes)
+  {
+    id: 'protoss-pylon',
+    kind: 'scenic_landmark',
+    label: 'Protoss Pylon',
+    position: { x: 9.2, y: 0, z: -8.8 },
+    infinite: true,
+    examineText:
+      'A glowing Khalai Pylon humming with azure energy. You must construct additional pylons!',
+  },
+  {
+    id: 'vespene-geyser',
+    kind: 'scenic_landmark',
+    label: 'Vespene Geyser',
+    position: { x: 10.8, y: 0, z: -24.2 },
+    infinite: true,
+    examineText:
+      'A bubbling emerald Vespene vent drifting up from the basalt fissures north of the mineral field.',
+  },
+  {
+    id: 'terran-bunker-outpost',
+    kind: 'scenic_landmark',
+    label: 'Terran Bunker Outpost',
+    position: { x: 27.0, y: 0, z: 4.2 },
+    infinite: true,
+    examineText:
+      'A fortified Terran Bunker on the eastern bank with a spinning radar dish and a friendly Marine on watch.',
+  },
+  {
+    id: 'terran-supply-depot',
+    kind: 'scenic_landmark',
+    label: 'Terran Supply Depot',
+    position: { x: 9.2, y: 0, z: 5.2 },
+    infinite: true,
+    examineText:
+      'A sturdy Terran Supply Depot keeping Oakbridge stocked with fresh coffee, provisions, and welding gear.',
+  },
+
   // Cindermaw — The SOLE creature/animal in the entire world
   {
     id: 'cindermaw-dragon',
@@ -281,7 +319,7 @@ export const STATIC_BOX_OBSTACLES: readonly BoxObstacle[] = [
   { id: 'castle-kitchen-wall', minX: -18.5, maxX: -12.0, minZ: 10.6, maxZ: 12.6 },
   // Cindermaw Embercrag volcanic crag & lava chasm (unwalkable pit; players walk up to overlook rail)
   { id: 'cindermaw-crag-lair', minX: -32, maxX: -11.5, minZ: -32, maxZ: -14.8 },
-  // Town Radio Booth solid base
+  // Mar Sara Cantina / Town Radio Booth solid base
   { id: 'radio-booth-base', minX: 3.4, maxX: 6.2, minZ: -6.2, maxZ: -3.4 },
 ];
 
@@ -299,11 +337,16 @@ export const STATIC_CIRCLE_OBSTACLES: readonly CircleObstacle[] = [
   { id: 'yew-trunk-3', x: 9.2, z: 22.8, radius: 1.1 },
   { id: 'yew-trunk-4', x: 26.2, z: 9.0, radius: 1.1 },
   { id: 'yew-trunk-5', x: 26.8, z: -7.5, radius: 1.1 },
-  // Runite Rock formations
+  // Runite / Mineral Crystal formations
   { id: 'runite-body-1', x: 3.2, z: -18.2, radius: 1.3 },
   { id: 'runite-body-2', x: 7.4, z: -20.6, radius: 1.3 },
   { id: 'runite-body-3', x: 9.8, z: -16.4, radius: 1.3 },
   { id: 'runite-body-4', x: 26.5, z: -17.2, radius: 1.3 },
+  // StarCraft II Koprulu landmarks
+  { id: 'protoss-pylon', x: 9.2, z: -8.8, radius: 1.1 },
+  { id: 'vespene-geyser', x: 10.8, z: -24.2, radius: 1.5 },
+  { id: 'terran-bunker', x: 27.0, z: 4.2, radius: 2.1 },
+  { id: 'terran-supply-depot', x: 9.2, z: 5.2, radius: 1.7 },
 ];
 
 /**

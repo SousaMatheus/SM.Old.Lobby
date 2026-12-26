@@ -201,6 +201,10 @@ export class MinimapWidget {
           color = '#facc15';
           radius = 3.0;
           break;
+        case 'scenic_landmark':
+          color = '#38bdf8';
+          radius = 3.0;
+          break;
         default:
           color = '#cbd5e1';
           radius = 2.0;

@@ -329,7 +329,7 @@ export class GameEngine {
       ];
     }
 
-    if (node.kind === 'verdant_dragon') {
+    if (node.kind === 'verdant_dragon' || node.kind === 'scenic_landmark') {
       return [
         {
           type: 'game_message',

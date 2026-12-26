@@ -50,6 +50,7 @@ const ACTION_LABELS: Record<
   bench: { action: 'Sit-on', color: '#00ff00' },
   radio_booth: { action: 'Tune', color: '#00ffff' },
   verdant_dragon: { action: 'Examine', color: '#ff3b30' },
+  scenic_landmark: { action: 'Examine', color: '#38bdf8' },
 };
 
 const SKILL_BADGE_LABELS: Record<SkillId, string> = {
@@ -721,7 +722,7 @@ export class OldLobbyApp {
   private interactWithWorldNode(node: WorldInteractableNode): void {
     const now = Date.now();
     this.lastEngineTickMs = now;
-    if (node.kind === 'verdant_dragon') {
+    if (node.kind === 'verdant_dragon' || node.kind === 'scenic_landmark') {
       this.examineNode(node);
       return;
     }

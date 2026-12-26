@@ -39,6 +39,7 @@ const VALID_ARMOR_TRIMS: ReadonlySet<string> = new Set<ArmorTrim>([
   'saradomin',
   'zamorak',
   'guthix',
+  'terran_marine',
 ]);
 
 const VALID_AMULETS: ReadonlySet<string> = new Set<AmuletId>([
@@ -67,6 +68,7 @@ const VALID_TOOLS: ReadonlySet<string> = new Set<ToolId>([
   'dragon_axe',
   'rune_pickaxe',
   'dragon_pickaxe',
+  'terran_cutter',
   'harpoon',
   'lobster_pot',
   'tinderbox',

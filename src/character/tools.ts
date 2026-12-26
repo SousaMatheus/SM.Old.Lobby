@@ -304,6 +304,53 @@ function buildTinderbox(): THREE.Group {
   return group;
 }
 
+function buildTerranCutter(): THREE.Group {
+  const spec = TOOLS.terran_cutter;
+  const group = new THREE.Group();
+  group.name = 'tool_terran_cutter';
+
+  const bodyMat = makeFlatMaterial(spec.primaryColor, {
+    metalness: 0.45,
+    roughness: 0.35,
+  });
+  const steelMat = makeFlatMaterial(spec.handleColor, {
+    metalness: 0.72,
+    roughness: 0.3,
+  });
+  const plasmaMat = makeFlatMaterial(spec.accentColor, {
+    metalness: 0.2,
+    roughness: 0.15,
+    emissive: '#0ea5e9',
+    emissiveIntensity: 1.25,
+  });
+
+  // Heavy industrial grip housing
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.32, 0.14), steelMat);
+  grip.position.set(0, 0.06, 0.02);
+  grip.castShadow = true;
+  group.add(grip);
+
+  // Yellow SCV armor casing
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.26), bodyMat);
+  body.position.set(0, 0.26, 0.08);
+  body.castShadow = true;
+  group.add(body);
+
+  // Twin plasma cutter prongs
+  for (const side of [-1, 1]) {
+    const prong = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.05, 0.22), steelMat);
+    prong.position.set(side * 0.055, 0.26, 0.28);
+    group.add(prong);
+  }
+
+  // Glowing cyan plasma arc emitter core
+  const emitter = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), plasmaMat);
+  emitter.position.set(0, 0.26, 0.34);
+  group.add(emitter);
+
+  return group;
+}
+
 export function createToolMesh(toolId: ToolId): THREE.Group {
   switch (toolId) {
     case 'rune_axe':
@@ -312,6 +359,8 @@ export function createToolMesh(toolId: ToolId): THREE.Group {
     case 'rune_pickaxe':
     case 'dragon_pickaxe':
       return buildPickaxe(toolId);
+    case 'terran_cutter':
+      return buildTerranCutter();
     case 'harpoon':
       return buildHarpoon();
     case 'lobster_pot':
