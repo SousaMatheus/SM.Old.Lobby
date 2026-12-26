@@ -39,6 +39,13 @@ export class OSRSCameraController {
   private lastPointerX = 0;
   private lastPointerY = 0;
 
+  private activeTouchMode: 'none' | 'orbit' | 'pinch' = 'none';
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchDidDrag = false;
+  private lastPinchDistance = 0;
+  private lastTouchDragEndedAt = 0;
+
   private readonly keysDown = new Set<string>();
 
   constructor(
@@ -74,6 +81,23 @@ export class OSRSCameraController {
 
   getYaw(): number {
     return this.yaw;
+  }
+
+  getPitch(): number {
+    return this.pitch;
+  }
+
+  getTargetDistance(): number {
+    return this.targetDistance;
+  }
+
+  wasRecentlyDragging(withinMs = 280): boolean {
+    return (
+      this.isDragging ||
+      this.touchDidDrag ||
+      (this.lastTouchDragEndedAt > 0 &&
+        Date.now() - this.lastTouchDragEndedAt <= withinMs)
+    );
   }
 
   snapNorth(): void {
@@ -200,6 +224,93 @@ export class OSRSCameraController {
     );
   };
 
+  private readonly onTouchStart = (event: TouchEvent): void => {
+    if (event.touches.length === 1) {
+      const t = event.touches[0]!;
+      this.activeTouchMode = 'orbit';
+      this.touchDidDrag = false;
+      this.touchStartX = t.clientX;
+      this.touchStartY = t.clientY;
+      this.lastPointerX = t.clientX;
+      this.lastPointerY = t.clientY;
+    } else if (event.touches.length >= 2) {
+      const t0 = event.touches[0]!;
+      const t1 = event.touches[1]!;
+      this.activeTouchMode = 'pinch';
+      this.touchDidDrag = true;
+      this.lastPinchDistance = Math.hypot(
+        t1.clientX - t0.clientX,
+        t1.clientY - t0.clientY,
+      );
+    }
+  };
+
+  private readonly onTouchMove = (event: TouchEvent): void => {
+    if (this.activeTouchMode === 'orbit' && event.touches.length === 1) {
+      const t = event.touches[0]!;
+      const movedFromStart = Math.hypot(
+        t.clientX - this.touchStartX,
+        t.clientY - this.touchStartY,
+      );
+      if (movedFromStart > 10) {
+        this.touchDidDrag = true;
+      }
+      if (this.touchDidDrag) {
+        event.preventDefault();
+        const dx = t.clientX - this.lastPointerX;
+        const dy = t.clientY - this.lastPointerY;
+        this.yaw -= dx * 0.0075;
+        this.pitch = Math.max(
+          this.minPitch,
+          Math.min(this.maxPitch, this.pitch + dy * 0.006),
+        );
+      }
+      this.lastPointerX = t.clientX;
+      this.lastPointerY = t.clientY;
+    } else if (event.touches.length >= 2) {
+      const t0 = event.touches[0]!;
+      const t1 = event.touches[1]!;
+      this.activeTouchMode = 'pinch';
+      this.touchDidDrag = true;
+      event.preventDefault();
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      if (this.lastPinchDistance > 0) {
+        const delta = dist - this.lastPinchDistance;
+        this.targetDistance = Math.max(
+          this.minDistance,
+          Math.min(this.maxDistance, this.targetDistance - delta * 0.045),
+        );
+      }
+      this.lastPinchDistance = dist;
+    }
+  };
+
+  private readonly onTouchEnd = (event: TouchEvent): void => {
+    if (this.touchDidDrag) {
+      this.lastTouchDragEndedAt = Date.now();
+    }
+    if (event.touches.length === 0) {
+      this.activeTouchMode = 'none';
+      this.touchDidDrag = false;
+      this.lastPinchDistance = 0;
+    } else if (event.touches.length === 1) {
+      const t = event.touches[0]!;
+      this.activeTouchMode = 'orbit';
+      this.lastPointerX = t.clientX;
+      this.lastPointerY = t.clientY;
+      this.touchDidDrag = true;
+    }
+  };
+
+  private readonly onTouchCancel = (): void => {
+    if (this.touchDidDrag) {
+      this.lastTouchDragEndedAt = Date.now();
+    }
+    this.activeTouchMode = 'none';
+    this.touchDidDrag = false;
+    this.lastPinchDistance = 0;
+  };
+
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (this.isTypingInInput(event.target)) return;
     this.keysDown.add(event.code);
@@ -212,6 +323,9 @@ export class OSRSCameraController {
   private readonly onBlur = (): void => {
     this.keysDown.clear();
     this.isDragging = false;
+    this.activeTouchMode = 'none';
+    this.touchDidDrag = false;
+    this.lastPinchDistance = 0;
   };
 
   private bindEvents(): void {
@@ -219,6 +333,12 @@ export class OSRSCameraController {
     window.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mouseup', this.onMouseUp);
     this.domElement.addEventListener('wheel', this.onWheel, { passive: false });
+    this.domElement.addEventListener('touchstart', this.onTouchStart, {
+      passive: false,
+    });
+    this.domElement.addEventListener('touchmove', this.onTouchMove, { passive: false });
+    this.domElement.addEventListener('touchend', this.onTouchEnd);
+    this.domElement.addEventListener('touchcancel', this.onTouchCancel);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
@@ -229,6 +349,10 @@ export class OSRSCameraController {
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mouseup', this.onMouseUp);
     this.domElement.removeEventListener('wheel', this.onWheel);
+    this.domElement.removeEventListener('touchstart', this.onTouchStart);
+    this.domElement.removeEventListener('touchmove', this.onTouchMove);
+    this.domElement.removeEventListener('touchend', this.onTouchEnd);
+    this.domElement.removeEventListener('touchcancel', this.onTouchCancel);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);

@@ -61,6 +61,7 @@ body {
   width: 100%;
   height: 100%;
   z-index: 1;
+  touch-action: none;
 }
 
 #canvas-host canvas {
@@ -68,6 +69,7 @@ body {
   width: 100%;
   height: 100%;
   outline: none;
+  touch-action: none;
 }
 
 #ui-root,
@@ -1833,8 +1835,167 @@ body {
 
   .osrs-chatbox,
   .osrs-emote-bar,
-  .osrs-focus-bar .osrs-pomodoro-pill {
+  .osrs-focus-bar .osrs-pomodoro-pill,
+  .osrs-focus-bar .osrs-status-select,
+  .osrs-top-radio-label,
+  .osrs-bar-divider {
     display: none;
+  }
+
+  .osrs-minimap-wrap {
+    top: 8px;
+    right: 8px;
+    gap: 4px;
+  }
+
+  .osrs-minimap-orbs {
+    gap: 4px;
+    padding-top: 2px;
+  }
+
+  .osrs-orb {
+    width: 36px;
+    height: 28px;
+    border-radius: 14px;
+  }
+
+  .osrs-orb-val {
+    font-size: 9.5px;
+  }
+
+  .osrs-orb-label {
+    font-size: 7.5px;
+  }
+
+  .osrs-minimap-frame {
+    width: 96px;
+    height: 96px;
+    padding: 3px;
+  }
+
+  .osrs-minimap-canvas {
+    width: 86px;
+    height: 86px;
+  }
+
+  .osrs-compass-btn {
+    top: -3px;
+    left: -3px;
+    width: 24px;
+    height: 24px;
+    font-size: 10px;
+  }
+
+  .osrs-top-bar-left {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100vw - 154px);
+    padding: 4px 6px;
+    gap: 4px;
+  }
+
+  .osrs-top-bar-left .osrs-pill-btn {
+    padding: 4px 6px;
+    font-size: 11px;
+    min-width: 26px;
+  }
+
+  .osrs-xp-tracker {
+    top: 46px;
+    left: 8px;
+    right: auto;
+    align-items: flex-start;
+    max-width: calc(100vw - 154px);
+  }
+
+  .osrs-focus-bar {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .osrs-gp-pill {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .osrs-total-xp-pill {
+    padding: 3px 8px;
+    gap: 5px;
+    font-size: 11px;
+  }
+
+  .osrs-zen-btn {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+
+  .osrs-hover-banner {
+    top: 84px;
+    left: 8px;
+    max-width: calc(100vw - 154px);
+    font-size: 11px;
+  }
+
+  .osrs-stone-panel {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    max-width: none;
+  }
+
+  .osrs-stone-panel .osrs-tab-content {
+    max-height: 44dvh;
+    overflow-y: auto;
+  }
+
+  .osrs-radio-tv {
+    right: auto;
+    left: 8px;
+    bottom: 64px;
+    width: 192px;
+    height: 108px;
+  }
+
+  .osrs-shop-overlay {
+    padding: 10px;
+  }
+
+  .osrs-shop-panel {
+    max-height: 88dvh;
+  }
+
+  .osrs-shop-header {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .osrs-shop-tabs {
+    padding: 6px 12px;
+  }
+
+  .osrs-shop-tab {
+    flex: 1;
+    text-align: center;
+    padding: 7px 8px;
+  }
+
+  .osrs-shop-filters .osrs-station-pill {
+    flex: 0 1 auto;
+  }
+
+  .osrs-shop-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .osrs-shop-actions {
+    margin-left: auto;
+  }
+
+  .osrs-tooltip {
+    max-width: calc(100vw - 16px);
   }
 }
 
