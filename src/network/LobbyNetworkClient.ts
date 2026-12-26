@@ -1,5 +1,6 @@
 import type {
   CharacterLoadout,
+  EmoteId,
   LobbyChatMessage,
   LobbyClientMessage,
   LobbyServerMessage,
@@ -26,6 +27,11 @@ export interface LobbyNetworkCallbacks {
   onPlayerUpdated?: (player: RemotePlayerPresence) => void;
   onPlayerLeft?: (playerId: string) => void;
   onChatMessage?: (message: LobbyChatMessage) => void;
+  onPlayerEmote?: (payload: {
+    playerId: string;
+    emoteId: EmoteId;
+    timestamp: number;
+  }) => void;
   onFireLit?: (fire: WorldFire) => void;
   onFireExpired?: (fireId: string) => void;
   onRadioSync?: (radio: RadioSyncState) => void;
@@ -137,13 +143,16 @@ export class LobbyNetworkClient {
     position: PlayerPosition,
     activeAction: PlayerActiveAction,
     loadout: CharacterLoadout,
+    statusText?: string,
   ): void {
+    const cleanStatus = statusText?.trim().slice(0, 24) || undefined;
     if (this.selfPresence) {
       this.selfPresence = {
         ...this.selfPresence,
         position,
         activeAction,
         loadout,
+        statusText: cleanStatus,
         lastSeenAt: Date.now(),
       };
     }
@@ -153,6 +162,22 @@ export class LobbyNetworkClient {
       position,
       activeAction,
       loadout,
+      ...(statusText !== undefined ? { statusText: cleanStatus ?? '' } : {}),
+    });
+  }
+
+  sendEmote(emoteId: EmoteId): void {
+    if (this.status === 'connected') {
+      this.sendMessage({ type: 'emote', emoteId });
+      return;
+    }
+    if (!this.selfPresence) {
+      return;
+    }
+    this.callbacks.onPlayerEmote?.({
+      playerId: this.selfPresence.id,
+      emoteId,
+      timestamp: Date.now(),
     });
   }
 
@@ -327,6 +352,14 @@ export class LobbyNetworkClient {
       }
       case 'chat_broadcast': {
         this.callbacks.onChatMessage?.(msg.message);
+        break;
+      }
+      case 'player_emote': {
+        this.callbacks.onPlayerEmote?.({
+          playerId: msg.playerId,
+          emoteId: msg.emoteId,
+          timestamp: msg.timestamp,
+        });
         break;
       }
       case 'fire_lit': {

@@ -1,4 +1,4 @@
-﻿import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -62,8 +62,19 @@ function getRadioSyncState() {
   };
 }
 
+const EMOTE_COOLDOWN_MS = 600;
+const VALID_EMOTES = new Set(['heart', 'vibe', 'sleepy', 'yay', 'coffee', 'pylon']);
+
+function sanitizeStatusText(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 24);
+  return trimmed ? trimmed : undefined;
+}
+
 /** @type {Map<WebSocket, string>} */
 const socketToPlayerId = new Map();
+/** @type {Map<WebSocket, number>} */
+const socketToLastEmoteAt = new Map();
 
 function send(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) {
@@ -101,6 +112,7 @@ wss.on('connection', (ws) => {
       const player = {
         ...msg.player,
         combatLevel: 3,
+        statusText: sanitizeStatusText(msg.player.statusText),
         lastSeenAt: Date.now(),
       };
       socketToPlayerId.set(ws, player.id);
@@ -129,16 +141,39 @@ wss.on('connection', (ws) => {
       if (!existing) {
         return;
       }
+      const hasStatusField = Object.prototype.hasOwnProperty.call(msg, 'statusText');
       const updated = {
         ...existing,
         position: msg.position ?? existing.position,
         activeAction: msg.activeAction ?? existing.activeAction,
         loadout: msg.loadout ?? existing.loadout,
+        statusText: hasStatusField
+          ? sanitizeStatusText(msg.statusText)
+          : existing.statusText,
         combatLevel: 3,
         lastSeenAt: Date.now(),
       };
       players.set(playerId, updated);
       broadcast({ type: 'player_updated', player: updated }, ws);
+      return;
+    }
+
+    if (msg.type === 'emote' && typeof msg.emoteId === 'string') {
+      if (!VALID_EMOTES.has(msg.emoteId)) {
+        return;
+      }
+      const now = Date.now();
+      const lastEmoteAt = socketToLastEmoteAt.get(ws) ?? 0;
+      if (now - lastEmoteAt < EMOTE_COOLDOWN_MS) {
+        return;
+      }
+      socketToLastEmoteAt.set(ws, now);
+      broadcast({
+        type: 'player_emote',
+        playerId,
+        emoteId: msg.emoteId,
+        timestamp: now,
+      });
       return;
     }
 
@@ -198,6 +233,7 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     const playerId = socketToPlayerId.get(ws);
     socketToPlayerId.delete(ws);
+    socketToLastEmoteAt.delete(ws);
     if (playerId && players.delete(playerId)) {
       broadcast({ type: 'player_left', playerId });
     }

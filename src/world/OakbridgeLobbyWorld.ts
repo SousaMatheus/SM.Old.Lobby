@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {
+  EmoteId,
   PlayerState,
   SkillId,
   WorldFire,
@@ -256,6 +257,7 @@ export class OakbridgeLobbyWorld {
       PlayerState,
       'id' | 'combatLevel' | 'loadout' | 'position' | 'activeAction'
     >,
+    statusText?: string,
   ): void {
     this.overheadOverlay.upsertPlayer({
       id: player.id,
@@ -263,11 +265,16 @@ export class OakbridgeLobbyWorld {
       combatLevel: player.combatLevel,
       position: player.position,
       activeActionType: player.activeAction.type,
+      statusText,
     });
   }
 
   showOverheadChat(playerId: string, message: string, durationMs = 5500): void {
     this.overheadOverlay.showChatMessage(playerId, message, durationMs);
+  }
+
+  showOverheadEmote(playerId: string, emoteId: EmoteId, durationMs = 2400): void {
+    this.overheadOverlay.showEmote(playerId, emoteId, durationMs);
   }
 
   removePlayerOverhead(playerId: string): void {

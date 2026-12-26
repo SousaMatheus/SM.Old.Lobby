@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import type { PlayerActionType } from '../types/contracts';
+import { EMOTE_LIST, type EmoteId, type PlayerActionType } from '../types/contracts';
+
+const EMOTE_EMOJI_MAP: Record<EmoteId, string> = Object.fromEntries(
+  EMOTE_LIST.map((item) => [item.id, item.emoji]),
+) as Record<EmoteId, string>;
 
 export interface OverheadPlayerData {
   id: string;
@@ -7,15 +11,19 @@ export interface OverheadPlayerData {
   combatLevel: 3;
   position: { x: number; y: number; z: number };
   activeActionType: PlayerActionType;
+  statusText?: string;
 }
 
 interface OverheadEntry {
   data: OverheadPlayerData;
   rootEl: HTMLDivElement;
+  emoteEl: HTMLDivElement;
   chatEl: HTMLDivElement;
   skillBadgeEl: HTMLDivElement;
   nameEl: HTMLDivElement;
+  statusEl: HTMLDivElement;
   chatExpiresAt: number;
+  emoteExpiresAt: number;
 }
 
 const ACTION_BADGE_LABELS: Partial<Record<PlayerActionType, string>> = {
@@ -29,8 +37,8 @@ const ACTION_BADGE_LABELS: Partial<Record<PlayerActionType, string>> = {
 
 /**
  * Crisp high-DPI DOM overlay projecting OSRS overhead nametags (`Username (level-3)`),
- * bright-yellow OSRS overhead chat messages (`#ffff00`), and floating active-skill badges
- * above local & remote players in 3D space.
+ * optional status pill, bright-yellow OSRS overhead chat messages (`#ffff00`),
+ * floating active-skill badges, and rising multiplayer emote badges.
  */
 export class OverheadOverlayManager {
   private readonly layerEl: HTMLDivElement;
@@ -65,6 +73,10 @@ export class OverheadOverlayManager {
       rootEl.style.userSelect = 'none';
       rootEl.style.fontFamily = "'Trebuchet MS', 'Segoe UI', sans-serif";
 
+      const emoteEl = document.createElement('div');
+      emoteEl.className = 'osrs-overhead-emote';
+      emoteEl.style.display = 'none';
+
       const chatEl = document.createElement('div');
       chatEl.className = 'osrs-overhead-chat';
       chatEl.style.color = '#ffff00';
@@ -96,16 +108,23 @@ export class OverheadOverlayManager {
       nameEl.style.textShadow =
         '-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000';
 
-      rootEl.append(chatEl, skillBadgeEl, nameEl);
+      const statusEl = document.createElement('div');
+      statusEl.className = 'osrs-overhead-status';
+      statusEl.style.display = 'none';
+
+      rootEl.append(emoteEl, chatEl, skillBadgeEl, nameEl, statusEl);
       this.layerEl.appendChild(rootEl);
 
       entry = {
         data,
         rootEl,
+        emoteEl,
         chatEl,
         skillBadgeEl,
         nameEl,
+        statusEl,
         chatExpiresAt: 0,
+        emoteExpiresAt: 0,
       };
       this.entries.set(data.id, entry);
     }
@@ -130,6 +149,16 @@ export class OverheadOverlayManager {
     } else {
       entry.skillBadgeEl.style.display = 'none';
     }
+
+    // Optional player status pill (e.g. Codando, Café, AFK)
+    const cleanStatus = data.statusText?.trim();
+    if (cleanStatus) {
+      entry.statusEl.textContent = cleanStatus;
+      entry.statusEl.style.display = 'block';
+    } else {
+      entry.statusEl.textContent = '';
+      entry.statusEl.style.display = 'none';
+    }
   }
 
   showChatMessage(playerId: string, message: string, durationMs = 5500): void {
@@ -138,6 +167,20 @@ export class OverheadOverlayManager {
     entry.chatEl.textContent = message;
     entry.chatEl.style.display = 'block';
     entry.chatExpiresAt = Date.now() + durationMs;
+  }
+
+  showEmote(playerId: string, emoteId: EmoteId, durationMs = 2400): void {
+    const entry = this.entries.get(playerId);
+    if (!entry) return;
+    const emoji = EMOTE_EMOJI_MAP[emoteId];
+    if (!emoji) return;
+    entry.emoteEl.textContent = emoji;
+    entry.emoteEl.style.display = 'block';
+    entry.emoteEl.classList.remove('is-popping');
+    // Force animation restart for repeated emotes
+    void entry.emoteEl.offsetWidth;
+    entry.emoteEl.classList.add('is-popping');
+    entry.emoteExpiresAt = Date.now() + durationMs;
   }
 
   removePlayer(playerId: string): void {
@@ -155,6 +198,12 @@ export class OverheadOverlayManager {
         entry.chatEl.style.display = 'none';
         entry.chatEl.textContent = '';
         entry.chatExpiresAt = 0;
+      }
+      if (entry.emoteExpiresAt > 0 && now >= entry.emoteExpiresAt) {
+        entry.emoteEl.style.display = 'none';
+        entry.emoteEl.classList.remove('is-popping');
+        entry.emoteEl.textContent = '';
+        entry.emoteExpiresAt = 0;
       }
 
       this.projected.set(

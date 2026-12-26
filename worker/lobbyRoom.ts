@@ -1,19 +1,29 @@
-import type {
-  LobbyChatMessage,
-  LobbyClientMessage,
-  LobbyServerMessage,
-  RadioSyncState,
-  RemotePlayerPresence,
-  WorldFire,
+import {
+  EMOTE_LIST,
+  type EmoteId,
+  type LobbyChatMessage,
+  type LobbyClientMessage,
+  type LobbyServerMessage,
+  type RadioSyncState,
+  type RemotePlayerPresence,
+  type WorldFire,
 } from '../src/types/contracts';
 
 const FIRE_TTL_MS = 120_000;
 const MAX_ACTIVE_FIRES = 24;
 const MAX_CHAT_HISTORY = 40;
+const EMOTE_COOLDOWN_MS = 600;
+const VALID_EMOTES: ReadonlySet<string> = new Set<EmoteId>(EMOTE_LIST.map((e) => e.id));
 const RADIO_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 const RADIO_STATION_ID = 'oakbridge-lofi-fm';
 const STORAGE_KEY_FIRES = 'fires';
 const STORAGE_KEY_RECENT_CHAT = 'recentChat';
+
+function sanitizeStatusText(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 24);
+  return trimmed ? trimmed : undefined;
+}
 
 export interface HibernatableWebSocketLike {
   readyState?: number;
@@ -52,6 +62,7 @@ export interface DurableObjectNamespaceLike {
 
 interface SocketAttachment {
   player: RemotePlayerPresence;
+  lastEmoteAt?: number;
 }
 
 interface WebSocketPairConstructor {
@@ -172,6 +183,7 @@ export class LobbyRoom {
       const player: RemotePlayerPresence = {
         ...msg.player,
         combatLevel: 3,
+        statusText: sanitizeStatusText(msg.player.statusText),
         lastSeenAt: now,
       };
       ws.serializeAttachment({ player } satisfies SocketAttachment);
@@ -196,16 +208,44 @@ export class LobbyRoom {
     const existing = attachment.player;
 
     if (msg.type === 'state_update') {
+      const hasStatusField = Object.prototype.hasOwnProperty.call(msg, 'statusText');
       const updated: RemotePlayerPresence = {
         ...existing,
         position: msg.position ?? existing.position,
         activeAction: msg.activeAction ?? existing.activeAction,
         loadout: msg.loadout ?? existing.loadout,
+        statusText: hasStatusField
+          ? sanitizeStatusText(msg.statusText)
+          : existing.statusText,
         combatLevel: 3,
         lastSeenAt: now,
       };
-      ws.serializeAttachment({ player: updated } satisfies SocketAttachment);
+      ws.serializeAttachment({
+        ...attachment,
+        player: updated,
+      } satisfies SocketAttachment);
       this.broadcast({ type: 'player_updated', player: updated }, ws);
+      return;
+    }
+
+    if (msg.type === 'emote' && typeof msg.emoteId === 'string') {
+      if (!VALID_EMOTES.has(msg.emoteId)) {
+        return;
+      }
+      const lastEmoteAt = attachment.lastEmoteAt ?? 0;
+      if (now - lastEmoteAt < EMOTE_COOLDOWN_MS) {
+        return;
+      }
+      ws.serializeAttachment({
+        ...attachment,
+        lastEmoteAt: now,
+      } satisfies SocketAttachment);
+      this.broadcast({
+        type: 'player_emote',
+        playerId: existing.id,
+        emoteId: msg.emoteId as EmoteId,
+        timestamp: now,
+      });
       return;
     }
 
