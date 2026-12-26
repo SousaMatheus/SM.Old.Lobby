@@ -372,5 +372,52 @@ describe('CloudflarePlayerRepository', () => {
       );
       expect(putAttempts).toBe(1);
     });
+
+    it('throws SessionRevokedError on 401, StateConflictError on 409 without retrying, and sends keepalive PUT', async () => {
+      const state = createPlayerWithItems();
+      const repo = new CloudflarePlayerRepository({
+        apiBaseUrl: 'https://api.test',
+        maxSaveRetries: 3,
+        retryDelayMs: 1,
+      });
+
+      let callCount = 0;
+      let capturedKeepalive: boolean | undefined;
+      let nextStatus = 401;
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/login')) {
+          return new Response(
+            JSON.stringify({
+              user: { id: 'user-1', username: 'OakSkiller' },
+              token: 'tok-1',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/api/player/state') && init?.method === 'PUT') {
+          callCount += 1;
+          capturedKeepalive = (init as RequestInit & { keepalive?: boolean }).keepalive;
+          return new Response(JSON.stringify({ error: 'Rejected' }), {
+            status: nextStatus,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response('{}', { status: 404 });
+      });
+
+      await repo.login('OakSkiller', 'secret123');
+      await expect(repo.savePlayer(state)).rejects.toThrow('Rejected');
+      expect(callCount).toBe(1);
+
+      nextStatus = 409;
+      await expect(repo.savePlayer(state)).rejects.toThrow('Rejected');
+      expect(callCount).toBe(2);
+
+      nextStatus = 200;
+      repo.savePlayerKeepalive(state);
+      expect(capturedKeepalive).toBe(true);
+    });
   });
 });

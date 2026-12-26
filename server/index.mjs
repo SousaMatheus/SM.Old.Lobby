@@ -109,6 +109,21 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'join' && msg.player && typeof msg.player.id === 'string') {
+      for (const [otherWs, otherId] of socketToPlayerId.entries()) {
+        if (otherWs !== ws && otherId === msg.player.id) {
+          send(otherWs, {
+            type: 'session_replaced',
+            reason: 'Sua conta foi aberta em outra aba ou dispositivo.',
+          });
+          socketToPlayerId.delete(otherWs);
+          try {
+            otherWs.close(4009, 'Session replaced');
+          } catch {
+            // Ignore close errors
+          }
+          broadcast({ type: 'player_left', playerId: otherId }, ws);
+        }
+      }
       const player = {
         ...msg.player,
         combatLevel: 3,

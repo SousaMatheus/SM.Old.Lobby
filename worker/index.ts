@@ -14,12 +14,15 @@ import {
   createSession,
   createUser,
   deleteSession,
+  deleteSessionsByUserId,
   deleteUserById,
   findUserByGithubId,
   findUserByUsername,
   findValidSession,
+  getLatestSnapshotTime,
   getPlayerStateRow,
   insertPlayerStateJsonIfAbsent,
+  savePlayerSnapshot,
   upsertPlayerStateJson,
   upsertPlayerStateJsonIfUnchanged,
   type D1DatabaseLike,
@@ -56,6 +59,40 @@ export interface WorkerEnv {
 }
 
 const SESSION_COOKIE_NAME = 'sm_old_lobby_session';
+const DEFAULT_LOBBY_ROOM = 'oakbridge';
+const AUTH_RATE_LIMIT_MAX = 25;
+const AUTH_RATE_LIMIT_WINDOW_MS = 60_000;
+const PERIODIC_SNAPSHOT_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const HIGH_VALUE_PURCHASE_SNAPSHOT_GP = 100_000;
+
+const authRateBuckets = new Map<string, number[]>();
+
+export function resetAuthRateLimiterForTests(): void {
+  authRateBuckets.clear();
+}
+
+function getClientIp(request: Request): string | null {
+  const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
+  if (cfIp) return cfIp;
+  const fwd = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+  return fwd || null;
+}
+
+function isAuthRateLimited(request: Request, nowMs: number): boolean {
+  const ip = getClientIp(request);
+  if (!ip) {
+    return false;
+  }
+  const cutoff = nowMs - AUTH_RATE_LIMIT_WINDOW_MS;
+  const existing = (authRateBuckets.get(ip) ?? []).filter((ts) => ts > cutoff);
+  if (existing.length >= AUTH_RATE_LIMIT_MAX) {
+    authRateBuckets.set(ip, existing);
+    return true;
+  }
+  existing.push(nowMs);
+  authRateBuckets.set(ip, existing);
+  return false;
+}
 
 function parseCookies(cookieHeader: string | null): Record<string, string> {
   if (!cookieHeader) return {};
@@ -70,24 +107,46 @@ function parseCookies(cookieHeader: string | null): Record<string, string> {
   return result;
 }
 
-function extractSessionToken(request: Request): string | null {
+function extractSessionToken(request: Request, allowQueryParam = false): string | null {
   const authHeader = request.headers.get('Authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
     if (token) return token;
   }
   const cookies = parseCookies(request.headers.get('Cookie'));
-  return cookies[SESSION_COOKIE_NAME] || null;
+  if (cookies[SESSION_COOKIE_NAME]) {
+    return cookies[SESSION_COOKIE_NAME];
+  }
+  if (allowQueryParam) {
+    try {
+      const tokenParam = new URL(request.url).searchParams.get('token')?.trim();
+      if (tokenParam) return tokenParam;
+    } catch {
+      // Ignore invalid URL
+    }
+  }
+  return null;
+}
+
+function isAllowedCorsOrigin(origin: string, requestUrl: string): boolean {
+  try {
+    const reqOrigin = new URL(requestUrl).origin;
+    if (origin === reqOrigin) {
+      return true;
+    }
+  } catch {
+    // Ignore malformed request URL
+  }
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
 }
 
 function buildCorsHeaders(request: Request): Headers {
   const headers = new Headers();
+  headers.set('Vary', 'Origin');
   const origin = request.headers.get('Origin');
-  if (origin) {
+  if (origin && isAllowedCorsOrigin(origin, request.url)) {
     headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Access-Control-Allow-Credentials', 'true');
-  } else {
-    headers.set('Access-Control-Allow-Origin', '*');
   }
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
   headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -110,8 +169,37 @@ function jsonResponse(
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-function makeSessionCookie(token: string, maxAgeSec: number): string {
-  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+function makeSessionCookie(request: Request, token: string, maxAgeSec: number): string {
+  let isHttps = false;
+  try {
+    isHttps = new URL(request.url).protocol === 'https:';
+  } catch {
+    isHttps = false;
+  }
+  const secureFlag = isHttps ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secureFlag}; Max-Age=${maxAgeSec}`;
+}
+
+async function kickExistingLobbySession(
+  env: WorkerEnv,
+  userId: string,
+  reason: string,
+): Promise<void> {
+  if (!env.LOBBY_ROOM) {
+    return;
+  }
+  try {
+    const id = env.LOBBY_ROOM.idFromName(DEFAULT_LOBBY_ROOM);
+    await env.LOBBY_ROOM.get(id).fetch(
+      new Request('https://lobby.internal/internal/kick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, reason }),
+      }),
+    );
+  } catch {
+    // Best-effort instant WebSocket disconnect; D1 session revocation already guarantees blocking
+  }
 }
 
 export async function handleApiRequest(
@@ -124,6 +212,20 @@ export async function handleApiRequest(
 
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: buildCorsHeaders(request) });
+  }
+
+  if (
+    request.method === 'POST' &&
+    (path === '/api/auth/login' ||
+      path === '/api/auth/register' ||
+      path === '/api/auth/github/start') &&
+    isAuthRateLimited(request, nowMs)
+  ) {
+    return jsonResponse(
+      request,
+      { error: 'Muitas tentativas. Aguarde um minuto e tente novamente.' },
+      429,
+    );
   }
 
   if (path === '/api/health' && request.method === 'GET') {
@@ -192,6 +294,7 @@ export async function handleApiRequest(
       await upsertPlayerStateJson(env.DB, userId, JSON.stringify(cleanState), nowMs);
       rawToken = generateSessionToken();
       const tokenHash = await sha256Hex(rawToken);
+      await deleteSessionsByUserId(env.DB, userId);
       await createSession(env.DB, tokenHash, userId, nowMs + SESSION_TTL_MS, nowMs);
     } catch {
       await deleteUserById(env.DB, userId).catch(() => {});
@@ -202,6 +305,12 @@ export async function handleApiRequest(
       );
     }
 
+    await kickExistingLobbySession(
+      env,
+      userId,
+      'Sua conta foi aberta em outro dispositivo.',
+    );
+
     return jsonResponse(
       request,
       {
@@ -210,7 +319,13 @@ export async function handleApiRequest(
         state: cleanState,
       },
       201,
-      { 'Set-Cookie': makeSessionCookie(rawToken, Math.floor(SESSION_TTL_MS / 1000)) },
+      {
+        'Set-Cookie': makeSessionCookie(
+          request,
+          rawToken,
+          Math.floor(SESSION_TTL_MS / 1000),
+        ),
+      },
     );
   }
 
@@ -248,7 +363,13 @@ export async function handleApiRequest(
 
     const rawToken = generateSessionToken();
     const tokenHash = await sha256Hex(rawToken);
+    await deleteSessionsByUserId(env.DB, user.id);
     await createSession(env.DB, tokenHash, user.id, nowMs + SESSION_TTL_MS, nowMs);
+    await kickExistingLobbySession(
+      env,
+      user.id,
+      'Sua conta foi aberta em outro dispositivo.',
+    );
 
     return jsonResponse(
       request,
@@ -257,7 +378,13 @@ export async function handleApiRequest(
         token: rawToken,
       },
       200,
-      { 'Set-Cookie': makeSessionCookie(rawToken, Math.floor(SESSION_TTL_MS / 1000)) },
+      {
+        'Set-Cookie': makeSessionCookie(
+          request,
+          rawToken,
+          Math.floor(SESSION_TTL_MS / 1000),
+        ),
+      },
     );
   }
 
@@ -414,7 +541,13 @@ export async function handleApiRequest(
 
     const rawToken = generateSessionToken();
     const tokenHash = await sha256Hex(rawToken);
+    await deleteSessionsByUserId(env.DB, user.id);
     await createSession(env.DB, tokenHash, user.id, nowMs + SESSION_TTL_MS, nowMs);
+    await kickExistingLobbySession(
+      env,
+      user.id,
+      'Sua conta foi aberta em outro dispositivo.',
+    );
 
     return jsonResponse(
       request,
@@ -431,7 +564,13 @@ export async function handleApiRequest(
         state,
       },
       200,
-      { 'Set-Cookie': makeSessionCookie(rawToken, Math.floor(SESSION_TTL_MS / 1000)) },
+      {
+        'Set-Cookie': makeSessionCookie(
+          request,
+          rawToken,
+          Math.floor(SESSION_TTL_MS / 1000),
+        ),
+      },
     );
   }
 
@@ -442,7 +581,7 @@ export async function handleApiRequest(
       await deleteSession(env.DB, tokenHash);
     }
     return jsonResponse(request, { ok: true }, 200, {
-      'Set-Cookie': makeSessionCookie('', 0),
+      'Set-Cookie': makeSessionCookie(request, '', 0),
     });
   }
 
@@ -571,10 +710,11 @@ export async function handleApiRequest(
     }
 
     const nextUpdatedAt = validation.state.updatedAt;
+    const serializedNext = JSON.stringify(validation.state);
     const committed = await upsertPlayerStateJsonIfUnchanged(
       env.DB,
       session.user_id,
-      JSON.stringify(validation.state),
+      serializedNext,
       nextUpdatedAt,
       loaded.rowUpdatedAt,
     );
@@ -585,6 +725,18 @@ export async function handleApiRequest(
         409,
       );
     }
+
+    const lastSnapshotAt = await getLatestSnapshotTime(env.DB, session.user_id);
+    if (nowMs - lastSnapshotAt >= PERIODIC_SNAPSHOT_INTERVAL_MS) {
+      await savePlayerSnapshot(
+        env.DB,
+        session.user_id,
+        'periodic',
+        serializedNext,
+        nowMs,
+      );
+    }
+
     return jsonResponse(request, { ok: true, updatedAt: nextUpdatedAt });
   }
 
@@ -653,10 +805,11 @@ export async function handleApiRequest(
       return jsonResponse(request, { error: tx.error }, tx.status);
     }
 
+    const serializedState = JSON.stringify(tx.state);
     const committed = await upsertPlayerStateJsonIfUnchanged(
       env.DB,
       session.user_id,
-      JSON.stringify(tx.state),
+      serializedState,
       tx.state.updatedAt,
       loaded.rowUpdatedAt,
     );
@@ -667,6 +820,17 @@ export async function handleApiRequest(
         409,
       );
     }
+
+    if (Math.abs(tx.gpDelta) >= HIGH_VALUE_PURCHASE_SNAPSHOT_GP) {
+      await savePlayerSnapshot(
+        env.DB,
+        session.user_id,
+        `buy:${String(payload.shopItemId ?? 'item')}`,
+        serializedState,
+        nowMs,
+      );
+    }
+
     return jsonResponse(request, {
       ok: true,
       state: tx.state,
@@ -677,8 +841,6 @@ export async function handleApiRequest(
 
   return jsonResponse(request, { error: 'Not found.' }, 404);
 }
-
-const DEFAULT_LOBBY_ROOM = 'oakbridge';
 
 export function extractLobbyRoomName(pathname: string): string | null {
   if (pathname === '/ws' || pathname === '/ws/') {
@@ -706,8 +868,24 @@ export default {
       if (!env.LOBBY_ROOM) {
         return new Response('Lobby room binding unavailable.', { status: 503 });
       }
+      const forwardedHeaders = new Headers(request.headers);
+      forwardedHeaders.delete('X-Auth-User-Id');
+      forwardedHeaders.delete('X-Auth-Username');
+
+      const wsToken = extractSessionToken(request, true);
+      if (wsToken && env.DB) {
+        const tokenHash = await sha256Hex(wsToken);
+        const session = await findValidSession(env.DB, tokenHash, Date.now());
+        if (!session) {
+          return new Response('Session expired or invalid.', { status: 401 });
+        }
+        forwardedHeaders.set('X-Auth-User-Id', session.user_id);
+        forwardedHeaders.set('X-Auth-Username', session.username);
+      }
+
+      const forwardedRequest = new Request(request, { headers: forwardedHeaders });
       const id = env.LOBBY_ROOM.idFromName(roomName);
-      return env.LOBBY_ROOM.get(id).fetch(request);
+      return env.LOBBY_ROOM.get(id).fetch(forwardedRequest);
     }
     if (url.pathname.startsWith('/api/')) {
       return handleApiRequest(request, env);

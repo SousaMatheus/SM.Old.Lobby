@@ -13,6 +13,9 @@ const FIRE_TTL_MS = 120_000;
 const MAX_ACTIVE_FIRES = 24;
 const MAX_CHAT_HISTORY = 40;
 const EMOTE_COOLDOWN_MS = 600;
+const CHAT_COOLDOWN_MS = 800;
+const STATE_UPDATE_MIN_MS = 80;
+export const WS_CLOSE_SESSION_REPLACED = 4009;
 const VALID_EMOTES: ReadonlySet<string> = new Set<EmoteId>(EMOTE_LIST.map((e) => e.id));
 const RADIO_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 const RADIO_STATION_ID = 'oakbridge-lofi-fm';
@@ -61,8 +64,16 @@ export interface DurableObjectNamespaceLike {
 }
 
 interface SocketAttachment {
-  player: RemotePlayerPresence;
+  player?: RemotePlayerPresence;
+  authUserId?: string;
+  authUsername?: string;
   lastEmoteAt?: number;
+  lastChatAt?: number;
+  lastStateUpdateAt?: number;
+}
+
+interface JoinedSocketAttachment extends SocketAttachment {
+  player: RemotePlayerPresence;
 }
 
 interface WebSocketPairConstructor {
@@ -94,14 +105,22 @@ function decodeMessageText(message: string | ArrayBuffer): string | null {
   return null;
 }
 
-function readAttachment(ws: HibernatableWebSocketLike): SocketAttachment | null {
+function readRawAttachment(ws: HibernatableWebSocketLike): SocketAttachment | null {
   try {
     const raw = ws.deserializeAttachment() as SocketAttachment | null | undefined;
-    if (raw && raw.player && typeof raw.player.id === 'string') {
+    if (raw && typeof raw === 'object') {
       return raw;
     }
   } catch {
     // Ignore invalid/missing attachments
+  }
+  return null;
+}
+
+function readAttachment(ws: HibernatableWebSocketLike): JoinedSocketAttachment | null {
+  const raw = readRawAttachment(ws);
+  if (raw && raw.player && typeof raw.player.id === 'string') {
+    return raw as JoinedSocketAttachment;
   }
   return null;
 }
@@ -132,6 +151,35 @@ export class LobbyRoom {
   }
 
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname === '/internal/kick') {
+      let payload: { userId?: string; reason?: string } = {};
+      try {
+        payload = (await request.json()) as { userId?: string; reason?: string };
+      } catch {
+        return new Response(JSON.stringify({ ok: false, error: 'Invalid JSON.' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+      if (!userId) {
+        return new Response(JSON.stringify({ ok: false, error: 'Missing userId.' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const reason =
+        typeof payload.reason === 'string' && payload.reason.trim()
+          ? payload.reason.trim()
+          : 'Sua conta foi aberta em outro dispositivo.';
+      const kicked = this.kickUserSockets(userId, reason);
+      return new Response(JSON.stringify({ ok: true, kicked }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     const upgradeHeader = request.headers.get('Upgrade');
     if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
       return new Response('Expected Upgrade: websocket', { status: 426 });
@@ -146,7 +194,16 @@ export class LobbyRoom {
     const client = pair[0];
     const server = pair[1];
 
+    const authUserId = request.headers.get('X-Auth-User-Id')?.trim() || undefined;
+    const authUsername = request.headers.get('X-Auth-Username')?.trim() || undefined;
+
     this.ctx.acceptWebSocket(server);
+    if (authUserId) {
+      server.serializeAttachment({
+        authUserId,
+        authUsername,
+      } satisfies SocketAttachment);
+    }
 
     return new Response(null, {
       status: 101,
@@ -180,13 +237,34 @@ export class LobbyRoom {
     await this.pruneExpiredFires(now);
 
     if (msg.type === 'join' && msg.player && typeof msg.player.id === 'string') {
+      const existingRaw = readRawAttachment(ws);
+      const authoritativeId = existingRaw?.authUserId ?? msg.player.id;
+      const authoritativeUsername =
+        existingRaw?.authUsername ?? msg.player.loadout?.username ?? 'Skiller';
       const player: RemotePlayerPresence = {
         ...msg.player,
+        id: authoritativeId,
+        loadout: {
+          ...msg.player.loadout,
+          username: authoritativeUsername,
+        },
         combatLevel: 3,
         statusText: sanitizeStatusText(msg.player.statusText),
         lastSeenAt: now,
       };
-      ws.serializeAttachment({ player } satisfies SocketAttachment);
+
+      // Strictly enforce single active connection per account (don't wipe a newer pre-join socket's auth)
+      this.kickUserSockets(
+        player.id,
+        'Sua conta foi aberta em outra aba ou dispositivo.',
+        ws,
+        false,
+      );
+
+      ws.serializeAttachment({
+        ...existingRaw,
+        player,
+      } satisfies SocketAttachment);
 
       sendJson(ws, {
         type: 'welcome',
@@ -208,12 +286,22 @@ export class LobbyRoom {
     const existing = attachment.player;
 
     if (msg.type === 'state_update') {
+      const lastUpdateAt = attachment.lastStateUpdateAt ?? 0;
+      if (now - lastUpdateAt < STATE_UPDATE_MIN_MS) {
+        return;
+      }
       const hasStatusField = Object.prototype.hasOwnProperty.call(msg, 'statusText');
+      const nextLoadout = msg.loadout
+        ? {
+            ...msg.loadout,
+            username: attachment.authUsername ?? existing.loadout.username,
+          }
+        : existing.loadout;
       const updated: RemotePlayerPresence = {
         ...existing,
         position: msg.position ?? existing.position,
         activeAction: msg.activeAction ?? existing.activeAction,
-        loadout: msg.loadout ?? existing.loadout,
+        loadout: nextLoadout,
         statusText: hasStatusField
           ? sanitizeStatusText(msg.statusText)
           : existing.statusText,
@@ -223,6 +311,7 @@ export class LobbyRoom {
       ws.serializeAttachment({
         ...attachment,
         player: updated,
+        lastStateUpdateAt: now,
       } satisfies SocketAttachment);
       this.broadcast({ type: 'player_updated', player: updated }, ws);
       return;
@@ -250,10 +339,18 @@ export class LobbyRoom {
     }
 
     if (msg.type === 'chat' && typeof msg.text === 'string') {
+      const lastChatAt = attachment.lastChatAt ?? 0;
+      if (now - lastChatAt < CHAT_COOLDOWN_MS) {
+        return;
+      }
       const chatText = msg.text.trim().slice(0, 160);
       if (!chatText) {
         return;
       }
+      ws.serializeAttachment({
+        ...attachment,
+        lastChatAt: now,
+      } satisfies SocketAttachment);
       const chatMessage: LobbyChatMessage = {
         id: `msg-${now}-${Math.random().toString(36).slice(2, 7)}`,
         senderId: existing.id,
@@ -339,6 +436,36 @@ export class LobbyRoom {
     await this.pruneExpiredFires(now);
     await this.scheduleNextFireAlarm();
     this.broadcast({ type: 'radio_sync', radio: getRadioSyncState(now) });
+  }
+
+  private kickUserSockets(
+    userId: string,
+    reason: string,
+    excludeSocket?: HibernatableWebSocketLike,
+    includePreAuth = true,
+  ): number {
+    let kicked = 0;
+    for (const socket of this.ctx.getWebSockets()) {
+      if (socket === excludeSocket) {
+        continue;
+      }
+      const raw = readRawAttachment(socket);
+      const matches =
+        raw?.player?.id === userId || (includePreAuth && raw?.authUserId === userId);
+      if (!matches) {
+        continue;
+      }
+      kicked += 1;
+      sendJson(socket, { type: 'session_replaced', reason });
+      socket.serializeAttachment(null);
+      try {
+        socket.close(WS_CLOSE_SESSION_REPLACED, 'Session replaced');
+      } catch {
+        // Socket may already be closed
+      }
+      this.broadcast({ type: 'player_left', playerId: userId }, excludeSocket);
+    }
+    return kicked;
   }
 
   private handleSocketDisconnect(ws: HibernatableWebSocketLike): void {

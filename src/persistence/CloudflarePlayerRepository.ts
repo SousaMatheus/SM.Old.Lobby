@@ -7,6 +7,23 @@ export interface ShopTransactionResult {
   gpDelta?: number;
   message?: string;
   error?: string;
+  status?: number;
+}
+
+export class SessionRevokedError extends Error {
+  public constructor(message = 'Sua conta foi aberta em outro dispositivo.') {
+    super(message);
+    this.name = 'SessionRevokedError';
+  }
+}
+
+export class StateConflictError extends Error {
+  public constructor(
+    message = 'O progresso foi atualizado em outro dispositivo. Recarregue para sincronizar.',
+  ) {
+    super(message);
+    this.name = 'StateConflictError';
+  }
 }
 
 export interface AuthUser {
@@ -94,6 +111,10 @@ export class CloudflarePlayerRepository implements PlayerRepository {
 
   public getCurrentUser(): AuthUser | null {
     return this.currentUser;
+  }
+
+  public getSessionToken(): string | null {
+    return this.sessionToken;
   }
 
   public isAuthenticated(): boolean {
@@ -464,12 +485,21 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         }
 
         // Do not retry deterministic 4xx client/validation rejections
+        if (res.status === 401) {
+          throw new SessionRevokedError(message);
+        }
+        if (res.status === 409) {
+          throw new StateConflictError(message);
+        }
         if (res.status >= 400 && res.status < 500) {
           throw new NonRetryableSaveError(message);
         }
 
         lastError = new Error(message);
       } catch (err) {
+        if (err instanceof SessionRevokedError || err instanceof StateConflictError) {
+          throw err;
+        }
         if (err instanceof NonRetryableSaveError) {
           throw new Error(err.message);
         }
@@ -487,6 +517,25 @@ export class CloudflarePlayerRepository implements PlayerRepository {
     }
 
     throw lastError ?? new Error('Failed to save account state.');
+  }
+
+  public savePlayerKeepalive(state: PlayerState): void {
+    if (!this.currentUser) {
+      return;
+    }
+    try {
+      void fetch(this.apiUrl('/api/player/state'), {
+        method: 'PUT',
+        credentials: 'include',
+        keepalive: true,
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ state }),
+      }).catch(() => {
+        // Best-effort keepalive flush during tab hide/close
+      });
+    } catch {
+      // Ignore fetch/network errors on page unload
+    }
   }
 
   public async sellResource(
@@ -510,10 +559,15 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         error?: string;
       };
       if (!res.ok || !data.state) {
-        return { ok: false, error: data.error ?? 'Falha ao vender recurso.' };
+        return {
+          ok: false,
+          status: res.status,
+          error: data.error ?? 'Falha ao vender recurso.',
+        };
       }
       return {
         ok: true,
+        status: res.status,
         state: data.state,
         gpDelta: data.gpDelta,
         message: data.message,
@@ -541,10 +595,15 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         error?: string;
       };
       if (!res.ok || !data.state) {
-        return { ok: false, error: data.error ?? 'Falha ao vender recursos.' };
+        return {
+          ok: false,
+          status: res.status,
+          error: data.error ?? 'Falha ao vender recursos.',
+        };
       }
       return {
         ok: true,
+        status: res.status,
         state: data.state,
         gpDelta: data.gpDelta,
         message: data.message,
@@ -575,10 +634,15 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         error?: string;
       };
       if (!res.ok || !data.state) {
-        return { ok: false, error: data.error ?? 'Falha ao comprar item.' };
+        return {
+          ok: false,
+          status: res.status,
+          error: data.error ?? 'Falha ao comprar item.',
+        };
       }
       return {
         ok: true,
+        status: res.status,
         state: data.state,
         gpDelta: data.gpDelta,
         message: data.message,

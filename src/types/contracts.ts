@@ -280,4 +280,7 @@ export type LobbyServerMessage =
   | { type: 'fire_lit'; fire: WorldFire }
   | { type: 'fire_expired'; fireId: string }
   | { type: 'radio_sync'; radio: RadioSyncState }
-  | { type: 'pong'; clientNowMs: number; serverNowMs: number };
+  | { type: 'pong'; clientNowMs: number; serverNowMs: number }
+  | { type: 'session_replaced'; reason: string };
+
+export type SaveSyncStatus = 'saved' | 'saving' | 'unsaved' | 'conflict';

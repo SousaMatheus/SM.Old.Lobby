@@ -18,7 +18,11 @@ import {
   startVersionWatcher,
   type VersionWatcherHandle,
 } from './network';
-import { CloudflarePlayerRepository } from './persistence';
+import {
+  CloudflarePlayerRepository,
+  SessionRevokedError,
+  StateConflictError,
+} from './persistence';
 import type {
   AmuletId,
   ArmorTrim,
@@ -120,6 +124,8 @@ export class OldLobbyApp {
   private elapsedSec = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private inFlightSave: Promise<void> | null = null;
+  private saveQueued = false;
+  private sessionDisplaced = false;
   private saveRevision = 0;
   private failedSaveRevision = 0;
   private accountSessionCounter = 0;
@@ -130,6 +136,12 @@ export class OldLobbyApp {
   private lastNetworkSyncAt = 0;
   private lastCindermawRoarAt = 0;
   private isDisposed = false;
+  private readonly tabInstanceId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  private tabChannel: BroadcastChannel | null = null;
+  private displacedOverlayEl: HTMLDivElement | null = null;
 
   constructor(canvasHost: HTMLElement, uiRoot: HTMLElement) {
     this.canvasHost = canvasHost;
@@ -467,6 +479,8 @@ export class OldLobbyApp {
             const cur = this.engine.getState();
             this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
             this.creator.setLoadout(cur.loadout);
+            this.claimSingleTabSession(result.user.id);
+            this.reconnectNetwork(cur);
             if (!this.hasSavedProgress(cur)) {
               this.creator.open(cur.loadout, cur.ownedEquipment, cur.skills);
             }
@@ -516,6 +530,8 @@ export class OldLobbyApp {
             const cur = this.engine.getState();
             this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
             this.creator.setLoadout(cur.loadout);
+            this.claimSingleTabSession(result.user.id);
+            this.reconnectNetwork(cur);
             this.creator.open(cur.loadout, cur.ownedEquipment, cur.skills);
           }
           return result;
@@ -559,6 +575,8 @@ export class OldLobbyApp {
           const cur = this.engine.getState();
           this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
           this.creator.setLoadout(cur.loadout);
+          this.claimSingleTabSession(result.user.id);
+          this.reconnectNetwork(cur);
           if (!this.hasSavedProgress(cur)) {
             this.creator.open(cur.loadout, cur.ownedEquipment, cur.skills);
           }
@@ -593,7 +611,15 @@ export class OldLobbyApp {
           this.accountSessionCounter += 1;
           this.failedSaveRevision = 0;
           await this.repository.logout();
+          this.network?.disconnect();
+          for (const [id, entry] of this.remotePlayers.entries()) {
+            this.world.removeRemotePlayerObject(id);
+            entry.avatar.dispose();
+          }
+          this.remotePlayers.clear();
+          this.hud.updateOnlineCount(1);
           this.hasUnsavedProgress = false;
+          this.hud.updateSaveStatus('saved');
           const freshState = createInitialPlayerState(undefined, Date.now());
           this.engine = new GameEngine({
             initialState: freshState,
@@ -613,18 +639,20 @@ export class OldLobbyApp {
       },
     });
 
+    this.initSingleTabChannel();
+
     if (existingUser) {
+      this.claimSingleTabSession(existingUser.id);
       if (!this.hasSavedProgress(this.engine.getState())) {
         this.creator.open();
       }
+      this.initNetwork(initialState);
     } else {
       const unreachableNotice = this.repository.isBackendAvailable()
         ? undefined
         : 'Backend API is currently unreachable. Login is required to enter the lobby and save progress.';
       this.authModal.open('login', null, unreachableNotice);
     }
-
-    this.initNetwork(initialState);
     this.versionWatcher = startVersionWatcher({
       onUpdateAvailable: () => {
         if (!this.isDisposed) {
@@ -634,6 +662,8 @@ export class OldLobbyApp {
     });
 
     window.addEventListener('beforeunload', this.handleBeforeUnload);
+    window.addEventListener('pagehide', this.handlePageHide);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.lastFrameTime = performance.now();
     this.lastEngineTickMs = Date.now();
     this.afkHeartbeatId = window.setInterval(() => {
@@ -651,7 +681,7 @@ export class OldLobbyApp {
   }
 
   private initNetwork(initialState: PlayerState): void {
-    this.lobbyConnectionId = initialState.id;
+    this.lobbyConnectionId = this.repository.getCurrentUser()?.id ?? initialState.id;
     const isLocalHost =
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1';
@@ -709,18 +739,131 @@ export class OldLobbyApp {
         onRadioSync: (radio) => {
           this.radio.setClockOffsetMs(radio.serverNowMs - Date.now());
         },
+        onSessionReplaced: (reason) => {
+          this.handleSessionDisplaced(reason);
+        },
       },
     });
 
-    this.network.connect({
-      id: this.lobbyConnectionId,
-      combatLevel: 3,
-      loadout: initialState.loadout,
-      position: initialState.position,
-      activeAction: initialState.activeAction,
-      statusText: this.localStatusText || undefined,
-      lastSeenAt: Date.now(),
+    this.network.connect(
+      {
+        id: this.lobbyConnectionId,
+        combatLevel: 3,
+        loadout: initialState.loadout,
+        position: initialState.position,
+        activeAction: initialState.activeAction,
+        statusText: this.localStatusText || undefined,
+        lastSeenAt: Date.now(),
+      },
+      this.repository.getSessionToken(),
+    );
+  }
+
+  private reconnectNetwork(state: PlayerState): void {
+    if (this.sessionDisplaced) {
+      return;
+    }
+    this.network?.disconnect();
+    for (const [id, entry] of this.remotePlayers.entries()) {
+      this.world.removeRemotePlayerObject(id);
+      entry.avatar.dispose();
+    }
+    this.remotePlayers.clear();
+    this.initNetwork(state);
+  }
+
+  private initSingleTabChannel(): void {
+    if (typeof BroadcastChannel === 'undefined' || this.tabChannel) {
+      return;
+    }
+    try {
+      const channel = new BroadcastChannel('sm-old-lobby:single-tab');
+      channel.addEventListener('message', (event) => {
+        const data = event.data as {
+          type?: string;
+          userId?: string;
+          tabId?: string;
+        } | null;
+        if (!data || data.type !== 'claim' || !data.userId || !data.tabId) {
+          return;
+        }
+        const activeUser = this.repository.getCurrentUser();
+        if (
+          activeUser &&
+          activeUser.id === data.userId &&
+          data.tabId !== this.tabInstanceId
+        ) {
+          this.handleSessionDisplaced(
+            'Sua conta foi aberta em outra aba deste dispositivo.',
+          );
+        }
+      });
+      this.tabChannel = channel;
+    } catch {
+      // BroadcastChannel unavailable
+    }
+  }
+
+  private claimSingleTabSession(userId: string): void {
+    if (!this.tabChannel || !userId) {
+      return;
+    }
+    try {
+      this.tabChannel.postMessage({
+        type: 'claim',
+        userId,
+        tabId: this.tabInstanceId,
+      });
+    } catch {
+      // Ignore postMessage failures
+    }
+  }
+
+  private handleSessionDisplaced(reason: string): void {
+    if (this.sessionDisplaced || this.isDisposed) {
+      return;
+    }
+    this.sessionDisplaced = true;
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.saveQueued = false;
+    this.engine?.stopAction(Date.now());
+    this.network?.disconnect();
+    this.hud?.updateSaveStatus('conflict', reason);
+
+    if (this.displacedOverlayEl) {
+      return;
+    }
+
+    const overlay = document.createElement('div');
+    overlay.className = 'osrs-displaced-overlay';
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Sessão encerrada neste dispositivo');
+
+    const card = document.createElement('div');
+    card.className = 'osrs-displaced-card';
+
+    const title = document.createElement('h2');
+    title.textContent = 'Sessão encerrada neste dispositivo';
+
+    const desc = document.createElement('p');
+    desc.textContent = reason || 'Sua conta foi aberta em outro dispositivo.';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'osrs-btn osrs-btn-primary';
+    btn.textContent = 'Assumir sessão aqui';
+    btn.addEventListener('click', () => {
+      window.location.reload();
     });
+
+    card.append(title, desc, btn);
+    overlay.appendChild(card);
+    this.uiRoot.appendChild(overlay);
+    this.displacedOverlayEl = overlay;
   }
 
   private upsertRemotePlayer(presence: RemotePlayerPresence): void {
@@ -925,6 +1068,10 @@ export class OldLobbyApp {
       if (res.ok && res.state) {
         this.sound.playEquip();
         this.applyAuthoritativeShopState(res.state, res.message);
+      } else if (res.status === 401) {
+        this.handleSessionDisplaced(
+          res.error ?? 'Sua conta foi aberta em outro dispositivo.',
+        );
       } else {
         this.shopModal.setStatus(res.error ?? 'Falha ao vender item.', 'error');
       }
@@ -941,6 +1088,10 @@ export class OldLobbyApp {
       if (res.ok && res.state) {
         this.sound.playEquip();
         this.applyAuthoritativeShopState(res.state, res.message);
+      } else if (res.status === 401) {
+        this.handleSessionDisplaced(
+          res.error ?? 'Sua conta foi aberta em outro dispositivo.',
+        );
       } else {
         this.shopModal.setStatus(res.error ?? 'Falha ao vender recursos.', 'error');
       }
@@ -957,6 +1108,10 @@ export class OldLobbyApp {
       if (res.ok && res.state) {
         this.sound.playEquip();
         this.applyAuthoritativeShopState(res.state, res.message);
+      } else if (res.status === 401) {
+        this.handleSessionDisplaced(
+          res.error ?? 'Sua conta foi aberta em outro dispositivo.',
+        );
       } else {
         this.shopModal.setStatus(res.error ?? 'Falha ao comprar item.', 'error');
       }
@@ -1223,7 +1378,7 @@ export class OldLobbyApp {
   };
 
   private scheduleSave(): void {
-    if (this.saveTimer !== null) return;
+    if (this.sessionDisplaced || this.saveTimer !== null) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
       this.persistNow();
@@ -1235,15 +1390,26 @@ export class OldLobbyApp {
   }
 
   private async persistNowAsync(): Promise<void> {
-    if (!this.repository.isAuthenticated()) {
+    if (this.sessionDisplaced || !this.repository.isAuthenticated()) {
       return;
     }
+    if (this.inFlightSave) {
+      this.saveQueued = true;
+      await this.inFlightSave;
+      return;
+    }
+
     const rev = ++this.saveRevision;
     const sessionCounter = this.accountSessionCounter;
+    this.hud?.updateSaveStatus('saving');
+
     const savePromise = this.repository
       .savePlayer(this.engine.getState())
       .then(() => {
-        if (this.accountSessionCounter !== sessionCounter) return;
+        if (this.accountSessionCounter !== sessionCounter || this.sessionDisplaced) {
+          return;
+        }
+        this.hud?.updateSaveStatus('saved');
         if (this.hasUnsavedProgress && rev >= this.failedSaveRevision) {
           this.hasUnsavedProgress = false;
           const user = this.repository.getCurrentUser();
@@ -1253,10 +1419,20 @@ export class OldLobbyApp {
           );
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (this.isDisposed || this.accountSessionCounter !== sessionCounter) return;
+        if (err instanceof SessionRevokedError) {
+          this.handleSessionDisplaced(err.message);
+          return;
+        }
+        if (err instanceof StateConflictError) {
+          this.hud?.updateSaveStatus('conflict', err.message);
+          this.handleSessionDisplaced(err.message);
+          return;
+        }
         this.failedSaveRevision = Math.max(this.failedSaveRevision, rev);
         this.hasUnsavedProgress = true;
+        this.hud?.updateSaveStatus('unsaved');
         const user = this.repository.getCurrentUser();
         if (user) {
           this.hud?.updateAccountStatus(`Conta: ${user.username} · Unsaved`, true);
@@ -1273,6 +1449,10 @@ export class OldLobbyApp {
       .finally(() => {
         if (this.inFlightSave === savePromise) {
           this.inFlightSave = null;
+        }
+        if (this.saveQueued && !this.sessionDisplaced && !this.isDisposed) {
+          this.saveQueued = false;
+          void this.persistNowAsync();
         }
       });
 
@@ -1299,7 +1479,12 @@ export class OldLobbyApp {
     reloadBtn.addEventListener('click', () => {
       this.sound.unlock();
       this.sound.playUiClick();
-      window.location.reload();
+      reloadBtn.disabled = true;
+      void this.persistNowAsync()
+        .catch(() => {})
+        .finally(() => {
+          window.location.reload();
+        });
     });
 
     const closeBtn = document.createElement('button');
@@ -1323,8 +1508,25 @@ export class OldLobbyApp {
     }
   }
 
+  private flushKeepaliveSave(): void {
+    if (this.sessionDisplaced || !this.repository.isAuthenticated()) {
+      return;
+    }
+    this.repository.savePlayerKeepalive(this.engine.getState());
+  }
+
   private readonly handleBeforeUnload = (): void => {
-    this.persistNow();
+    this.flushKeepaliveSave();
+  };
+
+  private readonly handlePageHide = (): void => {
+    this.flushKeepaliveSave();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') {
+      this.flushKeepaliveSave();
+    }
   };
 
   public dispose(): void {
@@ -1332,6 +1534,14 @@ export class OldLobbyApp {
     this.versionWatcher?.stop();
     this.versionWatcher = null;
     this.dismissUpdateBanner();
+    if (this.displacedOverlayEl) {
+      this.displacedOverlayEl.remove();
+      this.displacedOverlayEl = null;
+    }
+    if (this.tabChannel) {
+      this.tabChannel.close();
+      this.tabChannel = null;
+    }
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -1345,7 +1555,9 @@ export class OldLobbyApp {
       this.saveTimer = null;
     }
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
-    this.persistNow();
+    window.removeEventListener('pagehide', this.handlePageHide);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.flushKeepaliveSave();
     this.network?.disconnect();
     for (const entry of this.remotePlayers.values()) {
       entry.avatar.dispose();
