@@ -18,6 +18,18 @@ export interface UserRow {
   password_hash: string;
   password_salt: string;
   created_at: number;
+  github_id?: number | null;
+  github_login?: string | null;
+  avatar_url?: string | null;
+}
+
+export interface CreateGithubUserInput {
+  id: string;
+  username: string;
+  githubId: number;
+  githubLogin: string;
+  avatarUrl: string | null;
+  nowMs: number;
 }
 
 export interface SessionJoinRow {
@@ -25,6 +37,8 @@ export interface SessionJoinRow {
   user_id: string;
   username: string;
   expires_at: number;
+  github_login?: string | null;
+  avatar_url?: string | null;
 }
 
 export interface PlayerStateRow {
@@ -39,9 +53,21 @@ export async function findUserByUsername(
 ): Promise<UserRow | null> {
   return db
     .prepare(
-      'SELECT id, username, password_hash, password_salt, created_at FROM users WHERE username = ?1',
+      'SELECT id, username, password_hash, password_salt, created_at, github_id, github_login, avatar_url FROM users WHERE username = ?1',
     )
     .bind(username)
+    .first<UserRow>();
+}
+
+export async function findUserByGithubId(
+  db: D1DatabaseLike,
+  githubId: number,
+): Promise<UserRow | null> {
+  return db
+    .prepare(
+      'SELECT id, username, password_hash, password_salt, created_at, github_id, github_login, avatar_url FROM users WHERE github_id = ?1',
+    )
+    .bind(githubId)
     .first<UserRow>();
 }
 
@@ -58,6 +84,33 @@ export async function createUser(db: D1DatabaseLike, user: UserRow): Promise<voi
       user.created_at,
     )
     .run();
+}
+
+export async function createGithubUser(
+  db: D1DatabaseLike,
+  input: CreateGithubUserInput,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO users (id, username, password_hash, password_salt, created_at, github_id, github_login, avatar_url)
+       VALUES (?1, ?2, '', '', ?3, ?4, ?5, ?6)`,
+    )
+    .bind(
+      input.id,
+      input.username,
+      input.nowMs,
+      input.githubId,
+      input.githubLogin,
+      input.avatarUrl,
+    )
+    .run();
+}
+
+export async function countUsers(db: D1DatabaseLike): Promise<number> {
+  const row = await db
+    .prepare('SELECT COUNT(*) AS count FROM users')
+    .first<{ count: number }>();
+  return typeof row?.count === 'number' && Number.isFinite(row.count) ? row.count : 0;
 }
 
 export async function deleteUserById(
@@ -89,7 +142,7 @@ export async function findValidSession(
 ): Promise<SessionJoinRow | null> {
   return db
     .prepare(
-      `SELECT s.token_hash, s.user_id, u.username, s.expires_at
+      `SELECT s.token_hash, s.user_id, u.username, u.github_login, u.avatar_url, s.expires_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?1 AND s.expires_at > ?2`,

@@ -9,10 +9,13 @@ import {
 } from './auth';
 import type { PlayerState } from '../src/types/contracts';
 import {
+  countUsers,
+  createGithubUser,
   createSession,
   createUser,
   deleteSession,
   deleteUserById,
+  findUserByGithubId,
   findUserByUsername,
   findValidSession,
   getPlayerStateRow,
@@ -21,6 +24,13 @@ import {
   upsertPlayerStateJsonIfUnchanged,
   type D1DatabaseLike,
 } from './db';
+import {
+  fetchGithubUser,
+  formatCollisionUsername,
+  pollGithubDeviceToken,
+  requestGithubDeviceCode,
+  sanitizeGithubUsername,
+} from './githubOAuth';
 import {
   createCleanAccountState,
   validatePlayerStateTransition,
@@ -33,6 +43,7 @@ export interface AssetsFetcherLike {
 export interface WorkerEnv {
   DB: D1DatabaseLike;
   ASSETS?: AssetsFetcherLike;
+  GITHUB_CLIENT_ID?: string;
 }
 
 const SESSION_COOKIE_NAME = 'sm_old_lobby_session';
@@ -108,6 +119,11 @@ export async function handleApiRequest(
 
   if (path === '/api/health' && request.method === 'GET') {
     return jsonResponse(request, { ok: true, service: 'sm-old-lobby', nowMs });
+  }
+
+  if (path === '/api/stats' && request.method === 'GET') {
+    const registeredUsers = await countUsers(env.DB);
+    return jsonResponse(request, { ok: true, registeredUsers });
   }
 
   if (path === '/api/auth/register' && request.method === 'POST') {
@@ -196,7 +212,7 @@ export async function handleApiRequest(
     }
 
     const user = await findUserByUsername(env.DB, cleanUser);
-    if (!user) {
+    if (!user || !user.password_hash || !user.password_salt) {
       return jsonResponse(request, { error: 'Invalid username or password.' }, 401);
     }
 
@@ -218,6 +234,162 @@ export async function handleApiRequest(
       {
         user: { id: user.id, username: user.username },
         token: rawToken,
+      },
+      200,
+      { 'Set-Cookie': makeSessionCookie(rawToken, Math.floor(SESSION_TTL_MS / 1000)) },
+    );
+  }
+
+  if (path === '/api/auth/github/start' && request.method === 'POST') {
+    const clientId = (env.GITHUB_CLIENT_ID ?? '').trim();
+    if (!clientId) {
+      return jsonResponse(
+        request,
+        { error: 'GitHub OAuth is not configured on this server yet.' },
+        503,
+      );
+    }
+
+    try {
+      const device = await requestGithubDeviceCode(clientId);
+      return jsonResponse(request, device, 200);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to start GitHub Device Flow.';
+      return jsonResponse(request, { error: message }, 502);
+    }
+  }
+
+  if (path === '/api/auth/github/poll' && request.method === 'POST') {
+    const clientId = (env.GITHUB_CLIENT_ID ?? '').trim();
+    if (!clientId) {
+      return jsonResponse(
+        request,
+        { error: 'GitHub OAuth is not configured on this server yet.' },
+        503,
+      );
+    }
+
+    let payload: { deviceCode?: string };
+    try {
+      payload = (await request.json()) as { deviceCode?: string };
+    } catch {
+      return jsonResponse(request, { error: 'Invalid JSON body.' }, 400);
+    }
+
+    const deviceCode = (payload.deviceCode ?? '').trim();
+    if (!deviceCode) {
+      return jsonResponse(request, { error: 'Missing deviceCode.' }, 400);
+    }
+
+    const poll = await pollGithubDeviceToken(clientId, deviceCode);
+    if (poll.status === 'pending') {
+      return jsonResponse(request, { status: 'pending' }, 200);
+    }
+    if (poll.status === 'slow_down') {
+      return jsonResponse(
+        request,
+        { status: 'slow_down', interval: poll.interval },
+        200,
+      );
+    }
+    if (poll.status === 'error') {
+      return jsonResponse(request, { status: 'error', error: poll.error }, 400);
+    }
+
+    let profile;
+    try {
+      profile = await fetchGithubUser(poll.accessToken);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to fetch GitHub profile.';
+      return jsonResponse(request, { error: message }, 502);
+    }
+
+    let user = await findUserByGithubId(env.DB, profile.id);
+    if (!user) {
+      const baseUsername = sanitizeGithubUsername(profile.login);
+      let candidate = baseUsername;
+      let attempt = 2;
+      while (await findUserByUsername(env.DB, candidate)) {
+        const suffix =
+          attempt <= 20 ? String(attempt) : crypto.randomUUID().slice(0, 4);
+        candidate = formatCollisionUsername(baseUsername, suffix);
+        attempt += 1;
+      }
+
+      const userId = crypto.randomUUID();
+      await createGithubUser(env.DB, {
+        id: userId,
+        username: candidate,
+        githubId: profile.id,
+        githubLogin: profile.login,
+        avatarUrl: profile.avatarUrl,
+        nowMs,
+      });
+
+      const cleanState = createCleanAccountState(userId, candidate, undefined, nowMs);
+      await insertPlayerStateJsonIfAbsent(
+        env.DB,
+        userId,
+        JSON.stringify(cleanState),
+        nowMs,
+      );
+      user = {
+        id: userId,
+        username: candidate,
+        password_hash: '',
+        password_salt: '',
+        created_at: nowMs,
+        github_id: profile.id,
+        github_login: profile.login,
+        avatar_url: profile.avatarUrl,
+      };
+    }
+
+    let stateRow = await getPlayerStateRow(env.DB, user.id);
+    let state: PlayerState | null = null;
+    if (!stateRow) {
+      const cleanState = createCleanAccountState(
+        user.id,
+        user.username,
+        undefined,
+        nowMs,
+      );
+      await insertPlayerStateJsonIfAbsent(
+        env.DB,
+        user.id,
+        JSON.stringify(cleanState),
+        nowMs,
+      );
+      stateRow = await getPlayerStateRow(env.DB, user.id);
+      state = cleanState;
+    }
+    if (stateRow) {
+      try {
+        state = JSON.parse(stateRow.state_json) as PlayerState;
+      } catch {
+        state = state ?? null;
+      }
+    }
+
+    const rawToken = generateSessionToken();
+    const tokenHash = await sha256Hex(rawToken);
+    await createSession(env.DB, tokenHash, user.id, nowMs + SESSION_TTL_MS, nowMs);
+
+    return jsonResponse(
+      request,
+      {
+        ok: true,
+        status: 'ok',
+        token: rawToken,
+        user: {
+          id: user.id,
+          username: user.username,
+          githubLogin: user.github_login ?? null,
+          avatarUrl: user.avatar_url ?? null,
+        },
+        state,
       },
       200,
       { 'Set-Cookie': makeSessionCookie(rawToken, Math.floor(SESSION_TTL_MS / 1000)) },
@@ -249,7 +421,12 @@ export async function handleApiRequest(
 
   if (path === '/api/auth/me' && request.method === 'GET') {
     return jsonResponse(request, {
-      user: { id: session.user_id, username: session.username },
+      user: {
+        id: session.user_id,
+        username: session.username,
+        ...(session.github_login ? { githubLogin: session.github_login } : {}),
+        ...(session.avatar_url ? { avatarUrl: session.avatar_url } : {}),
+      },
     });
   }
 
