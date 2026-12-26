@@ -19,6 +19,7 @@ import {
 import { CloudflarePlayerRepository } from './persistence';
 import type {
   CharacterLoadout,
+  EmoteId,
   PlayerState,
   RemotePlayerPresence,
   SkillId,
@@ -99,6 +100,7 @@ export class OldLobbyApp {
   private hasUnsavedProgress = false;
   private lastSaveWarningAt = 0;
   private lobbyConnectionId = 'local-player';
+  private localStatusText = '';
   private lastNetworkSyncAt = 0;
   private lastCindermawRoarAt = 0;
   private isDisposed = false;
@@ -110,6 +112,16 @@ export class OldLobbyApp {
     this.sound = new OSRSSoundEngine();
     this.radio = new ClockSyncedOSRSRadio();
     this.ambient = new AmbientSoundscape();
+  }
+
+  private hasSavedProgress(state: PlayerState): boolean {
+    if (Object.values(state.skills).some((skill) => skill.xp > 0)) {
+      return true;
+    }
+    if (Object.values(state.inventory).some((stack) => (stack?.quantity ?? 0) > 0)) {
+      return true;
+    }
+    return state.loadout.username !== 'Adventurer';
   }
 
   public async start(): Promise<void> {
@@ -190,6 +202,28 @@ export class OldLobbyApp {
           this.creator.open();
         },
         onSendChat: (text) => this.handleSendChat(text),
+        onSendEmote: (emoteId) => this.handleSendEmote(emoteId),
+        onStatusChange: (statusText) => {
+          this.localStatusText = statusText;
+          const st = this.engine.getState();
+          this.world.syncPlayerOverhead(st, this.localStatusText || undefined);
+          this.network?.sendStateUpdate(
+            st.position,
+            st.activeAction,
+            st.loadout,
+            this.localStatusText,
+          );
+        },
+        onPomodoroComplete: (finishedMode) => {
+          this.sound.unlock();
+          this.sound.playLevelUp();
+          this.hud.addGameMessage(
+            finishedMode === 'focus'
+              ? '⏰ Ciclo Pomodoro de foco concluído! Hora de uma pausa de 5 minutos.'
+              : '☕ Pausa concluída! Pronto para mais um ciclo de foco de 25 minutos.',
+            'success',
+          );
+        },
         onRadioTogglePlay: () => {
           this.sound.unlock();
           this.ambient.unlock();
@@ -231,6 +265,7 @@ export class OldLobbyApp {
         onPreviewLevelUp: () => {
           this.sound.unlock();
           this.sound.playLevelUp();
+          this.world.spawnLevelUpBurst(this.engine.getState().position);
         },
         onCycleTimeMode: () => {
           const nextMode = this.world.cycleTimeMode();
@@ -371,7 +406,9 @@ export class OldLobbyApp {
             this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
             this.authModal.close();
             this.creator.setLoadout(this.engine.getState().loadout);
-            this.creator.open();
+            if (!this.hasSavedProgress(this.engine.getState())) {
+              this.creator.open();
+            }
           }
           return result;
         },
@@ -457,7 +494,9 @@ export class OldLobbyApp {
           this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
           this.authModal.close();
           this.creator.setLoadout(this.engine.getState().loadout);
-          this.creator.open();
+          if (!this.hasSavedProgress(this.engine.getState())) {
+            this.creator.open();
+          }
         },
         onLogout: async () => {
           let pending: Promise<void> | null = null;
@@ -510,7 +549,9 @@ export class OldLobbyApp {
     });
 
     if (existingUser) {
-      this.creator.open();
+      if (!this.hasSavedProgress(this.engine.getState())) {
+        this.creator.open();
+      }
     } else {
       const unreachableNotice = this.repository.isBackendAvailable()
         ? undefined
@@ -551,7 +592,7 @@ export class OldLobbyApp {
       window.location.hostname === '127.0.0.1';
 
     this.network = new LobbyNetworkClient({
-      maxReconnectAttempts: isLocalHost ? 1 : 0,
+      maxReconnectAttempts: isLocalHost ? 1 : 3,
       callbacks: {
         onWelcome: ({ players, fires, radio, recentChat }) => {
           this.radio.setClockOffsetMs(radio.serverNowMs - Date.now());
@@ -572,6 +613,7 @@ export class OldLobbyApp {
         onPlayerJoined: (player) => {
           if (player.id !== this.lobbyConnectionId) {
             this.upsertRemotePlayer(player);
+            this.world.spawnWarpInEffect(player.position);
             this.hud.updateOnlineCount(1 + this.remotePlayers.size);
           }
         },
@@ -590,6 +632,11 @@ export class OldLobbyApp {
             this.world.showOverheadChat(message.senderId, message.text);
           }
         },
+        onPlayerEmote: ({ playerId, emoteId }) => {
+          if (playerId !== this.lobbyConnectionId) {
+            this.world.showOverheadEmote(playerId, emoteId);
+          }
+        },
         onFireLit: (fire) => {
           this.engine.addExternalFire(fire);
           this.world.syncFires(this.engine.getFires());
@@ -600,16 +647,15 @@ export class OldLobbyApp {
       },
     });
 
-    if (isLocalHost) {
-      this.network.connect({
-        id: this.lobbyConnectionId,
-        combatLevel: 3,
-        loadout: initialState.loadout,
-        position: initialState.position,
-        activeAction: initialState.activeAction,
-        lastSeenAt: Date.now(),
-      });
-    }
+    this.network.connect({
+      id: this.lobbyConnectionId,
+      combatLevel: 3,
+      loadout: initialState.loadout,
+      position: initialState.position,
+      activeAction: initialState.activeAction,
+      statusText: this.localStatusText || undefined,
+      lastSeenAt: Date.now(),
+    });
   }
 
   private upsertRemotePlayer(presence: RemotePlayerPresence): void {
@@ -793,6 +839,12 @@ export class OldLobbyApp {
     this.network?.sendChat(trimmed);
   }
 
+  private handleSendEmote(emoteId: EmoteId): void {
+    const state = this.engine.getState();
+    this.world.showOverheadEmote(state.id, emoteId);
+    this.network?.sendEmote(emoteId);
+  }
+
   private processEngineEvents(events: EngineEvent[]): void {
     if (events.length === 0) return;
 
@@ -808,6 +860,7 @@ export class OldLobbyApp {
         case 'level_up':
           this.hud.showLevelUp(ev.skill, ev.newLevel);
           this.sound.playLevelUp();
+          this.world.spawnLevelUpBurst(this.engine.getState().position);
           this.hud.addGameMessage(
             `Congratulations! You advanced a ${SKILL_BADGE_LABELS[ev.skill]} level! You are now level ${ev.newLevel}.`,
             'success',
@@ -932,13 +985,13 @@ export class OldLobbyApp {
     const actionType = state.activeAction.type as CharacterActionType;
     this.localAvatar.updateAnimation(actionType, this.elapsedSec);
 
-    this.world.syncPlayerOverhead(state);
+    this.world.syncPlayerOverhead(state, this.localStatusText || undefined);
 
     // Update remote players
     for (const entry of this.remotePlayers.values()) {
       const remoteAction = entry.presence.activeAction.type as CharacterActionType;
       entry.avatar.updateAnimation(remoteAction, this.elapsedSec);
-      this.world.syncPlayerOverhead(entry.presence);
+      this.world.syncPlayerOverhead(entry.presence, entry.presence.statusText);
     }
 
     // Subtle Cindermaw proximity roar when walking close to the Embercrag overlook
@@ -956,7 +1009,12 @@ export class OldLobbyApp {
     // Throttled multiplayer presence sync
     if (this.network && now - this.lastNetworkSyncAt > 120) {
       this.lastNetworkSyncAt = now;
-      this.network.sendStateUpdate(state.position, state.activeAction, state.loadout);
+      this.network.sendStateUpdate(
+        state.position,
+        state.activeAction,
+        state.loadout,
+        this.localStatusText,
+      );
     }
 
     this.world.setCameraTarget(

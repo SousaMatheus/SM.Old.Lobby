@@ -132,12 +132,29 @@ export interface PlayerRepository {
   exportSnapshot(state: PlayerState): string;
 }
 
+export type EmoteId = 'heart' | 'vibe' | 'sleepy' | 'yay' | 'coffee' | 'pylon';
+
+export const EMOTE_LIST: ReadonlyArray<{
+  id: EmoteId;
+  emoji: string;
+  label: string;
+  key: string;
+}> = [
+  { id: 'heart', emoji: '❤️', label: 'Amor', key: '1' },
+  { id: 'vibe', emoji: '🎵', label: 'Curtindo', key: '2' },
+  { id: 'sleepy', emoji: '😴', label: 'Soneca', key: '3' },
+  { id: 'yay', emoji: '🎉', label: 'Boa!', key: '4' },
+  { id: 'coffee', emoji: '☕', label: 'Café', key: '5' },
+  { id: 'pylon', emoji: '💎', label: 'Pylon!', key: '6' },
+];
+
 export interface RemotePlayerPresence {
   id: string;
   combatLevel: 3;
   loadout: CharacterLoadout;
   position: PlayerPosition;
   activeAction: PlayerActiveAction;
+  statusText?: string;
   lastSeenAt: number;
 }
 
@@ -164,8 +181,10 @@ export type LobbyClientMessage =
       position: PlayerPosition;
       activeAction: PlayerActiveAction;
       loadout: CharacterLoadout;
+      statusText?: string;
     }
   | { type: 'chat'; text: string }
+  | { type: 'emote'; emoteId: EmoteId }
   | { type: 'light_fire'; x: number; z: number }
   | { type: 'ping'; clientNowMs: number };
 
@@ -182,6 +201,7 @@ export type LobbyServerMessage =
   | { type: 'player_updated'; player: RemotePlayerPresence }
   | { type: 'player_left'; playerId: string }
   | { type: 'chat_broadcast'; message: LobbyChatMessage }
+  | { type: 'player_emote'; playerId: string; emoteId: EmoteId; timestamp: number }
   | { type: 'fire_lit'; fire: WorldFire }
   | { type: 'fire_expired'; fireId: string }
   | { type: 'radio_sync'; radio: RadioSyncState }

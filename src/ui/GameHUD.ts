@@ -7,12 +7,14 @@ import {
 } from '../audio/ClockSyncedOSRSRadio';
 import { getGatherSuccessChance, type GatherNodeKind } from '../engine/recipes';
 import type { TimeOfDayMode } from '../world/atmosphere';
-import type {
-  CharacterLoadout,
-  NotedItemStack,
-  PlayerState,
-  ResourceItemId,
-  SkillId,
+import {
+  EMOTE_LIST,
+  type CharacterLoadout,
+  type EmoteId,
+  type NotedItemStack,
+  type PlayerState,
+  type ResourceItemId,
+  type SkillId,
 } from '../types/contracts';
 import {
   RESOURCE_ORDER,
@@ -33,6 +35,37 @@ import {
 } from './icons';
 
 export type HUDTabId = 'inventory' | 'equipment' | 'skills' | 'radio';
+export type PomodoroMode = 'focus' | 'break';
+
+export interface PomodoroState {
+  mode: PomodoroMode;
+  running: boolean;
+  remainingSec: number;
+}
+
+const POMODORO_FOCUS_SEC = 25 * 60;
+const POMODORO_BREAK_SEC = 5 * 60;
+const STORAGE_PANEL_COLLAPSED = 'sm-old-lobby:hud:panelCollapsed';
+const STORAGE_CHAT_COLLAPSED = 'sm-old-lobby:hud:chatCollapsed';
+
+function readBoolPref(key: string, fallback = false): boolean {
+  try {
+    const val = window.localStorage.getItem(key);
+    if (val === 'true') return true;
+    if (val === 'false') return false;
+  } catch {
+    // Ignore storage access errors
+  }
+  return fallback;
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  try {
+    window.localStorage.setItem(key, String(value));
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 export interface ContextMenuOption {
   action: string;
@@ -56,6 +89,9 @@ export interface GameHUDCallbacks {
   onOpenCharacterCreator: () => void;
   onOpenAuth?: () => void;
   onSendChat: (text: string) => void;
+  onSendEmote?: (emoteId: EmoteId) => void;
+  onStatusChange?: (statusText: string) => void;
+  onPomodoroComplete?: (finishedMode: PomodoroMode) => void;
   onRadioTogglePlay: () => void;
   onRadioToggleMute: () => void;
   onRadioSelectTrack: (trackIndex: number | null) => void;
@@ -85,12 +121,12 @@ export interface GameHUDOptions {
 }
 
 /**
- * Classic classic early-2000s medieval MMORPG HUD:
- * - Top-left Action Hover Banner
- * - Top-right classic skilling HUD XP Tracker + Floating XP Drops + Level-Up Celebration Banner
- * - Right-side Stone Panel (28-slot Noted Inventory + Hover Acquisition Timer Tooltip, Equipment, Skills, Radio)
- * - Classic black-bar Right-Click Context Menu ("Choose Option")
- * - Bottom-left Old Lobby Chatbox & Lobby Chat
+ * Minimalist dark-amber glass OSRS × StarCraft II HUD:
+ * - Top-left compact Radio & Weather bar + Action Hover Banner
+ * - Top-right Focus Bar (Pomodoro 25/5, Status Preset, Zen Mode `Z`, Total XP)
+ * - Collapsible Right-side Panel (28-slot Noted Inventory, Gear, Skills, Radio)
+ * - Floating Bottom-Center Emote Bar (`1`–`6`)
+ * - Collapsible Bottom-Left Lobby Chatbox
  */
 export class GameHUD {
   private readonly container: HTMLElement;
@@ -102,6 +138,8 @@ export class GameHUD {
   private totalXpEl: HTMLElement | null = null;
   private xpDropsContainerEl: HTMLDivElement | null = null;
   private levelUpBannerEl: HTMLDivElement | null = null;
+  private sidePanelEl: HTMLElement | null = null;
+  private chatboxEl: HTMLElement | null = null;
   private tabContentEl: HTMLDivElement | null = null;
   private tooltipEl: HTMLDivElement | null = null;
   private contextMenuEl: HTMLDivElement | null = null;
@@ -110,10 +148,32 @@ export class GameHUD {
   private activityBadgeEl: HTMLElement | null = null;
   private accountBtnEl: HTMLButtonElement | null = null;
   private radioMiniTvEl: HTMLDivElement | null = null;
+  private zenExitBtnEl: HTMLButtonElement | null = null;
+  private topRadioPlayBtnEl: HTMLButtonElement | null = null;
+  private topRadioLabelEl: HTMLElement | null = null;
+  private topRadioMuteBtnEl: HTMLButtonElement | null = null;
+  private topTimeBtnEl: HTMLButtonElement | null = null;
+  private topRainBtnEl: HTMLButtonElement | null = null;
+  private topTvBtnEl: HTMLButtonElement | null = null;
+  private pomodoroTimeEl: HTMLElement | null = null;
+  private pomodoroToggleBtnEl: HTMLButtonElement | null = null;
+  private pomodoroModeBtnEl: HTMLButtonElement | null = null;
+  private statusSelectEl: HTMLSelectElement | null = null;
+  private panelToggleBtnEl: HTMLButtonElement | null = null;
+  private chatToggleBtnEl: HTMLButtonElement | null = null;
   private chatFilter: 'all' | 'game' | 'public' = 'all';
 
   private activeTab: HUDTabId = 'inventory';
   private tinderboxArmed = false;
+  private zenMode = false;
+  private miniTvPinned = false;
+  private panelCollapsed = false;
+  private chatCollapsed = false;
+  private pomodoroMode: PomodoroMode = 'focus';
+  private pomodoroRunning = false;
+  private pomodoroRemainingSec = POMODORO_FOCUS_SEC;
+  private pomodoroInterval: ReturnType<typeof setInterval> | null = null;
+
   private playerState: PlayerState | null = null;
   private radioState: RadioState | null = null;
   private musicVolume: number;
@@ -138,6 +198,8 @@ export class GameHUD {
       : { rain: 0, campfire: 0.18, breeze: 0.12 };
     this.timeMode = options.initialTimeMode ?? 'golden';
     this.isRaining = options.initialIsRaining ?? false;
+    this.panelCollapsed = readBoolPref(STORAGE_PANEL_COLLAPSED, false);
+    this.chatCollapsed = readBoolPref(STORAGE_CHAT_COLLAPSED, false);
 
     this.boundDocClick = (event: MouseEvent) => {
       if (
@@ -154,6 +216,39 @@ export class GameHUD {
         if (this.tinderboxArmed) {
           this.setTinderboxArmed(false);
         }
+        return;
+      }
+
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      if (
+        document.querySelector('.osrs-auth-overlay:not([hidden])') ||
+        document.querySelector('.osrs-creator-overlay:not([hidden])')
+      ) {
+        return;
+      }
+
+      if (event.key === 'z' || event.key === 'Z') {
+        event.preventDefault();
+        this.toggleZenMode();
+        return;
+      }
+
+      const emote = EMOTE_LIST.find((item) => item.key === event.key);
+      if (emote) {
+        this.callbacks.onPlayUiClick?.();
+        this.callbacks.onSendEmote?.(emote.id);
       }
     };
 
@@ -166,9 +261,47 @@ export class GameHUD {
     return this.radioMiniTvEl;
   }
 
+  public isZenMode(): boolean {
+    return this.zenMode;
+  }
+
+  public toggleZenMode(force?: boolean): boolean {
+    this.zenMode = force !== undefined ? force : !this.zenMode;
+    this.rootEl?.classList.toggle('is-zen-mode', this.zenMode);
+    this.container.classList.toggle('is-zen-mode', this.zenMode);
+    if (this.zenExitBtnEl) {
+      this.zenExitBtnEl.hidden = !this.zenMode;
+    }
+    this.syncMiniTvVisibility();
+    return this.zenMode;
+  }
+
+  public togglePanelCollapsed(force?: boolean): boolean {
+    this.panelCollapsed = force !== undefined ? force : !this.panelCollapsed;
+    writeBoolPref(STORAGE_PANEL_COLLAPSED, this.panelCollapsed);
+    this.syncCollapseState();
+    return this.panelCollapsed;
+  }
+
+  public toggleChatCollapsed(force?: boolean): boolean {
+    this.chatCollapsed = force !== undefined ? force : !this.chatCollapsed;
+    writeBoolPref(STORAGE_CHAT_COLLAPSED, this.chatCollapsed);
+    this.syncCollapseState();
+    return this.chatCollapsed;
+  }
+
+  public getPomodoroState(): PomodoroState {
+    return {
+      mode: this.pomodoroMode,
+      running: this.pomodoroRunning,
+      remainingSec: this.pomodoroRemainingSec,
+    };
+  }
+
   public updateAtmosphereState(timeMode: TimeOfDayMode, isRaining: boolean): void {
     this.timeMode = timeMode;
     this.isRaining = isRaining;
+    this.syncTopControls();
     if (this.activeTab === 'radio') {
       this.renderActiveTab();
     }
@@ -197,9 +330,8 @@ export class GameHUD {
   public updateRadioState(state: RadioState): void {
     this.radioState = state;
     this.musicVolume = state.volume;
-    if (this.radioMiniTvEl) {
-      this.radioMiniTvEl.classList.toggle('is-visible', this.activeTab === 'radio');
-    }
+    this.syncTopControls();
+    this.syncMiniTvVisibility();
     if (this.activeTab === 'radio') {
       this.renderActiveTab();
     }
@@ -222,6 +354,11 @@ export class GameHUD {
     if (this.activeTab !== tab) {
       this.activeTab = tab;
       this.hideTooltip();
+    }
+    if (this.panelCollapsed) {
+      this.panelCollapsed = false;
+      writeBoolPref(STORAGE_PANEL_COLLAPSED, false);
+      this.syncCollapseState();
     }
     this.syncTabButtons();
     this.renderActiveTab();
@@ -403,6 +540,8 @@ export class GameHUD {
     if (this.levelUpTimer !== null) {
       clearTimeout(this.levelUpTimer);
     }
+    this.stopPomodoroTimer();
+    this.container.classList.remove('is-zen-mode');
     if (this.rootEl && this.rootEl.parentElement) {
       this.rootEl.parentElement.removeChild(this.rootEl);
     }
@@ -413,16 +552,53 @@ export class GameHUD {
     const root = document.createElement('div');
     root.className = 'osrs-hud-root';
 
+    const emoteButtonsHtml = EMOTE_LIST.map(
+      (emote) => `
+        <button type="button" class="osrs-emote-btn" data-emote="${emote.id}" title="${this.escapeHtml(emote.label)} (${emote.key})">
+          <span class="osrs-emote-key">${emote.key}</span>
+          <span class="osrs-emote-emoji">${emote.emoji}</span>
+        </button>
+      `,
+    ).join('');
+
     root.innerHTML = `
+      <div class="osrs-top-bar-left" data-role="top-bar-left" aria-label="Radio and Weather Controls">
+        <button type="button" class="osrs-pill-btn" data-top-radio="play" title="Play / Pause Radio">▶</button>
+        <span class="osrs-top-radio-label" data-role="top-radio-label">Lofi Lobby</span>
+        <button type="button" class="osrs-pill-btn" data-top-radio="mute" title="Mute / Unmute">🔊</button>
+        <span class="osrs-bar-divider" aria-hidden="true"></span>
+        <button type="button" class="osrs-pill-btn" data-top-atmo="time" title="Ciclo Dia / Noite">🌅</button>
+        <button type="button" class="osrs-pill-btn" data-top-atmo="rain" title="Chuva On / Off">☀</button>
+        <button type="button" class="osrs-pill-btn" data-top-radio="tv" title="Mini-TV YouTube">TV</button>
+      </div>
+
       <div class="osrs-hover-banner" data-testid="hover-action-banner" hidden></div>
 
       <div class="osrs-xp-tracker">
-        <div class="osrs-total-xp-pill">
-          <span class="osrs-total-xp-label">Total XP</span>
-          <strong class="osrs-total-xp-val" data-role="total-xp">0</strong>
+        <div class="osrs-focus-bar" data-role="focus-bar" aria-label="Focus and Status Bar">
+          <div class="osrs-pomodoro-pill" data-role="pomodoro-widget">
+            <button type="button" class="osrs-pill-btn osrs-pomo-mode-btn" data-pomodoro="mode" title="Alternar Foco / Pausa">Foco</button>
+            <strong class="osrs-pomo-time" data-role="pomodoro-time">25:00</strong>
+            <button type="button" class="osrs-pill-btn" data-pomodoro="toggle" title="Iniciar / Pausar Pomodoro">▶</button>
+            <button type="button" class="osrs-pill-btn" data-pomodoro="reset" title="Reiniciar Pomodoro">↺</button>
+          </div>
+          <select class="osrs-status-select" data-role="status-select" aria-label="Status">
+            <option value="">Livre</option>
+            <option value="Codando">Codando</option>
+            <option value="Estudando">Estudando</option>
+            <option value="Café">Café</option>
+            <option value="AFK">AFK</option>
+          </select>
+          <button type="button" class="osrs-pill-btn osrs-zen-btn" data-action="toggle-zen" title="Modo Zen (Z)">Zen</button>
+          <div class="osrs-total-xp-pill">
+            <span class="osrs-total-xp-label">Total XP</span>
+            <strong class="osrs-total-xp-val" data-role="total-xp">0</strong>
+          </div>
         </div>
         <div class="osrs-xp-drops" data-role="xp-drops"></div>
       </div>
+
+      <button type="button" class="osrs-zen-exit-pill" data-action="exit-zen" hidden>Sair do Zen (Z)</button>
 
       <div class="osrs-levelup-banner" data-testid="levelup-banner" hidden></div>
 
@@ -444,11 +620,16 @@ export class GameHUD {
             ${getTabIconSvg('radio')}
             <span>Radio</span>
           </button>
+          <button type="button" class="osrs-collapse-btn" data-action="toggle-panel" aria-label="Minimizar painel" title="Minimizar / Expandir">▾</button>
         </nav>
         <div class="osrs-tab-content" data-role="tab-content"></div>
       </aside>
 
       <div class="osrs-radio-tv" data-role="radio-mini-tv" aria-label="YouTube Radio Player"></div>
+
+      <div class="osrs-emote-bar" data-role="emote-bar" role="group" aria-label="Emotes">
+        ${emoteButtonsHtml}
+      </div>
 
       <section class="osrs-chatbox" aria-label="Old Lobby Chatbox">
         <div class="osrs-chat-header">
@@ -457,24 +638,27 @@ export class GameHUD {
             <button type="button" class="osrs-account-pill" data-role="account-pill">Entrar / Login</button>
             <span class="osrs-activity-badge" data-role="activity-badge">Idle</span>
             <span class="osrs-online-badge" data-role="online-badge">Online: 1</span>
+            <button type="button" class="osrs-collapse-btn" data-action="toggle-chat" aria-label="Minimizar chat" title="Minimizar / Expandir">▾</button>
           </div>
         </div>
-        <div class="osrs-chat-log" data-role="chat-log" aria-live="polite"></div>
-        <form class="osrs-chat-form" data-role="chat-form">
-          <input
-            type="text"
-            class="osrs-chat-input"
-            data-role="chat-input"
-            maxlength="120"
-            placeholder="Press Enter to chat (yellow overhead text)..."
-            autocomplete="off"
-          />
-          <button type="submit" class="osrs-btn osrs-btn-small">Send</button>
-        </form>
-        <div class="osrs-chat-filters" role="tablist" aria-label="Chat Filters">
-          <button type="button" class="osrs-chat-filter-btn is-active" data-chat-filter="all">All</button>
-          <button type="button" class="osrs-chat-filter-btn" data-chat-filter="game">Game</button>
-          <button type="button" class="osrs-chat-filter-btn" data-chat-filter="public">Public</button>
+        <div class="osrs-chat-body" data-role="chat-body">
+          <div class="osrs-chat-log" data-role="chat-log" aria-live="polite"></div>
+          <form class="osrs-chat-form" data-role="chat-form">
+            <input
+              type="text"
+              class="osrs-chat-input"
+              data-role="chat-input"
+              maxlength="120"
+              placeholder="Press Enter to chat (yellow overhead text)..."
+              autocomplete="off"
+            />
+            <button type="submit" class="osrs-btn osrs-btn-small">Send</button>
+          </form>
+          <div class="osrs-chat-filters" role="tablist" aria-label="Chat Filters">
+            <button type="button" class="osrs-chat-filter-btn is-active" data-chat-filter="all">All</button>
+            <button type="button" class="osrs-chat-filter-btn" data-chat-filter="game">Game</button>
+            <button type="button" class="osrs-chat-filter-btn" data-chat-filter="public">Public</button>
+          </div>
         </div>
       </section>
 
@@ -491,6 +675,8 @@ export class GameHUD {
     this.totalXpEl = root.querySelector('[data-role="total-xp"]');
     this.xpDropsContainerEl = root.querySelector('[data-role="xp-drops"]');
     this.levelUpBannerEl = root.querySelector('.osrs-levelup-banner');
+    this.sidePanelEl = root.querySelector('.osrs-stone-panel');
+    this.chatboxEl = root.querySelector('.osrs-chatbox');
     this.tabContentEl = root.querySelector('[data-role="tab-content"]');
     this.radioMiniTvEl = root.querySelector('[data-role="radio-mini-tv"]');
     this.tooltipEl = root.querySelector('.osrs-item-tooltip');
@@ -499,10 +685,91 @@ export class GameHUD {
     this.onlineBadgeEl = root.querySelector('[data-role="online-badge"]');
     this.activityBadgeEl = root.querySelector('[data-role="activity-badge"]');
     this.accountBtnEl = root.querySelector('[data-role="account-pill"]');
+    this.zenExitBtnEl = root.querySelector('[data-action="exit-zen"]');
+    this.topRadioPlayBtnEl = root.querySelector('[data-top-radio="play"]');
+    this.topRadioLabelEl = root.querySelector('[data-role="top-radio-label"]');
+    this.topRadioMuteBtnEl = root.querySelector('[data-top-radio="mute"]');
+    this.topTimeBtnEl = root.querySelector('[data-top-atmo="time"]');
+    this.topRainBtnEl = root.querySelector('[data-top-atmo="rain"]');
+    this.topTvBtnEl = root.querySelector('[data-top-radio="tv"]');
+    this.pomodoroTimeEl = root.querySelector('[data-role="pomodoro-time"]');
+    this.pomodoroToggleBtnEl = root.querySelector('[data-pomodoro="toggle"]');
+    this.pomodoroModeBtnEl = root.querySelector('[data-pomodoro="mode"]');
+    this.statusSelectEl = root.querySelector('[data-role="status-select"]');
+    this.panelToggleBtnEl = root.querySelector('[data-action="toggle-panel"]');
+    this.chatToggleBtnEl = root.querySelector('[data-action="toggle-chat"]');
 
     this.accountBtnEl?.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();
       this.callbacks.onOpenAuth?.();
+    });
+
+    this.topRadioPlayBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onRadioTogglePlay();
+    });
+    this.topRadioMuteBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onRadioToggleMute();
+    });
+    this.topTimeBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onCycleTimeMode?.();
+    });
+    this.topRainBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onToggleRain?.();
+    });
+    this.topTvBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.miniTvPinned = !this.miniTvPinned;
+      this.syncMiniTvVisibility();
+      this.syncTopControls();
+    });
+
+    root.querySelector('[data-pomodoro="toggle"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.togglePomodoro();
+    });
+    root.querySelector('[data-pomodoro="reset"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.resetPomodoro();
+    });
+    root.querySelector('[data-pomodoro="mode"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.switchPomodoroMode(this.pomodoroMode === 'focus' ? 'break' : 'focus');
+    });
+
+    this.statusSelectEl?.addEventListener('change', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onStatusChange?.(this.statusSelectEl?.value ?? '');
+    });
+
+    root.querySelector('[data-action="toggle-zen"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.toggleZenMode();
+    });
+    this.zenExitBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.toggleZenMode(false);
+    });
+
+    this.panelToggleBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.togglePanelCollapsed();
+    });
+    this.chatToggleBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.toggleChatCollapsed();
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-emote]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const emoteId = btn.dataset.emote as EmoteId | undefined;
+        if (!emoteId) return;
+        this.callbacks.onPlayUiClick?.();
+        this.callbacks.onSendEmote?.(emoteId);
+      });
     });
 
     root.querySelectorAll<HTMLButtonElement>('[data-chat-filter]').forEach((btn) => {
@@ -541,8 +808,138 @@ export class GameHUD {
     });
 
     this.container.appendChild(root);
+    this.syncCollapseState();
+    this.syncTopControls();
+    this.syncPomodoroDisplay();
     this.syncTabButtons();
     this.renderActiveTab();
+  }
+
+  private syncMiniTvVisibility(): void {
+    if (!this.radioMiniTvEl) return;
+    const showTv = !this.zenMode && (this.miniTvPinned || this.activeTab === 'radio');
+    this.radioMiniTvEl.classList.toggle('is-visible', showTv);
+  }
+
+  private syncCollapseState(): void {
+    this.sidePanelEl?.classList.toggle('is-collapsed', this.panelCollapsed);
+    if (this.panelToggleBtnEl) {
+      this.panelToggleBtnEl.textContent = this.panelCollapsed ? '▴' : '▾';
+      this.panelToggleBtnEl.setAttribute(
+        'aria-label',
+        this.panelCollapsed ? 'Expandir painel' : 'Minimizar painel',
+      );
+    }
+    this.chatboxEl?.classList.toggle('is-collapsed', this.chatCollapsed);
+    if (this.chatToggleBtnEl) {
+      this.chatToggleBtnEl.textContent = this.chatCollapsed ? '▴' : '▾';
+      this.chatToggleBtnEl.setAttribute(
+        'aria-label',
+        this.chatCollapsed ? 'Expandir chat' : 'Minimizar chat',
+      );
+    }
+  }
+
+  private syncTopControls(): void {
+    const rs = this.radioState;
+    if (this.topRadioPlayBtnEl) {
+      this.topRadioPlayBtnEl.textContent = rs?.playing ? '⏸' : '▶';
+    }
+    if (this.topRadioLabelEl) {
+      const stationId = rs?.stationId ?? 'all';
+      const station = RADIO_STATIONS.find((s) => s.id === stationId);
+      const rawLabel =
+        station?.shortLabel ?? rs?.track.title ?? this.playlist[0]?.title ?? 'Lofi';
+      this.topRadioLabelEl.textContent = rawLabel.slice(0, 18);
+    }
+    if (this.topRadioMuteBtnEl) {
+      this.topRadioMuteBtnEl.textContent = rs?.muted ? '🔇' : '🔊';
+    }
+    if (this.topTimeBtnEl) {
+      const timeIcons: Record<TimeOfDayMode, string> = {
+        auto: '🔄',
+        golden: '🌅',
+        day: '☀️',
+        night: '🌙',
+      };
+      this.topTimeBtnEl.textContent = timeIcons[this.timeMode];
+    }
+    if (this.topRainBtnEl) {
+      this.topRainBtnEl.textContent = this.isRaining ? '🌧' : '☀';
+      this.topRainBtnEl.classList.toggle('is-active', this.isRaining);
+    }
+    if (this.topTvBtnEl) {
+      this.topTvBtnEl.classList.toggle('is-active', this.miniTvPinned);
+    }
+  }
+
+  private togglePomodoro(): void {
+    if (this.pomodoroRunning) {
+      this.stopPomodoroTimer();
+    } else {
+      this.pomodoroRunning = true;
+      this.pomodoroInterval = setInterval(() => this.tickPomodoro(), 1000);
+    }
+    this.syncPomodoroDisplay();
+  }
+
+  private stopPomodoroTimer(): void {
+    this.pomodoroRunning = false;
+    if (this.pomodoroInterval !== null) {
+      clearInterval(this.pomodoroInterval);
+      this.pomodoroInterval = null;
+    }
+  }
+
+  private resetPomodoro(): void {
+    this.stopPomodoroTimer();
+    this.pomodoroRemainingSec =
+      this.pomodoroMode === 'focus' ? POMODORO_FOCUS_SEC : POMODORO_BREAK_SEC;
+    this.syncPomodoroDisplay();
+  }
+
+  private switchPomodoroMode(nextMode: PomodoroMode): void {
+    this.stopPomodoroTimer();
+    this.pomodoroMode = nextMode;
+    this.pomodoroRemainingSec =
+      nextMode === 'focus' ? POMODORO_FOCUS_SEC : POMODORO_BREAK_SEC;
+    this.syncPomodoroDisplay();
+  }
+
+  private tickPomodoro(): void {
+    if (!this.pomodoroRunning) return;
+    if (this.pomodoroRemainingSec > 1) {
+      this.pomodoroRemainingSec -= 1;
+      this.syncPomodoroDisplay();
+      return;
+    }
+    const finished = this.pomodoroMode;
+    const nextMode: PomodoroMode = finished === 'focus' ? 'break' : 'focus';
+    this.stopPomodoroTimer();
+    this.pomodoroMode = nextMode;
+    this.pomodoroRemainingSec =
+      nextMode === 'focus' ? POMODORO_FOCUS_SEC : POMODORO_BREAK_SEC;
+    this.syncPomodoroDisplay();
+    this.callbacks.onPomodoroComplete?.(finished);
+  }
+
+  private syncPomodoroDisplay(): void {
+    if (this.pomodoroTimeEl) {
+      const mins = Math.floor(this.pomodoroRemainingSec / 60);
+      const secs = this.pomodoroRemainingSec % 60;
+      this.pomodoroTimeEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    if (this.pomodoroToggleBtnEl) {
+      this.pomodoroToggleBtnEl.textContent = this.pomodoroRunning ? '⏸' : '▶';
+    }
+    if (this.pomodoroModeBtnEl) {
+      this.pomodoroModeBtnEl.textContent =
+        this.pomodoroMode === 'focus' ? 'Foco' : 'Pausa';
+      this.pomodoroModeBtnEl.classList.toggle(
+        'is-break',
+        this.pomodoroMode === 'break',
+      );
+    }
   }
 
   private syncTabButtons(): void {
@@ -555,9 +952,7 @@ export class GameHUD {
   }
 
   private renderActiveTab(): void {
-    if (this.radioMiniTvEl) {
-      this.radioMiniTvEl.classList.toggle('is-visible', this.activeTab === 'radio');
-    }
+    this.syncMiniTvVisibility();
     if (!this.tabContentEl) return;
     switch (this.activeTab) {
       case 'inventory':

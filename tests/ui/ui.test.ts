@@ -329,6 +329,105 @@ describe('GameHUD Inventory Tooltip, Firemaking & Cooking Flows', () => {
 
     hud.destroy();
   });
+
+  it('supports Zen Mode (Z key ignored in inputs), collapsible panels, Pomodoro timer, Status, and Emotes', () => {
+    vi.useFakeTimers();
+    try {
+      const onSendEmote = vi.fn();
+      const onStatusChange = vi.fn();
+      const onPomodoroComplete = vi.fn();
+      const hud = new GameHUD({
+        container: document.body,
+        callbacks: {
+          onLightFire: vi.fn(),
+          onCookItem: vi.fn(),
+          onOpenCharacterCreator: vi.fn(),
+          onSendChat: vi.fn(),
+          onSendEmote,
+          onStatusChange,
+          onPomodoroComplete,
+          onRadioTogglePlay: vi.fn(),
+          onRadioToggleMute: vi.fn(),
+          onRadioSelectTrack: vi.fn(),
+          onRadioNextTrack: vi.fn(),
+          onRadioPrevTrack: vi.fn(),
+          onMusicVolumeChange: vi.fn(),
+          onSfxVolumeChange: vi.fn(),
+        },
+        playlist: OSRS_RADIO_PLAYLIST,
+      });
+
+      // Typing z or 1 inside chat input must NOT trigger Zen Mode or emotes
+      const chatInput = document.querySelector<HTMLInputElement>(
+        '[data-role="chat-input"]',
+      )!;
+      chatInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'z', bubbles: true }),
+      );
+      chatInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '1', bubbles: true }),
+      );
+      expect(hud.isZenMode()).toBe(false);
+      expect(onSendEmote).not.toHaveBeenCalled();
+
+      // Global Z toggles Zen Mode on and off
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z' }));
+      expect(hud.isZenMode()).toBe(true);
+      expect(document.body.classList.contains('is-zen-mode')).toBe(true);
+      expect(
+        document.querySelector<HTMLButtonElement>('[data-action="exit-zen"]')?.hidden,
+      ).toBe(false);
+      document.querySelector<HTMLButtonElement>('[data-action="exit-zen"]')?.click();
+      expect(hud.isZenMode()).toBe(false);
+
+      // Collapsible side panel & chatbox
+      expect(hud.togglePanelCollapsed()).toBe(true);
+      expect(
+        document.querySelector('.osrs-stone-panel')?.classList.contains('is-collapsed'),
+      ).toBe(true);
+      hud.setActiveTab('skills');
+      expect(
+        document.querySelector('.osrs-stone-panel')?.classList.contains('is-collapsed'),
+      ).toBe(false);
+
+      expect(hud.toggleChatCollapsed()).toBe(true);
+      expect(
+        document.querySelector('.osrs-chatbox')?.classList.contains('is-collapsed'),
+      ).toBe(true);
+      expect(hud.toggleChatCollapsed()).toBe(false);
+
+      // Status selector callback
+      const statusSelect = document.querySelector<HTMLSelectElement>(
+        '[data-role="status-select"]',
+      )!;
+      statusSelect.value = 'Codando';
+      statusSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(onStatusChange).toHaveBeenCalledWith('Codando');
+
+      // Emote button & number key shortcut (1-6)
+      document.querySelector<HTMLButtonElement>('[data-emote="pylon"]')?.click();
+      expect(onSendEmote).toHaveBeenCalledWith('pylon');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '2' }));
+      expect(onSendEmote).toHaveBeenCalledWith('vibe');
+
+      // Pomodoro timer toggle, tick, complete, and reset
+      expect(hud.getPomodoroState().remainingSec).toBe(25 * 60);
+      document.querySelector<HTMLButtonElement>('[data-pomodoro="toggle"]')?.click();
+      expect(hud.getPomodoroState().running).toBe(true);
+      vi.advanceTimersByTime(25 * 60 * 1000);
+      expect(onPomodoroComplete).toHaveBeenCalledWith('focus');
+      expect(hud.getPomodoroState().mode).toBe('break');
+      expect(hud.getPomodoroState().remainingSec).toBe(5 * 60);
+      document.querySelector<HTMLButtonElement>('[data-pomodoro="mode"]')?.click();
+      expect(hud.getPomodoroState().mode).toBe('focus');
+      document.querySelector<HTMLButtonElement>('[data-pomodoro="reset"]')?.click();
+      expect(hud.getPomodoroState().remainingSec).toBe(25 * 60);
+
+      hud.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('ClockSyncedOSRSRadio, AmbientSoundscape & OSRSSoundEngine', () => {

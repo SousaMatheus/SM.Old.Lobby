@@ -246,6 +246,93 @@ describe('LobbyRoom Durable Object', () => {
       true,
     );
   });
+
+  it('validates emotes, enforces 600ms cooldown, and sanitizes statusText', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
+
+    const { state, sockets } = createFakeState();
+    const room = new LobbyRoom(state);
+
+    const wsA = new FakeHibernatableWebSocket();
+    const wsB = new FakeHibernatableWebSocket();
+    sockets.push(wsA, wsB);
+
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({
+        type: 'join',
+        player: {
+          ...makePlayer('p1', 'Alice'),
+          statusText: '  Codando muito intensamente sem parar hoje  ',
+        },
+      }),
+    );
+    await room.webSocketMessage(
+      wsB,
+      JSON.stringify({ type: 'join', player: makePlayer('p2', 'Bob') }),
+    );
+
+    const welcomeB = wsB.sent.find((m) => m.type === 'welcome');
+    expect(welcomeB?.type).toBe('welcome');
+    if (welcomeB?.type === 'welcome') {
+      const alice = welcomeB.players.find((p) => p.id === 'p1');
+      expect(alice?.statusText).toBe('Codando muito intensamen');
+      expect(alice?.statusText?.length).toBe(24);
+    }
+
+    // state_update clears statusText when empty string is sent
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({
+        type: 'state_update',
+        position: { x: 2, y: 0, z: 3, rotationY: 0 },
+        activeAction: { type: 'idle', startedAt: 1000, elapsedSkillMs: 0 },
+        loadout: makePlayer('p1', 'Alice').loadout,
+        statusText: '   ',
+      }),
+    );
+    const updated = [...wsB.sent].reverse().find((m) => m.type === 'player_updated');
+    expect(
+      updated?.type === 'player_updated' && updated.player.statusText === undefined,
+    ).toBe(true);
+
+    // Reject unknown emote
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({ type: 'emote', emoteId: 'invalid_emote' }),
+    );
+    expect(wsB.sent.filter((m) => m.type === 'player_emote')).toHaveLength(0);
+
+    // Valid emote broadcasts to room
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({ type: 'emote', emoteId: 'pylon' }),
+    );
+    expect(wsB.sent.filter((m) => m.type === 'player_emote')).toHaveLength(1);
+    const emoteMsg = wsB.sent.find((m) => m.type === 'player_emote');
+    expect(
+      emoteMsg?.type === 'player_emote' &&
+        emoteMsg.playerId === 'p1' &&
+        emoteMsg.emoteId === 'pylon',
+    ).toBe(true);
+
+    // Second emote within 600ms is throttled
+    vi.advanceTimersByTime(300);
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({ type: 'emote', emoteId: 'heart' }),
+    );
+    expect(wsB.sent.filter((m) => m.type === 'player_emote')).toHaveLength(1);
+
+    // After 600ms cooldown passes, emote broadcasts again
+    vi.advanceTimersByTime(350);
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({ type: 'emote', emoteId: 'heart' }),
+    );
+    expect(wsB.sent.filter((m) => m.type === 'player_emote')).toHaveLength(2);
+  });
 });
 
 describe('Worker Durable Object routing', () => {
