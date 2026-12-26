@@ -33,6 +33,7 @@ export interface AssetsFetcherLike {
 export interface WorkerEnv {
   DB: D1DatabaseLike;
   ASSETS?: AssetsFetcherLike;
+  VERSION?: { id: string; tag?: string; timestamp?: string };
 }
 
 const SESSION_COOKIE_NAME = 'sm_old_lobby_session';
@@ -108,6 +109,18 @@ export async function handleApiRequest(
 
   if (path === '/api/health' && request.method === 'GET') {
     return jsonResponse(request, { ok: true, service: 'sm-old-lobby', nowMs });
+  }
+
+  if (path === '/api/version' && request.method === 'GET') {
+    return jsonResponse(
+      request,
+      {
+        version: env.VERSION?.id ?? 'dev',
+        timestamp: env.VERSION?.timestamp ?? null,
+      },
+      200,
+      { 'Cache-Control': 'no-store' },
+    );
   }
 
   if (path === '/api/auth/register' && request.method === 'POST') {
