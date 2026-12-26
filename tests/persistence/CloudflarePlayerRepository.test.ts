@@ -1,8 +1,7 @@
-import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BrowserPlayerRepository,
   CloudflarePlayerRepository,
+  PERSISTENCE_SCHEMA_VERSION,
   createDefaultPlayerState,
 } from '../../src/persistence';
 import type { PlayerState } from '../../src/types/contracts';
@@ -34,14 +33,6 @@ function createPlayerWithItems(): PlayerState {
   return state;
 }
 
-function createLocalRepo(): BrowserPlayerRepository {
-  const suffix = Math.random().toString(36).slice(2);
-  return new BrowserPlayerRepository({
-    dbName: `sm-cf-test-db-${suffix}`,
-    localStorageKey: `sm-cf-test-ls-${suffix}`,
-  });
-}
-
 describe('CloudflarePlayerRepository', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -53,7 +44,7 @@ describe('CloudflarePlayerRepository', () => {
 
   describe('happy path', () => {
     it('registers an account returning clean server state and restores session via checkSession', async () => {
-      const guestState = createPlayerWithItems();
+      const initialState = createPlayerWithItems();
       const cleanServerState = createDefaultPlayerState(
         'user-1',
         'OakSkiller',
@@ -82,11 +73,8 @@ describe('CloudflarePlayerRepository', () => {
           return new Response('{}', { status: 404 });
         });
 
-      const repo = new CloudflarePlayerRepository(
-        createLocalRepo(),
-        'https://api.test',
-      );
-      const reg = await repo.register('OakSkiller', 'secret123', guestState);
+      const repo = new CloudflarePlayerRepository({ apiBaseUrl: 'https://api.test' });
+      const reg = await repo.register('OakSkiller', 'secret123', initialState);
 
       expect(reg.ok).toBe(true);
       expect(reg.user?.username).toBe('OakSkiller');
@@ -95,19 +83,17 @@ describe('CloudflarePlayerRepository', () => {
       expect(repo.isBackendAvailable()).toBe(true);
       expect(localStorage.getItem('sm-old-lobby:session-token:v1')).toBe('tok-abc-123');
 
-      const reloadedRepo = new CloudflarePlayerRepository(
-        createLocalRepo(),
-        'https://api.test',
-      );
+      const reloadedRepo = new CloudflarePlayerRepository({
+        apiBaseUrl: 'https://api.test',
+      });
       const user = await reloadedRepo.checkSession();
       expect(user).toEqual({ id: 'user-1', username: 'OakSkiller' });
       expect(reloadedRepo.isAuthenticated()).toBe(true);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
-    it('uses D1 as single source of truth for authenticated load/save without touching local guest storage', async () => {
+    it('uses D1 as the sole source of truth for authenticated load/save without storing player state in localStorage', async () => {
       const remoteState = createPlayerWithItems();
-      const localRepo = createLocalRepo();
       let savedRemoteBody: string | null = null;
 
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -143,7 +129,7 @@ describe('CloudflarePlayerRepository', () => {
         return new Response('{}', { status: 404 });
       });
 
-      const repo = new CloudflarePlayerRepository(localRepo, 'https://api.test');
+      const repo = new CloudflarePlayerRepository({ apiBaseUrl: 'https://api.test' });
       const loginRes = await repo.login('OakSkiller', 'secret123');
       expect(loginRes.ok).toBe(true);
 
@@ -151,14 +137,17 @@ describe('CloudflarePlayerRepository', () => {
       expect(loaded?.inventory.yew_logs?.quantity).toBe(25);
       expect(loaded?.inventory.lobster?.quantity).toBe(10);
 
-      // Local guest repo stays untouched (no divergent local mirror)
-      expect(await localRepo.loadPlayer()).toBeNull();
+      // Only the session token is stored in localStorage
+      expect(localStorage.length).toBe(1);
+      expect(localStorage.getItem('sm-old-lobby:session-token:v1')).toBe(
+        'tok-login-999',
+      );
 
       remoteState.inventory.yew_logs!.quantity = 30;
       await repo.savePlayer(remoteState);
       expect(savedRemoteBody).not.toBeNull();
       expect(JSON.parse(savedRemoteBody!).state.inventory.yew_logs.quantity).toBe(30);
-      expect(await localRepo.loadPlayer()).toBeNull();
+      expect(localStorage.length).toBe(1);
 
       await repo.logout();
       expect(repo.isAuthenticated()).toBe(false);
@@ -166,19 +155,37 @@ describe('CloudflarePlayerRepository', () => {
       expect(localStorage.getItem('sm-old-lobby:session-token:v1')).toBeNull();
     });
 
-    it('uses local BrowserPlayerRepository when playing in unauthenticated Guest mode', async () => {
-      const localRepo = createLocalRepo();
-      const guestState = createPlayerWithItems();
-      const repo = new CloudflarePlayerRepository(localRepo, 'https://api.test');
+    it('exports a versioned JSON snapshot with combatLevel pinned to 3', () => {
+      const repo = new CloudflarePlayerRepository({ apiBaseUrl: 'https://api.test' });
+      const state = createPlayerWithItems();
 
-      await repo.savePlayer(guestState);
-      const loaded = await repo.loadPlayer();
-      expect(loaded?.inventory.yew_logs?.quantity).toBe(25);
+      const parsed = JSON.parse(repo.exportSnapshot(state)) as {
+        schemaVersion: number;
+        savedAt: number;
+        state: PlayerState;
+      };
+      expect(parsed.schemaVersion).toBe(PERSISTENCE_SCHEMA_VERSION);
+      expect(typeof parsed.savedAt).toBe('number');
+      expect(parsed.state.combatLevel).toBe(3);
+      expect(parsed.state.inventory.yew_logs?.quantity).toBe(25);
     });
   });
 
   describe('sad path', () => {
-    it('handles non-JSON static host responses gracefully without throwing', async () => {
+    it('rejects unauthenticated loadPlayer and savePlayer without local fallback', async () => {
+      const repo = new CloudflarePlayerRepository({ apiBaseUrl: 'https://api.test' });
+      const state = createPlayerWithItems();
+
+      await expect(repo.loadPlayer()).rejects.toThrow(
+        'Authentication required to load account state.',
+      );
+      await expect(repo.savePlayer(state)).rejects.toThrow(
+        'Authentication required to save account state.',
+      );
+      expect(localStorage.length).toBe(0);
+    });
+
+    it('handles non-JSON static host responses gracefully without mentioning Guest mode', async () => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(
         new Response('<html>404</html>', {
           status: 404,
@@ -186,20 +193,19 @@ describe('CloudflarePlayerRepository', () => {
         }),
       );
 
-      const repo = new CloudflarePlayerRepository(
-        createLocalRepo(),
-        'https://pages.test',
-      );
+      const repo = new CloudflarePlayerRepository({ apiBaseUrl: 'https://pages.test' });
       expect(await repo.checkSession()).toBeNull();
       expect(repo.isBackendAvailable()).toBe(false);
 
       const regRes = await repo.register('OakSkiller', 'secret123');
       expect(regRes.ok).toBe(false);
       expect(regRes.error).toContain('not connected');
+      expect(regRes.error).not.toContain('Guest');
 
       const loginRes = await repo.login('OakSkiller', 'secret123');
       expect(loginRes.ok).toBe(false);
       expect(loginRes.error).toContain('not connected');
+      expect(loginRes.error).not.toContain('Guest');
       expect(repo.isAuthenticated()).toBe(false);
     });
 
@@ -221,10 +227,7 @@ describe('CloudflarePlayerRepository', () => {
         });
       });
 
-      const repo = new CloudflarePlayerRepository(
-        createLocalRepo(),
-        'https://api.test',
-      );
+      const repo = new CloudflarePlayerRepository({ apiBaseUrl: 'https://api.test' });
       const loginRes = await repo.login('OakSkiller', 'wrongpass');
       expect(loginRes).toEqual({ ok: false, error: 'Invalid username or password.' });
       expect(repo.isAuthenticated()).toBe(false);
@@ -235,10 +238,8 @@ describe('CloudflarePlayerRepository', () => {
       expect(repo.isAuthenticated()).toBe(false);
     });
 
-    it('surfaces errors when authenticated D1 load/save fails instead of diverging with stale local cache', async () => {
-      const localRepo = createLocalRepo();
+    it('surfaces errors when authenticated D1 load/save fails instead of falling back locally', async () => {
       const localState = createPlayerWithItems();
-      await localRepo.savePlayer(localState);
 
       const fetchSpy = vi
         .spyOn(globalThis, 'fetch')
@@ -268,7 +269,7 @@ describe('CloudflarePlayerRepository', () => {
           throw new Error('Network offline');
         });
 
-      const repo = new CloudflarePlayerRepository(localRepo, 'https://api.test');
+      const repo = new CloudflarePlayerRepository({ apiBaseUrl: 'https://api.test' });
       await repo.login('OakSkiller', 'secret123');
 
       await expect(repo.loadPlayer()).rejects.toThrow(
@@ -321,7 +322,6 @@ describe('CloudflarePlayerRepository', () => {
       });
 
       const repo = new CloudflarePlayerRepository({
-        localRepo: createLocalRepo(),
         apiBaseUrl: 'https://api.test',
         maxSaveRetries: 2,
         retryDelayMs: 1,
@@ -335,7 +335,6 @@ describe('CloudflarePlayerRepository', () => {
     it('cancels savePlayer retries if session changes mid-retry and handles NaN retry options', async () => {
       const state = createPlayerWithItems();
       const repo = new CloudflarePlayerRepository({
-        localRepo: createLocalRepo(),
         apiBaseUrl: 'https://api.test',
         maxSaveRetries: Number.NaN,
         retryDelayMs: 10,

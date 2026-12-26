@@ -1,4 +1,4 @@
-﻿import type { RadioState, RadioTrack } from '../audio/ClockSyncedOSRSRadio';
+import type { RadioState, RadioTrack } from '../audio/ClockSyncedOSRSRadio';
 import type {
   CharacterLoadout,
   NotedItemStack,
@@ -405,7 +405,7 @@ export class GameHUD {
         <div class="osrs-chat-header">
           <span class="osrs-chat-title">Oakbridge Lobby Chat</span>
           <div class="osrs-chat-badges">
-            <button type="button" class="osrs-account-pill" data-role="account-pill">Guest · Save</button>
+            <button type="button" class="osrs-account-pill" data-role="account-pill">Entrar / Login</button>
             <span class="osrs-activity-badge" data-role="activity-badge">Idle</span>
             <span class="osrs-online-badge" data-role="online-badge">Online: 1</span>
           </div>

@@ -7,7 +7,6 @@ export interface AuthModalCallbacks {
     username: string,
     password: string,
   ) => Promise<{ ok: boolean; error?: string }>;
-  onPlayAsGuest: () => void;
   onLogout?: () => Promise<void>;
   onPlayUiClick?: () => void;
 }
@@ -18,8 +17,8 @@ export interface AuthModalOptions {
 }
 
 /**
- * Classic Stone & Parchment Login / Register Modal backed by Cloudflare Workers + D1 SQLite,
- * with seamless Guest mode fallback.
+ * Classic Stone & Parchment Login / Register Modal backed by Cloudflare Workers + D1 SQLite.
+ * Authentication is required to enter the lobby and persist progress.
  */
 export class AuthModal {
   private readonly container: HTMLElement;
@@ -28,7 +27,6 @@ export class AuthModal {
   private overlayEl: HTMLDivElement | null = null;
   private errorEl: HTMLDivElement | null = null;
   private submitBtnEl: HTMLButtonElement | null = null;
-  private guestBtnEl: HTMLButtonElement | null = null;
   private logoutBtnEl: HTMLButtonElement | null = null;
   private usernameInputEl: HTMLInputElement | null = null;
   private passwordInputEl: HTMLInputElement | null = null;
@@ -45,11 +43,16 @@ export class AuthModal {
   public open(
     mode: 'login' | 'register' = 'login',
     authenticatedUsername: string | null = null,
+    notice?: string,
   ): void {
     this.mode = mode;
     this.authenticatedUser = authenticatedUsername;
     this.openState = true;
-    this.clearError();
+    if (notice) {
+      this.showError(notice);
+    } else {
+      this.clearError();
+    }
     this.syncModeUi();
     if (this.overlayEl) {
       this.overlayEl.hidden = false;
@@ -86,7 +89,7 @@ export class AuthModal {
     overlay.innerHTML = `
       <div class="osrs-auth-panel">
         <h2 class="osrs-auth-title">SM.Old.Lobby — Adventurer Account</h2>
-        <p class="osrs-auth-sub">Sign in or create an account to save your appearance, XP, and Noted items in Cloudflare D1.</p>
+        <p class="osrs-auth-sub">Sign in or create an account to enter the lobby and save your appearance, XP, and Noted items in Cloudflare D1.</p>
 
         <div class="osrs-auth-tabs" role="tablist">
           <button type="button" class="osrs-auth-tab is-active" data-auth-tab="login">Entrar (Login)</button>
@@ -103,14 +106,8 @@ export class AuthModal {
             <input type="password" class="osrs-input" data-auth-pass maxlength="128" minlength="6" required placeholder="At least 6 characters" autocomplete="current-password" />
           </label>
           <div class="osrs-auth-error" data-auth-error hidden></div>
-          <button type="submit" class="osrs-btn osrs-btn-primary" data-auth-submit>Entrar</button>
+          <button type="submit" class="osrs-btn osrs-btn-primary" data-auth-submit>Entrar na Conta</button>
         </form>
-
-        <div class="osrs-auth-divider">or</div>
-
-        <button type="button" class="osrs-btn" style="width:100%;" data-auth-guest>
-          Jogar como Convidado (Local Save)
-        </button>
 
         <button type="button" class="osrs-btn" style="width:100%;margin-top:8px;" data-auth-logout hidden>
           Sair da Conta (Logout)
@@ -122,7 +119,6 @@ export class AuthModal {
     this.overlayEl = overlay;
     this.errorEl = overlay.querySelector('[data-auth-error]');
     this.submitBtnEl = overlay.querySelector('[data-auth-submit]');
-    this.guestBtnEl = overlay.querySelector('[data-auth-guest]');
     this.logoutBtnEl = overlay.querySelector('[data-auth-logout]');
     this.usernameInputEl = overlay.querySelector('[data-auth-user]');
     this.passwordInputEl = overlay.querySelector('[data-auth-pass]');
@@ -157,12 +153,6 @@ export class AuthModal {
       if (!result.ok) {
         this.showError(result.error ?? 'Authentication failed.');
       }
-    });
-
-    this.guestBtnEl?.addEventListener('click', () => {
-      this.callbacks.onPlayUiClick?.();
-      this.close();
-      this.callbacks.onPlayAsGuest();
     });
 
     this.logoutBtnEl?.addEventListener('click', async () => {
@@ -209,7 +199,7 @@ export class AuthModal {
     }
   }
 
-  private showError(msg: string): void {
+  public showError(msg: string): void {
     if (!this.errorEl) return;
     this.errorEl.textContent = msg;
     this.errorEl.hidden = false;

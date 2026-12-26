@@ -1,4 +1,4 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ClockSyncedOSRSRadio,
@@ -8,6 +8,7 @@ import {
 } from '../../src/audio';
 import type { CharacterLoadout, PlayerState } from '../../src/types/contracts';
 import {
+  AuthModal,
   CharacterCreatorModal,
   GameHUD,
   formatDuration,
@@ -388,5 +389,41 @@ describe('ClockSyncedOSRSRadio & OSRSSoundEngine', () => {
     radio.stop();
     expect(radio.isPlaying()).toBe(false);
     radio.dispose();
+  });
+});
+
+describe('AuthModal (Login Required)', () => {
+  it('omits Guest mode button and renders unreachable backend notice on open', async () => {
+    const onLogin = vi.fn().mockResolvedValue({ ok: true });
+    const onRegister = vi.fn().mockResolvedValue({ ok: true });
+    const modal = new AuthModal({
+      container: document.body,
+      callbacks: { onLogin, onRegister },
+    });
+
+    modal.open(
+      'login',
+      null,
+      'Backend API is currently unreachable. Login is required to enter the lobby and save progress.',
+    );
+
+    expect(modal.isOpen()).toBe(true);
+    expect(document.querySelector('[data-auth-guest]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Convidado');
+    expect(document.querySelector('[data-auth-error]')?.textContent).toContain(
+      'Backend API is currently unreachable',
+    );
+
+    const userInput = document.querySelector<HTMLInputElement>('[data-auth-user]');
+    const passInput = document.querySelector<HTMLInputElement>('[data-auth-pass]');
+    const form = document.querySelector<HTMLFormElement>('[data-auth-form]');
+    userInput!.value = 'OakSkiller';
+    passInput!.value = 'secret123';
+    form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    await Promise.resolve();
+    expect(onLogin).toHaveBeenCalledWith('OakSkiller', 'secret123');
+
+    modal.destroy();
   });
 });

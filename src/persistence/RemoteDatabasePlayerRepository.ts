@@ -1,5 +1,6 @@
 import type { PlayerRepository, PlayerState } from '../types/contracts';
-import { PERSISTENCE_SCHEMA_VERSION } from './BrowserPlayerRepository';
+
+export const PERSISTENCE_SCHEMA_VERSION = 1;
 
 export interface RemoteDatabaseConfig {
   /**
