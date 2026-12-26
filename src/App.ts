@@ -365,6 +365,45 @@ export class OldLobbyApp {
           }
           return result;
         },
+        onGithubStart: () => this.repository.startGithubDeviceFlow(),
+        onGithubPoll: (deviceCode) => this.repository.pollGithubDeviceFlow(deviceCode),
+        onGithubSuccess: async (result) => {
+          if (!result.user) return;
+          let remoteState: PlayerState | null = result.state ?? null;
+          if (!remoteState) {
+            try {
+              remoteState = await this.repository.loadPlayer();
+            } catch {
+              await this.repository.logout();
+              this.authModal.showError(
+                'Could not load account state. Please try again.',
+              );
+              return;
+            }
+          }
+          if (remoteState) {
+            const sanitized = sanitizePlayerState(remoteState);
+            this.engine = new GameEngine({
+              initialState: sanitized,
+              nodes: this.world.getInteractableNodes(),
+              fires: this.engine.getFires(),
+            });
+            this.localAvatar.setLoadout(sanitized.loadout);
+            this.hud.updatePlayerState(this.engine.getState());
+          } else {
+            this.applyLoadout({
+              ...this.engine.getState().loadout,
+              username: result.user.username,
+            });
+          }
+          this.accountSessionCounter += 1;
+          this.failedSaveRevision = 0;
+          this.hasUnsavedProgress = false;
+          this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
+          this.authModal.close();
+          this.creator.setLoadout(this.engine.getState().loadout);
+          this.creator.open();
+        },
         onLogout: async () => {
           let pending: Promise<void> | null = null;
           if (this.saveTimer !== null) {

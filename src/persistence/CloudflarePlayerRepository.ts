@@ -4,10 +4,31 @@ import { PERSISTENCE_SCHEMA_VERSION } from './RemoteDatabasePlayerRepository';
 export interface AuthUser {
   id: string;
   username: string;
+  githubLogin?: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface AuthResult {
   ok: boolean;
+  user?: AuthUser;
+  state?: PlayerState;
+  error?: string;
+}
+
+export interface GithubDeviceStartResult {
+  ok: boolean;
+  deviceCode?: string;
+  userCode?: string;
+  verificationUri?: string;
+  expiresIn?: number;
+  interval?: number;
+  error?: string;
+}
+
+export interface GithubDevicePollResult {
+  ok: boolean;
+  status: 'pending' | 'slow_down' | 'ok' | 'error';
+  interval?: number;
   user?: AuthUser;
   state?: PlayerState;
   error?: string;
@@ -237,6 +258,127 @@ export class CloudflarePlayerRepository implements PlayerRepository {
       this.backendReachable = false;
       return {
         ok: false,
+        error: 'Could not reach Cloudflare Worker backend.',
+      };
+    }
+  }
+
+  public async startGithubDeviceFlow(): Promise<GithubDeviceStartResult> {
+    try {
+      const res = await fetch(this.apiUrl('/api/auth/github/start'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+      });
+
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        this.backendReachable = false;
+        return {
+          ok: false,
+          error:
+            'Cloudflare Worker backend is not connected on this host. Please try again later or deploy with wrangler.',
+        };
+      }
+
+      this.backendReachable = true;
+      const data = (await res.json()) as {
+        deviceCode?: string;
+        userCode?: string;
+        verificationUri?: string;
+        expiresIn?: number;
+        interval?: number;
+        error?: string;
+      };
+
+      if (!res.ok || !data.deviceCode || !data.userCode || !data.verificationUri) {
+        return {
+          ok: false,
+          error: data.error ?? 'Failed to start GitHub Device Flow.',
+        };
+      }
+
+      return {
+        ok: true,
+        deviceCode: data.deviceCode,
+        userCode: data.userCode,
+        verificationUri: data.verificationUri,
+        expiresIn: data.expiresIn,
+        interval: data.interval,
+      };
+    } catch {
+      this.backendReachable = false;
+      return {
+        ok: false,
+        error: 'Could not reach Cloudflare Worker backend.',
+      };
+    }
+  }
+
+  public async pollGithubDeviceFlow(
+    deviceCode: string,
+  ): Promise<GithubDevicePollResult> {
+    try {
+      const res = await fetch(this.apiUrl('/api/auth/github/poll'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ deviceCode }),
+      });
+
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        this.backendReachable = false;
+        return {
+          ok: false,
+          status: 'error',
+          error: 'Cloudflare Worker backend is not connected on this host.',
+        };
+      }
+
+      this.backendReachable = true;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        status?: 'pending' | 'slow_down' | 'ok' | 'error';
+        interval?: number;
+        token?: string;
+        user?: AuthUser;
+        state?: PlayerState;
+        error?: string;
+      };
+
+      if (data.status === 'pending') {
+        return { ok: true, status: 'pending' };
+      }
+
+      if (data.status === 'slow_down') {
+        return { ok: true, status: 'slow_down', interval: data.interval };
+      }
+
+      if (!res.ok || !data.user) {
+        return {
+          ok: false,
+          status: 'error',
+          error: data.error ?? 'GitHub authentication failed.',
+        };
+      }
+
+      if (data.token) {
+        this.storeToken(data.token);
+      }
+      this.sessionEpoch += 1;
+      this.currentUser = data.user;
+      return {
+        ok: true,
+        status: 'ok',
+        user: data.user,
+        state: data.state,
+      };
+    } catch {
+      this.backendReachable = false;
+      return {
+        ok: false,
+        status: 'error',
         error: 'Could not reach Cloudflare Worker backend.',
       };
     }
