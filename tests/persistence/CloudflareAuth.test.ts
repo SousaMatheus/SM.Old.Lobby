@@ -245,7 +245,12 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     // 6. Save legitimate gameplay progression (2 yew_logs earned over 7.2s)
     const nextState: PlayerState = {
       ...loadData.state,
-      loadout: { ...loadData.state.loadout, armorTrim: 'saradomin' },
+      loadout: {
+        ...loadData.state.loadout,
+        armorTrim: 'saradomin',
+        bodyType: 'female',
+        hairColor: '#eab308',
+      },
       skills: {
         ...loadData.state.skills,
         woodcutting: { skill: 'woodcutting', level: 4, xp: 350 },
@@ -287,6 +292,8 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     const reloadedData = (await reloadedRes.json()) as { state: PlayerState };
     expect(reloadedData.state.inventory.yew_logs?.quantity).toBe(2);
     expect(reloadedData.state.skills.woodcutting.xp).toBe(350);
+    expect(reloadedData.state.loadout.bodyType).toBe('female');
+    expect(reloadedData.state.loadout.hairColor).toBe('#eab308');
   });
 
   it('prevents cross-account item theft/modification and rejects malicious item/XP tampering (sad path)', async () => {

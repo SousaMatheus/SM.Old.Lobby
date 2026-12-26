@@ -270,6 +270,15 @@ body {
   box-shadow: 0 0 0 1px rgba(255, 152, 31, 0.45);
 }
 
+.osrs-hair-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
 .osrs-creator-preview {
   display: flex;
   flex-direction: column;

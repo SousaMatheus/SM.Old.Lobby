@@ -1,6 +1,7 @@
 import type {
   AmuletId,
   ArmorTrim,
+  CharacterBodyType,
   CharacterLoadout,
   NotedItemStack,
   PlayerActiveAction,
@@ -19,6 +20,11 @@ import {
   MAX_SKILL_XP,
   levelForXp,
 } from '../src/engine/xpTable';
+
+const VALID_BODY_TYPES: ReadonlySet<string> = new Set<CharacterBodyType>([
+  'male',
+  'female',
+]);
 
 const VALID_ITEM_IDS: ReadonlySet<string> = new Set<ResourceItemId>([
   'yew_logs',
@@ -118,6 +124,15 @@ function sanitizeLoadout(raw: unknown, username: string): CharacterLoadout {
       /^#[0-9a-fA-F]{6}$/.test(candidate.skinColor)
         ? candidate.skinColor
         : '#d9b18c',
+    bodyType:
+      typeof candidate.bodyType === 'string' && VALID_BODY_TYPES.has(candidate.bodyType)
+        ? (candidate.bodyType as CharacterBodyType)
+        : 'male',
+    hairColor:
+      typeof candidate.hairColor === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(candidate.hairColor)
+        ? candidate.hairColor
+        : '#5c3317',
   };
 }
 

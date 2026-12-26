@@ -16,6 +16,7 @@ import {
   createAmuletMesh,
   createHelmMesh,
   createKiteshieldMesh,
+  createPlateskirtMesh,
   createSkillcapeMesh,
   createToolMesh,
   createTorsoArmorMesh,
@@ -261,6 +262,63 @@ describe('OSRSCharacterAvatar', () => {
     expect(avatar.getDisplayedTool()).toBe('dragon_pickaxe');
 
     expect(() => avatar.dispose()).not.toThrow();
+  });
+
+  it('builds female hair, Valkyrie/Nova helms, sculpted torso, and plateskirts and switches cleanly', () => {
+    for (const trim of ALL_ARMOR_TRIMS) {
+      const helm = createHelmMesh(trim, 'female', '#eab308');
+      const torso = createTorsoArmorMesh(trim, 'female');
+      const skirt = createPlateskirtMesh(trim);
+
+      expect(helm.name).toBe(`helm_${trim}`);
+      expect(helm.children.length).toBeGreaterThan(3);
+      expect(helm.getObjectByName('hair_female')).toBeDefined();
+      expect(torso.name).toBe(`platebody_${trim}`);
+      expect(skirt.name).toBe(`plateskirt_${trim}`);
+
+      if (
+        trim === 'saradomin' ||
+        trim === 'zamorak' ||
+        trim === 'guthix' ||
+        trim === 'dragon' ||
+        trim === 'terran_marine'
+      ) {
+        const expectedEmblemName =
+          trim === 'terran_marine' ? 'emblem_terran' : `emblem_${trim}`;
+        expect(torso.getObjectByName(expectedEmblemName)).toBeDefined();
+      }
+    }
+
+    const avatar = new OSRSCharacterAvatar({
+      username: 'Freya',
+      armorTrim: 'terran_marine',
+      amulet: 'amulet_of_fury',
+      cape: 'mining_cape',
+      heldTool: 'terran_cutter',
+      bodyType: 'female',
+      hairColor: '#b91c1c',
+    });
+    expect(avatar.group.getObjectByName('plateskirt_terran_marine')).toBeDefined();
+    expect(avatar.group.getObjectByName('hair_female')).toBeDefined();
+    expect(avatar.group.getObjectByName('left_arm_pivot')?.position.x).toBeCloseTo(
+      -0.245,
+      3,
+    );
+    expect(() => avatar.updateAnimation('sitting', 1.0)).not.toThrow();
+
+    // Switch back to male: removes plateskirt and restores wider shoulder pivot
+    avatar.setLoadout({
+      ...avatar.getLoadout(),
+      bodyType: 'male',
+    });
+    expect(avatar.group.getObjectByName('plateskirt_terran_marine')).toBeUndefined();
+    expect(avatar.group.getObjectByName('hair_female')).toBeUndefined();
+    expect(avatar.group.getObjectByName('left_arm_pivot')?.position.x).toBeCloseTo(
+      -0.29,
+      3,
+    );
+
+    avatar.dispose();
   });
 });
 

@@ -22,6 +22,7 @@ export {
   createHelmMesh,
   createKiteshieldMesh,
   createLegArmorMesh,
+  createPlateskirtMesh,
   createSkillcapeMesh,
   createTorsoArmorMesh,
   type SkillcapeBuildResult,

@@ -1,11 +1,25 @@
 import type {
   AmuletId,
   ArmorTrim,
+  CharacterBodyType,
   ResourceItemId,
   SkillId,
   SkillcapeId,
   ToolId,
 } from '../types/contracts';
+
+export const HAIR_COLOR_OPTIONS: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#5c3317', label: 'Castanho' },
+  { hex: '#1c1917', label: 'Preto' },
+  { hex: '#eab308', label: 'Loiro' },
+  { hex: '#b91c1c', label: 'Ruivo' },
+  { hex: '#cbd5e1', label: 'Prata' },
+  { hex: '#38bdf8', label: 'Ciano' },
+];
+
+export function getBodyTypeLabel(bodyType?: CharacterBodyType): string {
+  return bodyType === 'female' ? 'Feminino' : 'Masculino';
+}
 
 export interface FormattedOSRSCount {
   text: string;
