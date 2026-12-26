@@ -89,6 +89,11 @@ export class OakbridgeLobbyWorld {
   private callbacks: OakbridgeLobbyWorldCallbacks;
   private elapsedSec = 0;
   private lastHoverNodeId: string | null = null;
+  private touchTapStart: { x: number; y: number } | null = null;
+  private touchMoved = false;
+  private longPressFired = false;
+  private longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastTouchTapAt = 0;
 
   constructor(container: HTMLElement, callbacks: OakbridgeLobbyWorldCallbacks = {}) {
     this.container = container;
@@ -121,6 +126,7 @@ export class OakbridgeLobbyWorld {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     // 3. Dynamic Atmosphere + Hemisphere Sky/Grass Bounce Lighting
@@ -542,6 +548,12 @@ export class OakbridgeLobbyWorld {
 
   private readonly onMouseUp = (event: MouseEvent): void => {
     if (event.button !== 0 || event.altKey) return;
+    if (
+      Date.now() - this.lastTouchTapAt < 500 ||
+      this.cameraController.wasRecentlyDragging()
+    ) {
+      return;
+    }
     const hit = this.raycastAtClientPoint(event.clientX, event.clientY);
     if (hit.node) {
       this.spawnClickMarker(hit.node.position.x, hit.node.position.z, 'interact');
@@ -549,6 +561,87 @@ export class OakbridgeLobbyWorld {
       this.spawnClickMarker(hit.groundPoint.x, hit.groundPoint.z, 'walk');
     }
     this.callbacks.onLeftClick?.(hit);
+  };
+
+  private clearLongPressTimer(): void {
+    if (this.longPressTimer !== null) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  private readonly onTouchStart = (event: TouchEvent): void => {
+    this.clearLongPressTimer();
+    if (event.touches.length === 1) {
+      const t = event.touches[0]!;
+      this.touchTapStart = { x: t.clientX, y: t.clientY };
+      this.touchMoved = false;
+      this.longPressFired = false;
+      this.longPressTimer = setTimeout(() => {
+        this.longPressTimer = null;
+        if (!this.touchMoved && this.touchTapStart) {
+          this.longPressFired = true;
+          const hit = this.raycastAtClientPoint(
+            this.touchTapStart.x,
+            this.touchTapStart.y,
+          );
+          this.callbacks.onRightClick?.(hit);
+        }
+      }, 450);
+    } else {
+      this.touchMoved = true;
+    }
+  };
+
+  private readonly onTouchMove = (event: TouchEvent): void => {
+    if (!this.touchTapStart || event.touches.length !== 1) {
+      this.touchMoved = true;
+      this.clearLongPressTimer();
+      return;
+    }
+    const t = event.touches[0]!;
+    if (
+      Math.hypot(t.clientX - this.touchTapStart.x, t.clientY - this.touchTapStart.y) >
+      10
+    ) {
+      this.touchMoved = true;
+      this.clearLongPressTimer();
+    }
+  };
+
+  private readonly onTouchEnd = (event: TouchEvent): void => {
+    this.clearLongPressTimer();
+    if (
+      event.touches.length === 0 &&
+      this.touchTapStart &&
+      !this.touchMoved &&
+      !this.longPressFired &&
+      !this.cameraController.wasRecentlyDragging(100)
+    ) {
+      const t = event.changedTouches[0];
+      if (t) {
+        this.lastTouchTapAt = Date.now();
+        const hit = this.raycastAtClientPoint(t.clientX, t.clientY);
+        if (hit.node) {
+          this.spawnClickMarker(hit.node.position.x, hit.node.position.z, 'interact');
+        } else if (hit.groundPoint) {
+          this.spawnClickMarker(hit.groundPoint.x, hit.groundPoint.z, 'walk');
+        }
+        this.callbacks.onLeftClick?.(hit);
+      }
+    }
+    if (event.touches.length === 0) {
+      this.touchTapStart = null;
+      this.touchMoved = false;
+      this.longPressFired = false;
+    }
+  };
+
+  private readonly onTouchCancel = (): void => {
+    this.clearLongPressTimer();
+    this.touchTapStart = null;
+    this.touchMoved = false;
+    this.longPressFired = false;
   };
 
   private readonly onContextMenu = (event: MouseEvent): void => {
@@ -564,13 +657,22 @@ export class OakbridgeLobbyWorld {
   private bindInputEvents(): void {
     this.renderer.domElement.addEventListener('mousemove', this.onPointerMove);
     this.renderer.domElement.addEventListener('mouseup', this.onMouseUp);
+    this.renderer.domElement.addEventListener('touchstart', this.onTouchStart);
+    this.renderer.domElement.addEventListener('touchmove', this.onTouchMove);
+    this.renderer.domElement.addEventListener('touchend', this.onTouchEnd);
+    this.renderer.domElement.addEventListener('touchcancel', this.onTouchCancel);
     this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('resize', this.onWindowResize);
   }
 
   private unbindInputEvents(): void {
+    this.clearLongPressTimer();
     this.renderer.domElement.removeEventListener('mousemove', this.onPointerMove);
     this.renderer.domElement.removeEventListener('mouseup', this.onMouseUp);
+    this.renderer.domElement.removeEventListener('touchstart', this.onTouchStart);
+    this.renderer.domElement.removeEventListener('touchmove', this.onTouchMove);
+    this.renderer.domElement.removeEventListener('touchend', this.onTouchEnd);
+    this.renderer.domElement.removeEventListener('touchcancel', this.onTouchCancel);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('resize', this.onWindowResize);
   }

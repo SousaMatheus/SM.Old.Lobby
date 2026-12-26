@@ -56,6 +56,7 @@ const POMODORO_FOCUS_SEC = 25 * 60;
 const POMODORO_BREAK_SEC = 5 * 60;
 const STORAGE_PANEL_COLLAPSED = 'sm-old-lobby:hud:panelCollapsed';
 const STORAGE_CHAT_COLLAPSED = 'sm-old-lobby:hud:chatCollapsed';
+export const MOBILE_VIEWPORT_BREAKPOINT = 760;
 
 function readBoolPref(key: string, fallback = false): boolean {
   try {
@@ -209,7 +210,9 @@ export class GameHUD {
       : { rain: 0, campfire: 0.18, breeze: 0.12 };
     this.timeMode = options.initialTimeMode ?? 'golden';
     this.isRaining = options.initialIsRaining ?? false;
-    this.panelCollapsed = readBoolPref(STORAGE_PANEL_COLLAPSED, false);
+    const defaultPanelCollapsed =
+      typeof window !== 'undefined' && window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT;
+    this.panelCollapsed = readBoolPref(STORAGE_PANEL_COLLAPSED, defaultPanelCollapsed);
     this.chatCollapsed = readBoolPref(STORAGE_CHAT_COLLAPSED, false);
 
     this.boundDocClick = (event: MouseEvent) => {
@@ -509,7 +512,7 @@ export class GameHUD {
     }
 
     const maxX =
-      typeof window !== 'undefined' ? Math.max(8, window.innerWidth - 230) : x;
+      typeof window !== 'undefined' ? Math.max(8, window.innerWidth - 200) : x;
     const maxY =
       typeof window !== 'undefined' ? Math.max(8, window.innerHeight - 240) : y;
     this.contextMenuEl.style.left = `${Math.min(Math.max(8, x), maxX)}px`;
@@ -1592,7 +1595,11 @@ export class GameHUD {
     const offset = 14;
     const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
-    const left = Math.min(Math.max(8, clientX - 240), Math.max(8, viewportW - 260));
+    const tooltipMaxW = Math.min(260, viewportW - 16);
+    const left = Math.min(
+      Math.max(8, clientX - tooltipMaxW / 2),
+      Math.max(8, viewportW - tooltipMaxW - 8),
+    );
     const top = Math.min(Math.max(8, clientY + offset), Math.max(8, viewportH - 170));
     this.tooltipEl.style.left = `${left}px`;
     this.tooltipEl.style.top = `${top}px`;
