@@ -12,9 +12,14 @@ database_name = "sm-old-lobby-db"
 database_id = "0392799e-caa6-4084-8721-930d819e0841"
 migrations_dir = "worker/migrations"
 
-[vars]
+[version_metadata]
+binding = "VERSION"
+
 # GitHub OAuth Device Flow requires NO client_secret — only the public Client ID.
 # 1. Create a GitHub OAuth App at https://github.com/settings/developers
 # 2. Check "Enable Device Flow"
-# 3. Paste its Client ID below (or override via Cloudflare dashboard / wrangler secret/var)
-GITHUB_CLIENT_ID = ""
+# 3. Set GITHUB_CLIENT_ID either in the Cloudflare Workers dashboard (Variables/Secrets)
+#    OR uncomment the [vars] block below with your actual Client ID.
+#    (Leaving GITHUB_CLIENT_ID = "" uncommented would overwrite dashboard values on deploy.)
+# [vars]
+# GITHUB_CLIENT_ID = "Ov23li..."

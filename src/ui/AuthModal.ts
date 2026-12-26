@@ -395,7 +395,7 @@ export class AuthModal {
     }
   }
 
-  private showError(msg: string): void {
+  public showError(msg: string): void {
     if (!this.errorEl) return;
     this.errorEl.textContent = msg;
     this.errorEl.hidden = false;

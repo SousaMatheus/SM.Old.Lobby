@@ -6,7 +6,11 @@ import {
   sanitizePlayerState,
   type EngineEvent,
 } from './engine';
-import { LobbyNetworkClient } from './network';
+import {
+  LobbyNetworkClient,
+  startVersionWatcher,
+  type VersionWatcherHandle,
+} from './network';
 import { BrowserPlayerRepository, CloudflarePlayerRepository } from './persistence';
 import type {
   CharacterLoadout,
@@ -71,6 +75,8 @@ export class OldLobbyApp {
   private authModal!: AuthModal;
   private creator!: CharacterCreatorModal;
   private network: LobbyNetworkClient | null = null;
+  private versionWatcher: VersionWatcherHandle | null = null;
+  private updateBannerEl: HTMLDivElement | null = null;
 
   private readonly remotePlayers = new Map<string, RemotePlayerEntry>();
   private rafId: number | null = null;
@@ -375,6 +381,9 @@ export class OldLobbyApp {
               remoteState = await this.repository.loadPlayer();
             } catch {
               await this.repository.logout();
+              this.authModal.showError(
+                'Could not load account state. Please try again.',
+              );
               return;
             }
           }
@@ -464,6 +473,13 @@ export class OldLobbyApp {
     }
 
     this.initNetwork(initialState);
+    this.versionWatcher = startVersionWatcher({
+      onUpdateAvailable: () => {
+        if (!this.isDisposed) {
+          this.showUpdateBanner();
+        }
+      },
+    });
 
     window.addEventListener('beforeunload', this.handleBeforeUnload);
     this.lastFrameTime = performance.now();
@@ -976,12 +992,58 @@ export class OldLobbyApp {
     await savePromise;
   }
 
+  private showUpdateBanner(): void {
+    if (this.updateBannerEl) return;
+
+    const banner = document.createElement('div');
+    banner.className = 'osrs-update-banner';
+    banner.setAttribute('role', 'status');
+    banner.setAttribute('aria-live', 'polite');
+
+    const text = document.createElement('span');
+    text.className = 'osrs-update-banner-text';
+    text.textContent = 'A new version of SM.Old.Lobby is available';
+
+    const reloadBtn = document.createElement('button');
+    reloadBtn.type = 'button';
+    reloadBtn.className = 'osrs-btn osrs-btn-primary osrs-btn-small';
+    reloadBtn.textContent = 'Reload';
+    reloadBtn.addEventListener('click', () => {
+      this.sound.unlock();
+      this.sound.playUiClick();
+      window.location.reload();
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'osrs-update-banner-close';
+    closeBtn.setAttribute('aria-label', 'Dismiss update notification');
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', () => {
+      this.dismissUpdateBanner();
+    });
+
+    banner.append(text, reloadBtn, closeBtn);
+    this.uiRoot.appendChild(banner);
+    this.updateBannerEl = banner;
+  }
+
+  private dismissUpdateBanner(): void {
+    if (this.updateBannerEl) {
+      this.updateBannerEl.remove();
+      this.updateBannerEl = null;
+    }
+  }
+
   private readonly handleBeforeUnload = (): void => {
     this.persistNow();
   };
 
   public dispose(): void {
     this.isDisposed = true;
+    this.versionWatcher?.stop();
+    this.versionWatcher = null;
+    this.dismissUpdateBanner();
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;

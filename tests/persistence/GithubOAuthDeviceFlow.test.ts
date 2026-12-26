@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BrowserPlayerRepository } from '../../src/persistence/BrowserPlayerRepository';
 import { CloudflarePlayerRepository } from '../../src/persistence/CloudflarePlayerRepository';
 import type { PlayerState } from '../../src/types/contracts';
 import type { D1DatabaseLike, D1PreparedStatementLike } from '../../worker/db';
@@ -378,7 +377,6 @@ describe('GitHub OAuth Device Flow & /api/stats', () => {
 
   it('supports startGithubDeviceFlow and pollGithubDeviceFlow on CloudflarePlayerRepository', async () => {
     const repo = new CloudflarePlayerRepository({
-      localRepo: new BrowserPlayerRepository(),
       apiBaseUrl: 'https://lobby.workers.dev',
     });
 

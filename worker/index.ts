@@ -44,6 +44,7 @@ export interface WorkerEnv {
   DB: D1DatabaseLike;
   ASSETS?: AssetsFetcherLike;
   GITHUB_CLIENT_ID?: string;
+  VERSION?: { id: string; tag?: string; timestamp?: string };
 }
 
 const SESSION_COOKIE_NAME = 'sm_old_lobby_session';
@@ -119,6 +120,18 @@ export async function handleApiRequest(
 
   if (path === '/api/health' && request.method === 'GET') {
     return jsonResponse(request, { ok: true, service: 'sm-old-lobby', nowMs });
+  }
+
+  if (path === '/api/version' && request.method === 'GET') {
+    return jsonResponse(
+      request,
+      {
+        version: env.VERSION?.id ?? 'dev',
+        timestamp: env.VERSION?.timestamp ?? null,
+      },
+      200,
+      { 'Cache-Control': 'no-store' },
+    );
   }
 
   if (path === '/api/stats' && request.method === 'GET') {
@@ -319,32 +332,40 @@ export async function handleApiRequest(
       }
 
       const userId = crypto.randomUUID();
-      await createGithubUser(env.DB, {
-        id: userId,
-        username: candidate,
-        githubId: profile.id,
-        githubLogin: profile.login,
-        avatarUrl: profile.avatarUrl,
-        nowMs,
-      });
+      try {
+        await createGithubUser(env.DB, {
+          id: userId,
+          username: candidate,
+          githubId: profile.id,
+          githubLogin: profile.login,
+          avatarUrl: profile.avatarUrl,
+          nowMs,
+        });
 
-      const cleanState = createCleanAccountState(userId, candidate, undefined, nowMs);
-      await insertPlayerStateJsonIfAbsent(
-        env.DB,
-        userId,
-        JSON.stringify(cleanState),
-        nowMs,
-      );
-      user = {
-        id: userId,
-        username: candidate,
-        password_hash: '',
-        password_salt: '',
-        created_at: nowMs,
-        github_id: profile.id,
-        github_login: profile.login,
-        avatar_url: profile.avatarUrl,
-      };
+        const cleanState = createCleanAccountState(userId, candidate, undefined, nowMs);
+        await insertPlayerStateJsonIfAbsent(
+          env.DB,
+          userId,
+          JSON.stringify(cleanState),
+          nowMs,
+        );
+        user = {
+          id: userId,
+          username: candidate,
+          password_hash: '',
+          password_salt: '',
+          created_at: nowMs,
+          github_id: profile.id,
+          github_login: profile.login,
+          avatar_url: profile.avatarUrl,
+        };
+      } catch (err) {
+        const existingUser = await findUserByGithubId(env.DB, profile.id);
+        if (!existingUser) {
+          throw err;
+        }
+        user = existingUser;
+      }
     }
 
     let stateRow = await getPlayerStateRow(env.DB, user.id);

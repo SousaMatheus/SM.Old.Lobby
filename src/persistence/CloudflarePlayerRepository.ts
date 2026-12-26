@@ -302,7 +302,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         return {
           ok: false,
           error:
-            'Cloudflare Worker backend is not connected on this host. Play as Guest or deploy with wrangler.',
+            'Cloudflare Worker backend is not connected on this host. Please try again later or deploy with wrangler.',
         };
       }
 
