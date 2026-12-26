@@ -26,6 +26,10 @@ import {
   validatePlayerStateTransition,
 } from './stateValidation';
 
+import { LobbyRoom, type DurableObjectNamespaceLike } from './lobbyRoom';
+
+export { LobbyRoom };
+
 export interface AssetsFetcherLike {
   fetch(request: Request): Promise<Response>;
 }
@@ -33,6 +37,7 @@ export interface AssetsFetcherLike {
 export interface WorkerEnv {
   DB: D1DatabaseLike;
   ASSETS?: AssetsFetcherLike;
+  LOBBY_ROOM?: DurableObjectNamespaceLike;
   VERSION?: { id: string; tag?: string; timestamp?: string };
 }
 
@@ -366,9 +371,37 @@ export async function handleApiRequest(
   return jsonResponse(request, { error: 'Not found.' }, 404);
 }
 
+const DEFAULT_LOBBY_ROOM = 'oakbridge';
+
+export function extractLobbyRoomName(pathname: string): string | null {
+  if (pathname === '/ws' || pathname === '/ws/') {
+    return DEFAULT_LOBBY_ROOM;
+  }
+  if (pathname.startsWith('/ws/')) {
+    const rawSegment = pathname.slice('/ws/'.length).split('/')[0] ?? '';
+    let decoded = rawSegment;
+    try {
+      decoded = decodeURIComponent(rawSegment);
+    } catch {
+      decoded = rawSegment;
+    }
+    const sanitized = decoded.trim().slice(0, 64);
+    return sanitized || DEFAULT_LOBBY_ROOM;
+  }
+  return null;
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
+    const roomName = extractLobbyRoomName(url.pathname);
+    if (roomName !== null) {
+      if (!env.LOBBY_ROOM) {
+        return new Response('Lobby room binding unavailable.', { status: 503 });
+      }
+      const id = env.LOBBY_ROOM.idFromName(roomName);
+      return env.LOBBY_ROOM.get(id).fetch(request);
+    }
     if (url.pathname.startsWith('/api/')) {
       return handleApiRequest(request, env);
     }

@@ -15,3 +15,11 @@ migrations_dir = "worker/migrations"
 [version_metadata]
 binding = "VERSION"
 
+[durable_objects]
+bindings = [
+  { name = "LOBBY_ROOM", class_name = "LobbyRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LobbyRoom"]
