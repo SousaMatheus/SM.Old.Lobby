@@ -38,12 +38,42 @@ export interface LobbyNetworkClientOptions {
   callbacks?: LobbyNetworkCallbacks;
 }
 
-const DEFAULT_WS_URL = 'ws://localhost:8787';
+const DEFAULT_LOCAL_WS_URL = 'ws://localhost:8787';
+const DEFAULT_ROOM_NAME = 'oakbridge';
+
+function isLocalHostname(hostname: string): boolean {
+  return (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
+/**
+ * Resolves the default lobby WebSocket endpoint:
+ * - On non-localhost HTTP(S) origins (e.g. `*.workers.dev` or a custom domain),
+ *   connects same-origin to `ws(s)://<host>/ws/oakbridge` (Durable Object room).
+ * - On localhost or non-browser environments, falls back to `ws://localhost:8787`.
+ */
+export function resolveDefaultLobbyWsUrl(): string {
+  if (typeof window === 'undefined' || !window.location) {
+    return DEFAULT_LOCAL_WS_URL;
+  }
+  const { protocol, hostname, host } = window.location;
+  if ((protocol === 'http:' || protocol === 'https:') && !isLocalHostname(hostname)) {
+    const wsProtocol = protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProtocol}//${host}/ws/${DEFAULT_ROOM_NAME}`;
+  }
+  return DEFAULT_LOCAL_WS_URL;
+}
 
 /**
  * Lightweight WebSocket client with seamless offline fallback.
- * If the local or self-hosted `ws` server is not running, the client degrades
- * silently into `'offline'` mode without throwing or blocking single-player skilling.
+ * Connects to Cloudflare Durable Objects in production or a local `ws` server
+ * in development, degrading silently into `'offline'` mode without throwing or
+ * blocking single-player skilling when unreachable.
  */
 export class LobbyNetworkClient {
   private readonly url: string;
@@ -63,7 +93,7 @@ export class LobbyNetworkClient {
   private radioState: RadioSyncState | null = null;
 
   constructor(options: LobbyNetworkClientOptions = {}) {
-    this.url = options.url ?? DEFAULT_WS_URL;
+    this.url = options.url ?? resolveDefaultLobbyWsUrl();
     this.reconnectDelayMs = options.reconnectDelayMs ?? 3000;
     this.maxReconnectAttempts = options.maxReconnectAttempts ?? 3;
     this.callbacks = options.callbacks ?? {};
