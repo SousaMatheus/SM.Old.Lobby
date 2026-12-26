@@ -15,6 +15,15 @@ migrations_dir = "worker/migrations"
 [version_metadata]
 binding = "VERSION"
 
+[durable_objects]
+bindings = [
+  { name = "LOBBY_ROOM", class_name = "LobbyRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LobbyRoom"]
+
 # GitHub OAuth Device Flow requires NO client_secret — only the public Client ID.
 # 1. Create a GitHub OAuth App at https://github.com/settings/developers
 # 2. Check "Enable Device Flow"

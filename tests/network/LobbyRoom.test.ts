@@ -1,0 +1,329 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import worker, { extractLobbyRoomName, LobbyRoom } from '../../worker/index';
+import type {
+  DurableObjectNamespaceLike,
+  DurableObjectStateLike,
+  HibernatableWebSocketLike,
+} from '../../worker/lobbyRoom';
+import type {
+  LobbyServerMessage,
+  RemotePlayerPresence,
+} from '../../src/types/contracts';
+import {
+  LobbyNetworkClient,
+  resolveDefaultLobbyWsUrl,
+} from '../../src/network/LobbyNetworkClient';
+
+class FakeHibernatableWebSocket implements HibernatableWebSocketLike {
+  readonly sent: LobbyServerMessage[] = [];
+  closed = false;
+  closeCode?: number;
+  closeReason?: string;
+  private attachment: unknown = null;
+
+  send(message: string): void {
+    this.sent.push(JSON.parse(message) as LobbyServerMessage);
+  }
+
+  close(code?: number, reason?: string): void {
+    this.closed = true;
+    this.closeCode = code;
+    this.closeReason = reason;
+  }
+
+  serializeAttachment(value: unknown): void {
+    this.attachment = value;
+  }
+
+  deserializeAttachment(): unknown {
+    return this.attachment;
+  }
+}
+
+function createFakeState(): {
+  state: DurableObjectStateLike;
+  sockets: FakeHibernatableWebSocket[];
+  storageMap: Map<string, unknown>;
+  scheduledAlarm: { value: number | null };
+} {
+  const sockets: FakeHibernatableWebSocket[] = [];
+  const storageMap = new Map<string, unknown>();
+  const scheduledAlarm = { value: null as number | null };
+
+  const state: DurableObjectStateLike = {
+    acceptWebSocket(ws) {
+      sockets.push(ws as FakeHibernatableWebSocket);
+    },
+    getWebSockets() {
+      return sockets;
+    },
+    storage: {
+      async get<T>(key: string): Promise<T | undefined> {
+        return storageMap.get(key) as T | undefined;
+      },
+      async put(key: string, value: unknown): Promise<void> {
+        storageMap.set(key, value);
+      },
+      async delete(key: string): Promise<boolean> {
+        return storageMap.delete(key);
+      },
+      async setAlarm(time: number): Promise<void> {
+        scheduledAlarm.value = time;
+      },
+      async getAlarm(): Promise<number | null> {
+        return scheduledAlarm.value;
+      },
+    },
+  };
+
+  return { state, sockets, storageMap, scheduledAlarm };
+}
+
+function makePlayer(id: string, username: string): RemotePlayerPresence {
+  return {
+    id,
+    combatLevel: 3,
+    loadout: {
+      username,
+      armorTrim: 'rune',
+      amulet: 'amulet_of_glory',
+      cape: 'woodcutting_cape',
+      heldTool: 'rune_axe',
+    },
+    position: { x: 1, y: 0, z: 2, rotationY: 0 },
+    activeAction: { type: 'idle', startedAt: 1000, elapsedSkillMs: 0 },
+    lastSeenAt: 1000,
+  };
+}
+
+describe('LobbyRoom Durable Object', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('rejects non-WebSocket HTTP requests with 426', async () => {
+    const { state } = createFakeState();
+    const room = new LobbyRoom(state);
+    const res = await room.fetch(
+      new Request('https://example.workers.dev/ws/oakbridge'),
+    );
+    expect(res.status).toBe(426);
+  });
+
+  it('accepts WebSocket upgrades using WebSocketPair and Hibernation API', async () => {
+    const { state, sockets } = createFakeState();
+    const room = new LobbyRoom(state);
+    const clientWs = new FakeHibernatableWebSocket();
+    const serverWs = new FakeHibernatableWebSocket();
+
+    const originalWebSocketPair = (globalThis as { WebSocketPair?: unknown })
+      .WebSocketPair;
+    const originalResponse = globalThis.Response;
+
+    class FakeWebSocketPair {
+      0 = clientWs;
+      1 = serverWs;
+    }
+
+    const FakeResponse = function (
+      body: BodyInit | null,
+      init?: ResponseInit & { webSocket?: unknown },
+    ) {
+      return { body, status: init?.status ?? 200, webSocket: init?.webSocket };
+    } as unknown as typeof Response;
+
+    (globalThis as { WebSocketPair?: unknown }).WebSocketPair = FakeWebSocketPair;
+    globalThis.Response = FakeResponse;
+
+    try {
+      const res = (await room.fetch(
+        new Request('https://example.workers.dev/ws/oakbridge', {
+          headers: { Upgrade: 'websocket' },
+        }),
+      )) as unknown as { status: number; webSocket: unknown };
+
+      expect(res.status).toBe(101);
+      expect(res.webSocket).toBe(clientWs);
+      expect(sockets).toEqual([serverWs]);
+    } finally {
+      (globalThis as { WebSocketPair?: unknown }).WebSocketPair = originalWebSocketPair;
+      globalThis.Response = originalResponse;
+    }
+  });
+
+  it('handles join, state_update, chat, light_fire, ping, close, and alarm expiry', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
+
+    const { state, sockets, storageMap, scheduledAlarm } = createFakeState();
+    const room = new LobbyRoom(state);
+
+    const wsA = new FakeHibernatableWebSocket();
+    const wsB = new FakeHibernatableWebSocket();
+    sockets.push(wsA, wsB);
+
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({ type: 'join', player: makePlayer('p1', 'Alice') }),
+    );
+    expect(wsA.sent[0]?.type).toBe('welcome');
+    if (wsA.sent[0]?.type === 'welcome') {
+      expect(wsA.sent[0].selfId).toBe('p1');
+      expect(wsA.sent[0].players).toHaveLength(1);
+    }
+
+    await room.webSocketMessage(
+      wsB,
+      JSON.stringify({ type: 'join', player: makePlayer('p2', 'Bob') }),
+    );
+    const welcomeB = wsB.sent.find((m) => m.type === 'welcome');
+    expect(welcomeB?.type).toBe('welcome');
+    if (welcomeB?.type === 'welcome') {
+      expect(welcomeB.players.map((p) => p.id).sort()).toEqual(['p1', 'p2']);
+    }
+    expect(
+      wsA.sent.some((m) => m.type === 'player_joined' && m.player.id === 'p2'),
+    ).toBe(true);
+
+    // Move / state update
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({
+        type: 'state_update',
+        position: { x: 10, y: 0, z: -5, rotationY: 1.5 },
+        activeAction: { type: 'woodcutting', startedAt: 2000, elapsedSkillMs: 500 },
+        loadout: makePlayer('p1', 'Alice').loadout,
+      }),
+    );
+    expect(
+      wsB.sent.some(
+        (m) =>
+          m.type === 'player_updated' &&
+          m.player.id === 'p1' &&
+          m.player.position.x === 10,
+      ),
+    ).toBe(true);
+
+    // Chat broadcast + persistence
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({ type: 'chat', text: '  wc lvl?  ' }),
+    );
+    const chatMsg = wsB.sent.find((m) => m.type === 'chat_broadcast');
+    expect(chatMsg?.type === 'chat_broadcast' && chatMsg.message.text).toBe('wc lvl?');
+    expect(storageMap.get('recentChat')).toHaveLength(1);
+
+    // Light fire + alarm scheduling
+    await room.webSocketMessage(
+      wsA,
+      JSON.stringify({ type: 'light_fire', x: 4, z: 6 }),
+    );
+    const fireMsg = wsB.sent.find((m) => m.type === 'fire_lit');
+    expect(fireMsg?.type).toBe('fire_lit');
+    expect(scheduledAlarm.value).toBe(Date.now() + 120_000);
+
+    // Ping / pong
+    await room.webSocketMessage(
+      wsB,
+      JSON.stringify({ type: 'ping', clientNowMs: 12345 }),
+    );
+    expect(wsB.sent.some((m) => m.type === 'pong' && m.clientNowMs === 12345)).toBe(
+      true,
+    );
+
+    // Advance past fire expiry and run alarm
+    vi.advanceTimersByTime(121_000);
+    await room.alarm();
+    expect(wsA.sent.some((m) => m.type === 'fire_expired')).toBe(true);
+    expect(wsB.sent.some((m) => m.type === 'radio_sync')).toBe(true);
+    expect(storageMap.get('fires')).toEqual([]);
+
+    // Disconnect broadcasts player_left
+    await room.webSocketClose(wsA, 1000, 'Bye', true);
+    expect(wsA.closed).toBe(true);
+    expect(wsB.sent.some((m) => m.type === 'player_left' && m.playerId === 'p1')).toBe(
+      true,
+    );
+  });
+});
+
+describe('Worker Durable Object routing', () => {
+  it('extracts room names from /ws and /ws/<room>', () => {
+    expect(extractLobbyRoomName('/ws')).toBe('oakbridge');
+    expect(extractLobbyRoomName('/ws/')).toBe('oakbridge');
+    expect(extractLobbyRoomName('/ws/lumbridge')).toBe('lumbridge');
+    expect(extractLobbyRoomName('/ws/world%201')).toBe('world 1');
+    expect(extractLobbyRoomName('/api/health')).toBeNull();
+    expect(extractLobbyRoomName('/index.html')).toBeNull();
+  });
+
+  it('routes /ws/<room> requests to LOBBY_ROOM.idFromName(room)', async () => {
+    const idFromName = vi.fn((name: string) => ({ toString: () => `id:${name}` }));
+    const stubFetch = vi.fn(async () => new Response('routed', { status: 200 }));
+    const get = vi.fn(() => ({ fetch: stubFetch }));
+    const lobbyRoom: DurableObjectNamespaceLike = { idFromName, get };
+
+    const res = await worker.fetch(
+      new Request('https://sm-old-lobby.workers.dev/ws/yew-grove'),
+      {
+        DB: {} as never,
+        LOBBY_ROOM: lobbyRoom,
+      },
+    );
+
+    expect(res.status).toBe(200);
+    expect(idFromName).toHaveBeenCalledWith('yew-grove');
+    expect(stubFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns 503 when LOBBY_ROOM binding is missing on /ws', async () => {
+    const res = await worker.fetch(
+      new Request('https://sm-old-lobby.workers.dev/ws/oakbridge'),
+      { DB: {} as never },
+    );
+    expect(res.status).toBe(503);
+  });
+});
+
+describe('LobbyNetworkClient default WebSocket URL', () => {
+  const originalLocation = window.location;
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: originalLocation,
+    });
+  });
+
+  it('defaults to ws://localhost:8787 on localhost', () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: new URL('http://localhost:5173/'),
+    });
+    expect(resolveDefaultLobbyWsUrl()).toBe('ws://localhost:8787');
+  });
+
+  it('uses same-origin wss://<host>/ws/oakbridge on HTTPS non-localhost hosts', () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: new URL('https://sm-old-lobby.workers.dev/'),
+    });
+    expect(resolveDefaultLobbyWsUrl()).toBe(
+      'wss://sm-old-lobby.workers.dev/ws/oakbridge',
+    );
+  });
+
+  it('uses same-origin ws://<host>/ws/oakbridge on HTTP non-localhost hosts', () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: new URL('http://lobby.example.com:8080/'),
+    });
+    expect(resolveDefaultLobbyWsUrl()).toBe('ws://lobby.example.com:8080/ws/oakbridge');
+  });
+
+  it('allows explicit url override and degrades gracefully when offline', () => {
+    const client = new LobbyNetworkClient({ url: 'wss://custom.example/ws/test' });
+    expect(client.getStatus()).toBe('offline');
+  });
+});
