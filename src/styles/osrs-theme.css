@@ -1877,6 +1877,7 @@ body {
   padding: 16px;
   background: rgba(10, 8, 6, 0.72);
   backdrop-filter: blur(4px);
+  pointer-events: auto;
 }
 
 .osrs-shop-overlay[hidden] {
