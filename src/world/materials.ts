@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 
 /**
  * Shared procedural non-pixelated OSRS low-poly material palette.
@@ -37,19 +37,35 @@ export interface WorldMaterialPalette {
   cindermawHorn: THREE.MeshStandardMaterial;
   cindermawEye: THREE.MeshBasicMaterial;
   noteParticle: THREE.MeshBasicMaterial;
+  pylonGold: THREE.MeshStandardMaterial;
+  pylonCrystal: THREE.MeshStandardMaterial;
+  pylonPowerField: THREE.MeshBasicMaterial;
+  mineralBlue: THREE.MeshStandardMaterial;
+  mineralGold: THREE.MeshStandardMaterial;
+  vespenePool: THREE.MeshStandardMaterial;
+  vespeneMist: THREE.MeshBasicMaterial;
+  terranSteel: THREE.MeshStandardMaterial;
+  terranBlue: THREE.MeshStandardMaterial;
+  terranHazardYellow: THREE.MeshStandardMaterial;
+  terranGlowAmber: THREE.MeshStandardMaterial;
+  scvYellow: THREE.MeshStandardMaterial;
+  windowWarmGlow: THREE.MeshStandardMaterial;
+  flowerRed: THREE.MeshStandardMaterial;
+  flowerYellow: THREE.MeshStandardMaterial;
+  flowerBlue: THREE.MeshStandardMaterial;
 }
 
 export function createWorldMaterialPalette(): WorldMaterialPalette {
   return {
     grassLight: new THREE.MeshStandardMaterial({
-      color: 0x5c8f3b,
-      roughness: 0.92,
+      color: 0x6ba144,
+      roughness: 0.9,
       metalness: 0.02,
       flatShading: true,
     }),
     grassDark: new THREE.MeshStandardMaterial({
-      color: 0x45742c,
-      roughness: 0.95,
+      color: 0x4c8031,
+      roughness: 0.94,
       metalness: 0.02,
       flatShading: true,
     }),
@@ -121,11 +137,11 @@ export function createWorldMaterialPalette(): WorldMaterialPalette {
       flatShading: true,
     }),
     waterLum: new THREE.MeshStandardMaterial({
-      color: 0x247ba0,
-      emissive: 0x0a2e42,
-      emissiveIntensity: 0.25,
-      roughness: 0.25,
-      metalness: 0.15,
+      color: 0x2998b5,
+      emissive: 0x0b3a50,
+      emissiveIntensity: 0.3,
+      roughness: 0.22,
+      metalness: 0.18,
       transparent: true,
       opacity: 0.9,
       flatShading: true,
@@ -143,14 +159,14 @@ export function createWorldMaterialPalette(): WorldMaterialPalette {
       flatShading: true,
     }),
     yewLeavesDark: new THREE.MeshStandardMaterial({
-      color: 0x3a5a26,
-      roughness: 0.88,
+      color: 0x416e2c,
+      roughness: 0.86,
       metalness: 0.02,
       flatShading: true,
     }),
     yewLeavesLight: new THREE.MeshStandardMaterial({
-      color: 0x567b31,
-      roughness: 0.86,
+      color: 0x67983a,
+      roughness: 0.84,
       metalness: 0.02,
       flatShading: true,
     }),
@@ -236,6 +252,110 @@ export function createWorldMaterialPalette(): WorldMaterialPalette {
       color: 0xffe066,
       transparent: true,
       opacity: 0.85,
+    }),
+    pylonGold: new THREE.MeshStandardMaterial({
+      color: 0xd4a438,
+      roughness: 0.36,
+      metalness: 0.58,
+      flatShading: true,
+    }),
+    pylonCrystal: new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.35,
+      roughness: 0.2,
+      metalness: 0.25,
+      flatShading: true,
+    }),
+    pylonPowerField: new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+    mineralBlue: new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 1.15,
+      roughness: 0.22,
+      metalness: 0.35,
+      flatShading: true,
+    }),
+    mineralGold: new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xd97706,
+      emissiveIntensity: 1.15,
+      roughness: 0.24,
+      metalness: 0.42,
+      flatShading: true,
+    }),
+    vespenePool: new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x059669,
+      emissiveIntensity: 1.4,
+      roughness: 0.3,
+      flatShading: true,
+    }),
+    vespeneMist: new THREE.MeshBasicMaterial({
+      color: 0x6ee7b7,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    }),
+    terranSteel: new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.52,
+      metalness: 0.58,
+      flatShading: true,
+    }),
+    terranBlue: new THREE.MeshStandardMaterial({
+      color: 0x1d4ed8,
+      roughness: 0.46,
+      metalness: 0.48,
+      side: THREE.DoubleSide,
+      flatShading: true,
+    }),
+    terranHazardYellow: new THREE.MeshStandardMaterial({
+      color: 0xeab308,
+      roughness: 0.55,
+      metalness: 0.18,
+      flatShading: true,
+    }),
+    terranGlowAmber: new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.45,
+      roughness: 0.28,
+      flatShading: true,
+    }),
+    scvYellow: new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.48,
+      metalness: 0.32,
+      flatShading: true,
+    }),
+    windowWarmGlow: new THREE.MeshStandardMaterial({
+      color: 0xffe4a0,
+      emissive: 0xffb347,
+      emissiveIntensity: 1.35,
+      roughness: 0.28,
+      flatShading: true,
+    }),
+    flowerRed: new THREE.MeshStandardMaterial({
+      color: 0xf43f5e,
+      roughness: 0.72,
+      flatShading: true,
+    }),
+    flowerYellow: new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.72,
+      flatShading: true,
+    }),
+    flowerBlue: new THREE.MeshStandardMaterial({
+      color: 0x60a5fa,
+      roughness: 0.72,
+      flatShading: true,
     }),
   };
 }

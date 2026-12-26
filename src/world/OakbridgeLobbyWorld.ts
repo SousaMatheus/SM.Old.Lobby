@@ -480,6 +480,14 @@ export class OakbridgeLobbyWorld {
     this.skillParticles.spawn(skill, position);
   }
 
+  spawnLevelUpBurst(position: { x: number; y?: number; z: number }): void {
+    this.skillParticles.spawnLevelUpBurst(position);
+  }
+
+  spawnWarpInEffect(position: { x: number; y?: number; z: number }): void {
+    this.skillParticles.spawnWarpInEffect(position);
+  }
+
   render(): void {
     this.renderer.render(this.scene, this.camera);
   }

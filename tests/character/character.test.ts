@@ -38,6 +38,7 @@ const ALL_ARMOR_TRIMS: ArmorTrim[] = [
   'saradomin',
   'zamorak',
   'guthix',
+  'terran_marine',
 ];
 
 const ALL_AMULETS: AmuletId[] = [
@@ -66,6 +67,7 @@ const ALL_TOOLS: ToolId[] = [
   'dragon_axe',
   'rune_pickaxe',
   'dragon_pickaxe',
+  'terran_cutter',
   'harpoon',
   'lobster_pot',
   'tinderbox',
@@ -133,8 +135,10 @@ describe('EQUIPMENT_CATALOG', () => {
   it('resolves the matching skilling tool automatically for each action', () => {
     expect(resolveToolForAction('woodcutting', 'tinderbox')).toBe('rune_axe');
     expect(resolveToolForAction('woodcutting', 'dragon_axe')).toBe('dragon_axe');
+    expect(resolveToolForAction('woodcutting', 'terran_cutter')).toBe('terran_cutter');
     expect(resolveToolForAction('mining', 'rune_axe')).toBe('rune_pickaxe');
     expect(resolveToolForAction('mining', 'dragon_pickaxe')).toBe('dragon_pickaxe');
+    expect(resolveToolForAction('mining', 'terran_cutter')).toBe('terran_cutter');
     expect(resolveToolForAction('fishing', 'rune_axe')).toBe('lobster_pot');
     expect(resolveToolForAction('fishing', 'harpoon')).toBe('harpoon');
     expect(resolveToolForAction('firemaking', 'dragon_axe')).toBe('tinderbox');
@@ -161,10 +165,13 @@ describe('3D Procedural Equipment Builders', () => {
         trim === 'saradomin' ||
         trim === 'zamorak' ||
         trim === 'guthix' ||
-        trim === 'dragon'
+        trim === 'dragon' ||
+        trim === 'terran_marine'
       ) {
-        expect(torso.getObjectByName(`emblem_${trim}`)).toBeDefined();
-        expect(shield.getObjectByName(`emblem_${trim}`)).toBeDefined();
+        const expectedEmblemName =
+          trim === 'terran_marine' ? 'emblem_terran' : `emblem_${trim}`;
+        expect(torso.getObjectByName(expectedEmblemName)).toBeDefined();
+        expect(shield.getObjectByName(expectedEmblemName)).toBeDefined();
       }
     }
   });

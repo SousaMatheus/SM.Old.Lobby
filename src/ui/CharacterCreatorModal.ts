@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   AmuletId,
   ArmorTrim,
   CharacterLoadout,
@@ -31,6 +31,7 @@ const ARMOR_OPTIONS: readonly ArmorTrim[] = [
   'saradomin',
   'zamorak',
   'guthix',
+  'terran_marine',
 ];
 
 const AMULET_OPTIONS: readonly AmuletId[] = [
@@ -58,6 +59,7 @@ const TOOL_OPTIONS: readonly ToolId[] = [
   'dragon_axe',
   'rune_pickaxe',
   'dragon_pickaxe',
+  'terran_cutter',
   'harpoon',
   'lobster_pot',
   'tinderbox',

@@ -134,6 +134,8 @@ export function getArmorTrimLabel(trim: ArmorTrim): string {
       return 'Zamorak';
     case 'guthix':
       return 'Guthix';
+    case 'terran_marine':
+      return 'Terran Marine';
   }
 }
 
@@ -187,6 +189,8 @@ export function getToolLabel(tool: ToolId): string {
       return 'Rune Pickaxe';
     case 'dragon_pickaxe':
       return 'Dragon Pickaxe';
+    case 'terran_cutter':
+      return 'Terran Cutter';
     case 'harpoon':
       return 'Harpoon';
     case 'lobster_pot':
@@ -212,6 +216,8 @@ export function getArmorPalette(trim: ArmorTrim): { primary: string; accent: str
       return { primary: '#2b2424', accent: '#c92a2a' };
     case 'guthix':
       return { primary: '#2d6a40', accent: '#d6dce0' };
+    case 'terran_marine':
+      return { primary: '#1d4ed8', accent: '#38bdf8' };
   }
 }
 

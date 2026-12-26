@@ -49,6 +49,12 @@ function renderGodEmblemSvg(
       <polygon points="0,-6 3,0 0,6 -3,0" fill="${spec.emblemSecondaryColor}"/>
     </g>`;
   }
+  if (spec.emblem === 'terran') {
+    return `<g transform="translate(${cx},${cy}) scale(${scale})">
+      <path d="M-9,-3 L0,2 L9,-3" fill="none" stroke="${spec.emblemSecondaryColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <polygon points="0,-5 4,0 0,5 -4,0" fill="${spec.emblemPrimaryColor}"/>
+    </g>`;
+  }
   return '';
 }
 
@@ -211,6 +217,17 @@ export function getToolIconDataUrl(tool: ToolId): string {
           <line x1="16" y1="52" x2="43" y2="21" stroke="${spec.handleColor}" stroke-width="5" stroke-linecap="round"/>
           <path d="M22,14 Q39,12 52,32 L46,35 Q36,20 22,20 Z" fill="${spec.primaryColor}" stroke="${spec.accentColor}" stroke-width="1.8" stroke-linejoin="round"/>
           <rect x="37" y="17" width="8" height="8" transform="rotate(42 41 21)" fill="${spec.accentColor}"/>
+        `),
+      );
+
+    case 'terran_cutter':
+      return toSvgDataUrl(
+        wrapSvg(`
+          <rect x="14" y="28" width="16" height="22" rx="3" fill="${spec.handleColor}" stroke="#0f172a" stroke-width="2"/>
+          <rect x="20" y="18" width="24" height="22" rx="4" fill="${spec.primaryColor}" stroke="#713f12" stroke-width="2"/>
+          <rect x="42" y="21" width="10" height="4" fill="${spec.handleColor}"/>
+          <rect x="42" y="33" width="10" height="4" fill="${spec.handleColor}"/>
+          <polygon points="48,29 56,22 54,29 58,36 48,31" fill="${spec.accentColor}"/>
         `),
       );
 

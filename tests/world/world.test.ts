@@ -17,6 +17,7 @@ import {
   hasLineOfSight,
   isWalkable,
   PLAYER_SPAWN_POSITION,
+  SkillParticleSystem,
   STATIC_WORLD_NODES,
   WORLD_BOUNDS,
   WORLD_CREATURES,
@@ -39,7 +40,7 @@ const FORBIDDEN_ANIMALS = [
 ];
 
 describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
-  it('registers all required OSRS + Lofi Lobby interactable node kinds', () => {
+  it('registers all required OSRS + Lofi Lobby + StarCraft II interactable node kinds', () => {
     const kinds = new Set(STATIC_WORLD_NODES.map((n) => n.kind));
 
     expect(kinds.has('yew_tree')).toBe(true);
@@ -50,6 +51,13 @@ describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
     expect(kinds.has('bench')).toBe(true);
     expect(kinds.has('radio_booth')).toBe(true);
     expect(kinds.has('verdant_dragon')).toBe(true);
+    expect(kinds.has('scenic_landmark')).toBe(true);
+
+    const ids = new Set(STATIC_WORLD_NODES.map((n) => n.id));
+    expect(ids.has('protoss-pylon')).toBe(true);
+    expect(ids.has('vespene-geyser')).toBe(true);
+    expect(ids.has('terran-bunker-outpost')).toBe(true);
+    expect(ids.has('terran-supply-depot')).toBe(true);
   });
 
   it('marks every gathering and skilling station node as infinite: true', () => {
@@ -234,6 +242,10 @@ describe('Walkability & Collision Bounds', () => {
     expect(isWalkable(-19, -22)).toBe(false); // Inside Cindermaw's volcanic crag lair
     expect(isWalkable(-3.2, 17.2)).toBe(false); // Inside Yew tree trunk
     expect(isWalkable(3.2, -18.2)).toBe(false); // Inside Runite rock
+    expect(isWalkable(9.2, -8.8)).toBe(false); // Inside Protoss Pylon
+    expect(isWalkable(10.8, -24.2)).toBe(false); // Inside Vespene Geyser
+    expect(isWalkable(27.0, 4.2)).toBe(false); // Inside Terran Bunker Outpost
+    expect(isWalkable(9.2, 5.2)).toBe(false); // Inside Terran Supply Depot
     expect(isWalkable(WORLD_BOUNDS.maxX + 5, 0)).toBe(false); // Out of bounds
     expect(isWalkable(0, WORLD_BOUNDS.minZ - 5)).toBe(false); // Out of bounds
   });
@@ -277,6 +289,15 @@ describe('Procedural 3D Environment & Cindermaw Dragon Rig', () => {
     expect(cindermaw.leftWingPivot.rotation.z).not.toBe(initialWingZ);
     expect(cindermaw.breathLight.intensity).toBeGreaterThan(0);
     expect(cindermaw.dragonGroup.userData.nodeId).toBe('cindermaw-dragon');
+
+    const particles = new SkillParticleSystem();
+    expect(() => {
+      particles.spawn('mining', { x: 3.2, z: -18.2 });
+      particles.spawnLevelUpBurst({ x: 0, z: 0 });
+      particles.spawnWarpInEffect({ x: 2, z: 2 });
+      particles.update(0.2);
+      particles.dispose();
+    }).not.toThrow();
 
     disposeMaterialPalette(palette);
   });

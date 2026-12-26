@@ -23,6 +23,16 @@ export {
 } from './materials';
 export { SkillParticleSystem } from './skillParticles';
 export {
+  buildHoveringProbe,
+  buildHoveringScv,
+  buildMarSaraCantinaBooth,
+  buildProtossPylon,
+  buildTerranBunkerOutpost,
+  buildTerranSupplyDepot,
+  buildVespeneGeyser,
+  type StarCraftLandmarkHandle,
+} from './starcraftBuilders';
+export {
   BENCH_SEATS,
   clampToWalkable,
   fireToInteractableNode,

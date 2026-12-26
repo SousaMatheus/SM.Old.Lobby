@@ -2,6 +2,16 @@ import * as THREE from 'three';
 import type { WorldFire, WorldInteractableNode } from '../types/contracts';
 import { tagInteractable, type WorldMaterialPalette } from './materials';
 import {
+  buildHoveringProbe,
+  buildHoveringScv,
+  buildMarSaraCantinaBooth,
+  buildProtossPylon,
+  buildTerranBunkerOutpost,
+  buildTerranSupplyDepot,
+  buildVespeneGeyser,
+  type StarCraftLandmarkHandle,
+} from './starcraftBuilders';
+import {
   BENCH_SEATS,
   RIVER_OAK,
   STATIC_WORLD_NODES,
@@ -26,8 +36,10 @@ interface CampfireVisual {
 
 /**
  * Builds the non-pixelated 3D Oakbridge + Lofi Lobby Hybrid environment:
- * Castle Courtyard, Kitchen Cooking Range, Lofi Plaza Benches & Radio Booth,
- * River Oak + Wooden Bridge + Fishing Pier + Fishing Spots, Yew Grove, and Runite Outcrop.
+ * Castle Courtyard, Kitchen Cooking Range, Lofi Plaza Benches & Mar Sara Cantina Booth,
+ * River Oak + Wooden Bridge + Fishing Pier + Fishing Spots, Yew Grove, Mineral Crystal Outcrop,
+ * and StarCraft II Koprulu landmarks (Pylon, Vespene Geyser, Terran Bunker + Marine Guard,
+ * Supply Depot, hovering Probe & SCV).
  * Strictly ZERO animals/creatures here (Cindermaw is built separately as the sole creature).
  */
 export function buildOakbridgeEnvironment(
@@ -40,12 +52,7 @@ export function buildOakbridgeEnvironment(
   const wavingFlags: Array<{ mesh: THREE.Mesh; phase: number }> = [];
   const rippleRings: Array<{ mesh: THREE.Mesh; phase: number; baseScale: number }> = [];
   const bubbles: Array<{ mesh: THREE.Mesh; phase: number; baseY: number }> = [];
-  const noteParticles: Array<{
-    mesh: THREE.Mesh;
-    phase: number;
-    origin: THREE.Vector3;
-  }> = [];
-  const equalizerBars: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+  const sc2Handles: StarCraftLandmarkHandle[] = [];
   const runiteVeins: THREE.Mesh[] = [];
   let fountainJet: THREE.Mesh | null = null;
   let riverSurface: THREE.Mesh | null = null;
@@ -59,9 +66,9 @@ export function buildOakbridgeEnvironment(
 
   const posAttr = groundGeo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
-  const cLight = new THREE.Color(0x63983f);
-  const cMid = new THREE.Color(0x528334);
-  const cDark = new THREE.Color(0x3f6b29);
+  const cLight = new THREE.Color(0x72ab49);
+  const cMid = new THREE.Color(0x5c943b);
+  const cDark = new THREE.Color(0x467a2f);
   const cRiverbed = new THREE.Color(0x284e57);
   const cScorched = new THREE.Color(0x3a3234);
   const tempColor = new THREE.Color();
@@ -239,6 +246,16 @@ export function buildOakbridgeEnvironment(
   castleDoor.position.set(-18.5, 2.2, 0);
   castleGroup.add(castleDoor);
 
+  // Warm glowing castle keep windows facing the courtyard
+  for (const wz of [-5.4, 5.4]) {
+    const keepWin = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 1.4, 0.92),
+      palette.windowWarmGlow,
+    );
+    keepWin.position.set(-18.52, 5.2, wz);
+    castleGroup.add(keepWin);
+  }
+
   // Battlement crenellations along keep roof
   for (let z = -9.2; z <= 9.2; z += 2.3) {
     const merlon = new THREE.Mesh(
@@ -263,6 +280,19 @@ export function buildOakbridgeEnvironment(
     shaft.castShadow = true;
     shaft.receiveShadow = true;
     tower.add(shaft);
+
+    // Warm tower windows facing east and southeast
+    for (const wy of [4.6, 7.6]) {
+      for (const ang of [0, 0.65, -0.65]) {
+        const win = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.95, 0.56),
+          palette.windowWarmGlow,
+        );
+        win.position.set(Math.cos(ang) * 2.54, wy, Math.sin(ang) * 2.54);
+        win.rotation.y = -ang;
+        tower.add(win);
+      }
+    }
 
     const trimRing = new THREE.Mesh(
       new THREE.CylinderGeometry(2.72, 2.72, 0.6, 10),
@@ -492,94 +522,13 @@ export function buildOakbridgeEnvironment(
     plazaGroup.add(lantern);
   }
 
-  // Medieval-Lofi Town Radio / Music Booth
+  // Mar Sara Cantina Jukebox Bar (Town Radio Booth)
   const radioNode = STATIC_WORLD_NODES.find((n) => n.kind === 'radio_booth');
   if (radioNode) {
-    const booth = new THREE.Group();
-    booth.name = 'town-radio-booth';
-    booth.position.set(radioNode.position.x, 0, radioNode.position.z);
-
-    // Timber counter desk
-    const counter = new THREE.Mesh(
-      new THREE.BoxGeometry(2.5, 1.15, 2.1),
-      palette.woodWarm,
-    );
-    counter.position.y = 0.58;
-    counter.castShadow = true;
-    counter.receiveShadow = true;
-    booth.add(counter);
-
-    // Four corner timber posts + medieval pitched roof
-    for (const px of [-1.1, 1.1]) {
-      for (const pz of [-0.9, 0.9]) {
-        const pillar = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, 2.55, 0.18),
-          palette.woodDark,
-        );
-        pillar.position.set(px, 1.35, pz);
-        pillar.castShadow = true;
-        booth.add(pillar);
-      }
-    }
-
-    const boothRoof = new THREE.Mesh(
-      new THREE.ConeGeometry(2.15, 1.25, 4),
-      palette.castleRoofBlue,
-    );
-    boothRoof.rotation.y = Math.PI / 4;
-    boothRoof.position.y = 3.25;
-    boothRoof.castShadow = true;
-    booth.add(boothRoof);
-
-    // Vinyl / Runic turntable & brass acoustic horn
-    const turntable = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.48, 0.12, 12),
-      palette.ironDark,
-    );
-    turntable.position.set(-0.35, 1.22, 0.1);
-    booth.add(turntable);
-
-    const horn = new THREE.Mesh(
-      new THREE.ConeGeometry(0.45, 0.85, 8, 1, true),
-      palette.bannerGold,
-    );
-    horn.position.set(0.55, 1.65, 0.1);
-    horn.rotation.z = -0.65;
-    booth.add(horn);
-
-    // Pulsing lofi equalizer crystals across the front fascia
-    for (let i = 0; i < 5; i++) {
-      const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.45, 0.14),
-        palette.lanternGlow,
-      );
-      bar.position.set(-0.7 + i * 0.35, 1.38, 1.02);
-      booth.add(bar);
-      equalizerBars.push({ mesh: bar, phase: i * 0.9 });
-    }
-
-    // Animated rising musical note particles above the radio booth
-    for (let i = 0; i < 6; i++) {
-      const note = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.14, 0),
-        palette.noteParticle,
-      );
-      const origin = new THREE.Vector3(
-        radioNode.position.x + Math.cos(i * 1.1) * 0.8,
-        2.1,
-        radioNode.position.z + Math.sin(i * 1.1) * 0.8,
-      );
-      note.position.copy(origin);
-      root.add(note);
-      noteParticles.push({ mesh: note, phase: i * 1.05, origin });
-    }
-
-    const boothLight = new THREE.PointLight(0xffc966, 1.7, 10, 1.7);
-    boothLight.position.set(0, 2.35, 0.5);
-    booth.add(boothLight);
-
-    tagInteractable(booth, radioNode.id);
-    plazaGroup.add(booth);
+    const cantina = buildMarSaraCantinaBooth(palette, radioNode.position);
+    tagInteractable(cantina.group, radioNode.id);
+    plazaGroup.add(cantina.group);
+    sc2Handles.push(cantina);
   }
 
   root.add(plazaGroup);
@@ -750,7 +699,87 @@ export function buildOakbridgeEnvironment(
   }
 
   // -------------------------------------------------------------------------
-  // 8. Decorative Perimeter Pine/Oak Silhouettes & Low Fences (non-interactable framing)
+  // 8. StarCraft II Koprulu Landmarks & Hovering Units
+  // -------------------------------------------------------------------------
+  const landmarkBuilders: Record<
+    string,
+    (pos: { x: number; y: number; z: number }) => StarCraftLandmarkHandle
+  > = {
+    'protoss-pylon': (pos) => buildProtossPylon(palette, pos),
+    'vespene-geyser': (pos) => buildVespeneGeyser(palette, pos),
+    'terran-bunker-outpost': (pos) => buildTerranBunkerOutpost(palette, pos),
+    'terran-supply-depot': (pos) => buildTerranSupplyDepot(palette, pos),
+  };
+
+  for (const node of STATIC_WORLD_NODES) {
+    if (node.kind !== 'scenic_landmark') continue;
+    const builder = landmarkBuilders[node.id];
+    if (!builder) continue;
+    const handle = builder(node.position);
+    tagInteractable(handle.group, node.id);
+    root.add(handle.group);
+    sc2Handles.push(handle);
+  }
+
+  const hoveringProbe = buildHoveringProbe(palette, { x: 8.6, y: 0, z: -13.2 });
+  root.add(hoveringProbe.group);
+  sc2Handles.push(hoveringProbe);
+
+  const hoveringScv = buildHoveringScv(palette, { x: 9.2, y: 0, z: 5.2 });
+  root.add(hoveringScv.group);
+  sc2Handles.push(hoveringScv);
+
+  // -------------------------------------------------------------------------
+  // 9. Low-Poly Meadow Wildflowers & Grass Tufts (non-colliding accents)
+  // -------------------------------------------------------------------------
+  const flowerMaterials = [palette.flowerRed, palette.flowerYellow, palette.flowerBlue];
+  const flowerGeo = new THREE.OctahedronGeometry(0.14, 0);
+  const tuftGeo = new THREE.ConeGeometry(0.12, 0.32, 4);
+  const flowerCoords: Array<[number, number]> = [
+    [-6.8, 12.6],
+    [-8.5, 14.2],
+    [-1.2, 12.0],
+    [6.4, 15.8],
+    [10.2, 16.5],
+    [7.8, 13.8],
+    [-7.2, -16.0],
+    [-4.2, -19.5],
+    [0.5, -14.2],
+    [-3.5, -22.8],
+    [11.4, -12.5],
+    [24.5, 14.0],
+    [27.8, 12.5],
+    [23.8, -11.8],
+    [28.5, -12.4],
+    [24.8, -21.2],
+    [-9.4, 19.2],
+    [2.8, 24.5],
+  ];
+  for (let i = 0; i < flowerCoords.length; i++) {
+    const [fx, fz] = flowerCoords[i];
+    const cluster = new THREE.Group();
+    cluster.name = `wildflower-tuft-${i}`;
+    cluster.position.set(fx, 0, fz);
+
+    for (let j = 0; j < 3; j++) {
+      const a = (j / 3) * Math.PI * 2 + i * 0.7;
+      const dist = 0.22 + (j % 2) * 0.16;
+      const stem = new THREE.Mesh(tuftGeo, palette.grassLight);
+      stem.position.set(Math.cos(a) * dist, 0.14, Math.sin(a) * dist);
+      cluster.add(stem);
+
+      const bloom = new THREE.Mesh(
+        flowerGeo,
+        flowerMaterials[(i + j) % flowerMaterials.length],
+      );
+      bloom.position.set(Math.cos(a) * dist, 0.3, Math.sin(a) * dist);
+      cluster.add(bloom);
+    }
+    root.add(cluster);
+  }
+
+  // -------------------------------------------------------------------------
+  // 10. Decorative Perimeter Pine/Oak Silhouettes & Low Fences (non-interactable framing)
   // -------------------------------------------------------------------------
   const borderCoords: Array<[number, number]> = [
     [-26, 20],
@@ -829,26 +858,17 @@ export function buildOakbridgeEnvironment(
       b.mesh.scale.setScalar(0.4 + s * 0.85);
     }
 
-    // Lofi Radio Booth pulsing equalizer & floating musical note particles
-    for (const eq of equalizerBars) {
-      const pulse = 0.4 + Math.abs(Math.sin(elapsedSec * 4.2 + eq.phase)) * 1.15;
-      eq.mesh.scale.y = pulse;
-    }
-    for (const n of noteParticles) {
-      const cycle = (((elapsedSec * 0.45 + n.phase) % 1) + 1) % 1;
-      n.mesh.position.set(
-        n.origin.x + Math.sin(elapsedSec * 2.0 + n.phase) * 0.35,
-        n.origin.y + cycle * 2.6,
-        n.origin.z + Math.cos(elapsedSec * 1.7 + n.phase) * 0.35,
-      );
-      n.mesh.rotation.y = elapsedSec * 2.4 + n.phase;
-      n.mesh.scale.setScalar(Math.sin(cycle * Math.PI) * 1.05 + 0.15);
+    // StarCraft II Koprulu landmarks & Mar Sara Cantina animations
+    for (const handle of sc2Handles) {
+      handle.update(elapsedSec);
     }
 
-    // Subtle Runite ore crystalline shimmer
-    const pulseEmissive = 0.82 + Math.sin(elapsedSec * 2.6) * 0.22;
+    // Subtle Runite / Mineral Crystal shimmer
+    const pulseEmissive = 0.92 + Math.sin(elapsedSec * 2.6) * 0.26;
     if (runiteVeins.length > 0) {
       palette.runiteVein.emissiveIntensity = pulseEmissive;
+      palette.mineralBlue.emissiveIntensity = pulseEmissive + 0.2;
+      palette.mineralGold.emissiveIntensity = pulseEmissive + 0.2;
     }
   };
 
@@ -939,49 +959,47 @@ function buildRuniteRock(
   group.position.set(node.position.x, 0, node.position.z);
   group.rotation.y = seed * 1.5;
 
+  const isRichGold = node.id === 'runite-rock-2';
+  const crystalMat = isRichGold ? palette.mineralGold : palette.mineralBlue;
+
   const boulder = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(1.35, 0),
+    new THREE.DodecahedronGeometry(1.18, 0),
     palette.runiteRock,
   );
-  boulder.position.y = 0.85;
-  boulder.scale.set(1.1, 0.85, 1.0);
+  boulder.position.y = 0.68;
+  boulder.scale.set(1.15, 0.65, 1.05);
   boulder.castShadow = true;
   boulder.receiveShadow = true;
   group.add(boulder);
 
   const sideRock = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.75, 0),
+    new THREE.DodecahedronGeometry(0.68, 0),
     palette.runiteRock,
   );
-  sideRock.position.set(0.82, 0.45, 0.45);
+  sideRock.position.set(0.78, 0.36, 0.42);
   sideRock.castShadow = true;
   group.add(sideRock);
 
-  const shardRock = new THREE.Mesh(
-    new THREE.ConeGeometry(0.68, 1.35, 5),
-    palette.runiteRock,
-  );
-  shardRock.position.set(-0.62, 0.58, -0.45);
-  shardRock.rotation.z = 0.32;
-  shardRock.castShadow = true;
-  group.add(shardRock);
-
+  // StarCraft II angled glowing crystal spires sprouting from the dark rock base
   const veins: THREE.Mesh[] = [];
-  const veinOffsets: Array<[number, number, number, number]> = [
-    [-0.45, 1.25, 0.78, 0.34],
-    [0.52, 1.18, -0.58, 0.32],
-    [0.12, 1.68, 0.15, 0.28],
-    [-0.82, 0.82, -0.42, 0.26],
+  const spireSpecs: Array<[number, number, number, number, number, number, number]> = [
+    [0, 1.38, 0, 0.34, 2.05, 0.08, -0.06],
+    [-0.56, 1.08, 0.35, 0.25, 1.52, -0.28, 0.36],
+    [0.58, 1.02, -0.28, 0.24, 1.48, 0.3, -0.34],
+    [0.24, 0.94, 0.62, 0.21, 1.24, 0.42, 0.16],
+    [-0.4, 0.9, -0.58, 0.22, 1.32, -0.36, -0.22],
+    [0.82, 0.72, 0.45, 0.18, 0.98, 0.25, -0.45],
   ];
-  for (const [vx, vy, vz, radius] of veinOffsets) {
-    const vein = new THREE.Mesh(
-      new THREE.OctahedronGeometry(radius, 0),
-      palette.runiteVein,
+  for (const [sx, sy, sz, radius, height, rotX, rotZ] of spireSpecs) {
+    const spire = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, radius, height, 6),
+      crystalMat,
     );
-    vein.position.set(vx, vy, vz);
-    vein.rotation.set(vx, vy, vz);
-    group.add(vein);
-    veins.push(vein);
+    spire.position.set(sx, sy, sz);
+    spire.rotation.set(rotX, sx + sz, rotZ);
+    spire.castShadow = true;
+    group.add(spire);
+    veins.push(spire);
   }
 
   return { group, veins };

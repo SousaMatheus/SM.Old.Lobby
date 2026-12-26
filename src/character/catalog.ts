@@ -11,7 +11,8 @@ import type {
 
 export type CharacterActionType = PlayerActionType;
 
-export type GodEmblemType = 'none' | 'dragon' | 'saradomin' | 'zamorak' | 'guthix';
+export type GodEmblemType =
+  'none' | 'dragon' | 'saradomin' | 'zamorak' | 'guthix' | 'terran';
 
 export interface ArmorSetSpec {
   id: ArmorTrim;
@@ -195,6 +196,24 @@ export const ARMOR_SETS: Record<ArmorTrim, ArmorSetSpec> = {
     emblemSecondaryColor: '#fef08a',
     metalness: 0.5,
     roughness: 0.34,
+    hasHorns: false,
+    hasShieldSpikes: false,
+  },
+  terran_marine: {
+    id: 'terran_marine',
+    name: 'Terran Marine CMC-300',
+    shortName: 'Terran Marine',
+    description:
+      'Cobalt-blue powered combat suit with glowing cyan visor, bulky pauldrons, and twin thruster pack.',
+    primaryColor: '#1d4ed8',
+    secondaryColor: '#334155',
+    trimColor: '#38bdf8',
+    plumeColor: '#38bdf8',
+    emblem: 'terran',
+    emblemPrimaryColor: '#38bdf8',
+    emblemSecondaryColor: '#e2e8f0',
+    metalness: 0.62,
+    roughness: 0.28,
     hasHorns: false,
     hasShieldSpikes: false,
   },
@@ -387,6 +406,15 @@ export const TOOLS: Record<ToolId, ToolSpec> = {
     handleColor: '#451a03',
     accentColor: '#eab308',
   },
+  terran_cutter: {
+    id: 'terran_cutter',
+    name: 'Terran Fusion Cutter',
+    description: 'Industrial SCV yellow-steel plasma cutter for minerals and timber.',
+    skill: 'mining',
+    primaryColor: '#eab308',
+    handleColor: '#1e293b',
+    accentColor: '#38bdf8',
+  },
   harpoon: {
     id: 'harpoon',
     name: 'Harpoon',
@@ -494,9 +522,13 @@ export function resolveToolForAction(
 
   switch (actionType) {
     case 'woodcutting':
-      return preferredTool === 'dragon_axe' ? 'dragon_axe' : 'rune_axe';
+      return preferredTool === 'dragon_axe' || preferredTool === 'terran_cutter'
+        ? preferredTool
+        : 'rune_axe';
     case 'mining':
-      return preferredTool === 'dragon_pickaxe' ? 'dragon_pickaxe' : 'rune_pickaxe';
+      return preferredTool === 'dragon_pickaxe' || preferredTool === 'terran_cutter'
+        ? preferredTool
+        : 'rune_pickaxe';
     case 'fishing':
       return preferredTool === 'harpoon' ? 'harpoon' : 'lobster_pot';
     case 'firemaking':
