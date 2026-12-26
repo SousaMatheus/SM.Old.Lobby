@@ -1,4 +1,4 @@
-import type { SkillId } from '../types/contracts';
+import type { SkillId, ToolId } from '../types/contracts';
 
 export const COMBAT_LEVEL = 3 as const;
 export const MIN_SKILL_LEVEL = 1;
@@ -98,26 +98,37 @@ export function levelProgressRatio(xp: number): number {
 }
 
 const SKILL_TICK_BOUNDS_MS: Record<SkillId, { lv1: number; lv99: number }> = {
-  woodcutting: { lv1: 4800, lv99: 2600 },
-  mining: { lv1: 5400, lv99: 2800 },
-  fishing: { lv1: 4800, lv99: 2600 },
-  cooking: { lv1: 3600, lv99: 2200 },
-  firemaking: { lv1: 3200, lv99: 2000 },
+  woodcutting: { lv1: 4200, lv99: 2900 },
+  mining: { lv1: 4800, lv99: 3300 },
+  fishing: { lv1: 4400, lv99: 3000 },
+  cooking: { lv1: 3200, lv99: 2200 },
+  firemaking: { lv1: 3600, lv99: 2500 },
 };
 
 /**
  * Returns the active skilling duration (in milliseconds) required to complete
- * one unit/attempt of work for the given skill and level.
+ * one unit/attempt of work for the given skill, level, and optional held tool.
  *
- * All 5 skills are playable at Level 1 with no level gates; higher levels
- * smoothly speed up gather/action ticks (e.g., 4.8s at Lv 1 -> 2.6s at Lv 99).
+ * Higher levels smoothly reduce tick duration (~30% faster from Lv 1 to Lv 99)
+ * without becoming overpowered. Wielding `terran_cutter` grants an additional
+ * bounded -4% tick reduction for Woodcutting and Mining.
  */
-export function getSkillTickDurationMs(skill: SkillId, level: number): number {
+export function getSkillTickDurationMs(
+  skill: SkillId,
+  level: number,
+  heldTool?: ToolId,
+): number {
   const clamped = Math.max(
     MIN_SKILL_LEVEL,
     Math.min(MAX_SKILL_LEVEL, Math.floor(level)),
   );
   const { lv1, lv99 } = SKILL_TICK_BOUNDS_MS[skill];
   const progress = (clamped - MIN_SKILL_LEVEL) / (MAX_SKILL_LEVEL - MIN_SKILL_LEVEL);
-  return Math.round(lv1 - (lv1 - lv99) * progress);
+  let durationMs = lv1 - (lv1 - lv99) * progress;
+
+  if ((skill === 'woodcutting' || skill === 'mining') && heldTool === 'terran_cutter') {
+    durationMs *= 0.96;
+  }
+
+  return Math.round(durationMs);
 }

@@ -8,17 +8,100 @@ export interface ResourceItemMetadata {
 }
 
 export const RESOURCE_ITEMS: Record<ResourceItemId, ResourceItemMetadata> = {
+  // Logs
+  logs: {
+    id: 'logs',
+    displayName: 'Logs',
+    examineText: 'A number of wooden logs.',
+    category: 'logs',
+  },
+  oak_logs: {
+    id: 'oak_logs',
+    displayName: 'Oak logs',
+    examineText: 'Logs cut from a sturdy oak tree.',
+    category: 'logs',
+  },
+  willow_logs: {
+    id: 'willow_logs',
+    displayName: 'Willow logs',
+    examineText: 'Flexible logs cut from a willow tree.',
+    category: 'logs',
+  },
   yew_logs: {
     id: 'yew_logs',
     displayName: 'Yew logs',
-    examineText: 'Logs cut from a yew tree.',
+    examineText: 'Logs cut from an ancient yew tree.',
     category: 'logs',
+  },
+  magic_logs: {
+    id: 'magic_logs',
+    displayName: 'Magic logs',
+    examineText: 'Glowing logs brimming with arcane energy.',
+    category: 'logs',
+  },
+  redwood_logs: {
+    id: 'redwood_logs',
+    displayName: 'Redwood logs',
+    examineText: 'Massive crimson logs from a Koprulu ancient tree.',
+    category: 'logs',
+  },
+
+  // Ores & Minerals
+  copper_ore: {
+    id: 'copper_ore',
+    displayName: 'Copper ore',
+    examineText: 'This needs refining.',
+    category: 'ore',
+  },
+  iron_ore: {
+    id: 'iron_ore',
+    displayName: 'Iron ore',
+    examineText: 'This needs refining.',
+    category: 'ore',
+  },
+  coal_ore: {
+    id: 'coal_ore',
+    displayName: 'Coal',
+    examineText: 'Hmm, a non-renewable energy source.',
+    category: 'ore',
+  },
+  mithril_ore: {
+    id: 'mithril_ore',
+    displayName: 'Mithril ore',
+    examineText: 'A deep indigo ore that needs refining.',
+    category: 'ore',
+  },
+  adamantite_ore: {
+    id: 'adamantite_ore',
+    displayName: 'Adamantite ore',
+    examineText: 'A hardy emerald ore that needs refining.',
+    category: 'ore',
   },
   runite_ore: {
     id: 'runite_ore',
     displayName: 'Runite ore',
-    examineText: 'This needs refining.',
+    examineText: 'Luminous cyan crystal ore from Koprulu veins.',
     category: 'ore',
+  },
+  rich_mineral_ore: {
+    id: 'rich_mineral_ore',
+    displayName: 'Rich Gold Mineral',
+    examineText: 'High-yield golden Koprulu mineral crystal.',
+    category: 'ore',
+  },
+
+  // Raw fish
+  raw_shrimps: {
+    id: 'raw_shrimps',
+    displayName: 'Raw shrimps',
+    examineText: 'I should try cooking this.',
+    category: 'raw_fish',
+  },
+  raw_trout: {
+    id: 'raw_trout',
+    displayName: 'Raw trout',
+    examineText: 'I should try cooking this.',
+    category: 'raw_fish',
   },
   raw_lobster: {
     id: 'raw_lobster',
@@ -32,6 +115,32 @@ export const RESOURCE_ITEMS: Record<ResourceItemId, ResourceItemMetadata> = {
     examineText: 'I should try cooking this.',
     category: 'raw_fish',
   },
+  raw_shark: {
+    id: 'raw_shark',
+    displayName: 'Raw shark',
+    examineText: 'I should try cooking this.',
+    category: 'raw_fish',
+  },
+  raw_anglerfish: {
+    id: 'raw_anglerfish',
+    displayName: 'Raw anglerfish',
+    examineText: 'A glowing deep-river prize. I should cook it.',
+    category: 'raw_fish',
+  },
+
+  // Cooked fish
+  shrimps: {
+    id: 'shrimps',
+    displayName: 'Shrimps',
+    examineText: 'Some nicely cooked shrimps.',
+    category: 'cooked_fish',
+  },
+  trout: {
+    id: 'trout',
+    displayName: 'Trout',
+    examineText: 'Some nicely cooked trout.',
+    category: 'cooked_fish',
+  },
   lobster: {
     id: 'lobster',
     displayName: 'Lobster',
@@ -42,6 +151,18 @@ export const RESOURCE_ITEMS: Record<ResourceItemId, ResourceItemMetadata> = {
     id: 'swordfish',
     displayName: 'Swordfish',
     examineText: "I'd better be careful eating this.",
+    category: 'cooked_fish',
+  },
+  shark: {
+    id: 'shark',
+    displayName: 'Shark',
+    examineText: 'A mighty cooked feast.',
+    category: 'cooked_fish',
+  },
+  anglerfish: {
+    id: 'anglerfish',
+    displayName: 'Anglerfish',
+    examineText: 'Radiant Koprulu river delicacy.',
     category: 'cooked_fish',
   },
 };

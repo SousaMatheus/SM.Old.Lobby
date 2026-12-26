@@ -1,21 +1,30 @@
+export const CURRENT_ECONOMY_VERSION = 2;
+
 export type SkillId = 'woodcutting' | 'fishing' | 'cooking' | 'firemaking' | 'mining';
 
 export type ArmorTrim =
+  | 'none'
+  | 'bronze'
+  | 'iron'
+  | 'steel'
+  | 'mithril'
+  | 'adamant'
   | 'rune'
-  | 'dragon'
   | 'rune_t'
   | 'rune_g'
-  | 'saradomin'
-  | 'zamorak'
   | 'guthix'
-  | 'terran_marine';
+  | 'zamorak'
+  | 'saradomin'
+  | 'dragon'
+  | 'terran_marine'
+  | 'dominion_sovereign';
 
 export type AmuletId =
   | 'none'
-  | 'amulet_of_glory'
-  | 'amulet_of_fury'
   | 'amulet_of_power'
   | 'amulet_of_strength'
+  | 'amulet_of_glory'
+  | 'amulet_of_fury'
   | 'amulet_of_torture';
 
 export type SkillcapeId =
@@ -25,24 +34,66 @@ export type SkillcapeId =
   | 'cooking_cape'
   | 'firemaking_cape'
   | 'mining_cape'
+  | 'obsidian_cape'
   | 'fire_cape'
-  | 'obsidian_cape';
+  | 'max_cape';
 
 export type ToolId =
   | 'none'
+  | 'bronze_axe'
+  | 'iron_axe'
+  | 'steel_axe'
+  | 'mithril_axe'
+  | 'adamant_axe'
   | 'rune_axe'
   | 'dragon_axe'
+  | 'bronze_pickaxe'
+  | 'iron_pickaxe'
+  | 'steel_pickaxe'
+  | 'mithril_pickaxe'
+  | 'adamant_pickaxe'
   | 'rune_pickaxe'
   | 'dragon_pickaxe'
   | 'terran_cutter'
-  | 'harpoon'
+  | 'small_net'
+  | 'fly_fishing_rod'
   | 'lobster_pot'
+  | 'harpoon'
   | 'tinderbox';
 
-export type ResourceItemId =
-  'yew_logs' | 'runite_ore' | 'raw_lobster' | 'raw_swordfish' | 'lobster' | 'swordfish';
+export type LogItemId =
+  'logs' | 'oak_logs' | 'willow_logs' | 'yew_logs' | 'magic_logs' | 'redwood_logs';
+
+export type OreItemId =
+  | 'copper_ore'
+  | 'iron_ore'
+  | 'coal_ore'
+  | 'mithril_ore'
+  | 'adamantite_ore'
+  | 'runite_ore'
+  | 'rich_mineral_ore';
+
+export type RawFishItemId =
+  | 'raw_shrimps'
+  | 'raw_trout'
+  | 'raw_lobster'
+  | 'raw_swordfish'
+  | 'raw_shark'
+  | 'raw_anglerfish';
+
+export type CookedFishItemId =
+  'shrimps' | 'trout' | 'lobster' | 'swordfish' | 'shark' | 'anglerfish';
+
+export type ResourceItemId = LogItemId | OreItemId | RawFishItemId | CookedFishItemId;
 
 export type CharacterBodyType = 'male' | 'female';
+
+export interface OwnedEquipment {
+  armors: ArmorTrim[];
+  amulets: AmuletId[];
+  capes: SkillcapeId[];
+  tools: ToolId[];
+}
 
 export interface CharacterLoadout {
   username: string;
@@ -78,6 +129,7 @@ export interface WorldFire {
   litBy: string;
   createdAt: number;
   expiresAt: number;
+  logType?: LogItemId;
 }
 
 export type PlayerActionType = 'idle' | 'walking' | SkillId | 'sitting';
@@ -103,6 +155,9 @@ export interface PlayerState {
   loadout: CharacterLoadout;
   skills: Record<SkillId, SkillProgress>;
   inventory: Partial<Record<ResourceItemId, NotedItemStack>>;
+  coins: number;
+  ownedEquipment: OwnedEquipment;
+  economyVersion?: number;
   position: PlayerPosition;
   activeAction: PlayerActiveAction;
   updatedAt: number;
@@ -110,10 +165,26 @@ export interface PlayerState {
 }
 
 export type WorldInteractableKind =
+  | 'normal_tree'
+  | 'oak_tree'
+  | 'willow_tree'
   | 'yew_tree'
+  | 'magic_tree'
+  | 'redwood_tree'
+  | 'copper_rock'
+  | 'iron_rock'
+  | 'coal_rock'
+  | 'mithril_rock'
+  | 'adamantite_rock'
   | 'runite_rock'
+  | 'rich_mineral_rock'
+  | 'fishing_spot_net'
+  | 'fishing_spot_fly'
   | 'fishing_spot_cage'
   | 'fishing_spot_harpoon'
+  | 'fishing_spot_shark'
+  | 'fishing_spot_angler'
+  | 'merchant_npc'
   | 'campfire'
   | 'cooking_range'
   | 'bench'
