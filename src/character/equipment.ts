@@ -161,11 +161,12 @@ function createGodEmblemMesh(spec: ArmorSetSpec, scale = 1): THREE.Group | null 
     );
     gem.position.set(0, -0.02 * scale, 0.008 * scale);
     group.add(gem);
-  } else if (spec.emblem === 'terran') {
-    // Terran Dominion winged chevron + cyan core
+  } else if (spec.emblem === 'terran' || spec.emblem === 'dominion') {
+    // Terran Dominion winged chevron + glowing core (gold/cyan for Sovereign)
+    const isDom = spec.emblem === 'dominion';
     const leftWing = new THREE.Mesh(
       new THREE.BoxGeometry(0.08 * scale, 0.024 * scale, 0.022 * scale),
-      secondaryMat,
+      isDom ? primaryMat : secondaryMat,
     );
     leftWing.position.set(-0.04 * scale, 0.025 * scale, 0);
     leftWing.rotation.z = -0.35;
@@ -173,19 +174,20 @@ function createGodEmblemMesh(spec: ArmorSetSpec, scale = 1): THREE.Group | null 
 
     const rightWing = new THREE.Mesh(
       new THREE.BoxGeometry(0.08 * scale, 0.024 * scale, 0.022 * scale),
-      secondaryMat,
+      isDom ? primaryMat : secondaryMat,
     );
     rightWing.position.set(0.04 * scale, 0.025 * scale, 0);
     rightWing.rotation.z = 0.35;
     group.add(rightWing);
 
+    const coreColor = isDom ? spec.emblemSecondaryColor : spec.emblemPrimaryColor;
     const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.036 * scale, 0),
-      flatMat(spec.emblemPrimaryColor, {
+      new THREE.OctahedronGeometry((isDom ? 0.042 : 0.036) * scale, 0),
+      flatMat(coreColor, {
         metalness: 0.4,
-        roughness: 0.2,
-        emissive: spec.emblemPrimaryColor,
-        emissiveIntensity: 0.9,
+        roughness: 0.18,
+        emissive: coreColor,
+        emissiveIntensity: isDom ? 1.25 : 0.9,
       }),
     );
     core.position.set(0, -0.015 * scale, 0.01 * scale);
@@ -285,12 +287,19 @@ export function createHelmMesh(
       group.add(glint);
     }
 
-    if (armorTrim === 'terran_marine') {
-      const visorMat = flatMat('#38bdf8', {
+    if (armorTrim === 'none') {
+      return group;
+    }
+
+    if (armorTrim === 'terran_marine' || armorTrim === 'dominion_sovereign') {
+      const isDom = armorTrim === 'dominion_sovereign';
+      const visorHex = isDom ? '#facc15' : '#38bdf8';
+      const visorEmissive = isDom ? '#eab308' : '#0ea5e9';
+      const visorMat = flatMat(visorHex, {
         metalness: 0.35,
         roughness: 0.12,
-        emissive: '#0ea5e9',
-        emissiveIntensity: 0.9,
+        emissive: visorEmissive,
+        emissiveIntensity: isDom ? 1.15 : 0.9,
       });
       const cowl = new THREE.Mesh(
         new THREE.CylinderGeometry(0.168, 0.18, 0.14, 8),
@@ -373,12 +382,42 @@ export function createHelmMesh(
     return group;
   }
 
-  if (armorTrim === 'terran_marine') {
-    const visorMat = flatMat('#38bdf8', {
+  if (armorTrim === 'none') {
+    const hairMat = flatMat(hairColor, { roughness: 0.8, metalness: 0.04 });
+    const hairGroup = new THREE.Group();
+    hairGroup.name = 'hair_male';
+
+    const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.095, 0.265), hairMat);
+    topCap.position.set(0, 0.145, -0.005);
+    topCap.castShadow = true;
+    hairGroup.add(topCap);
+
+    const backHair = new THREE.Mesh(new THREE.BoxGeometry(0.255, 0.16, 0.08), hairMat);
+    backHair.position.set(0, 0.055, -0.115);
+    hairGroup.add(backHair);
+
+    group.add(hairGroup);
+
+    // Friendly open eyes on unarmored male face
+    const eyeMat = flatMat('#111827', { roughness: 0.35, metalness: 0.05 });
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.03, 0.018), eyeMat);
+      eye.position.set(side * 0.055, 0.042, 0.125);
+      group.add(eye);
+    }
+
+    return group;
+  }
+
+  if (armorTrim === 'terran_marine' || armorTrim === 'dominion_sovereign') {
+    const isDom = armorTrim === 'dominion_sovereign';
+    const visorHex = isDom ? '#facc15' : '#38bdf8';
+    const visorEmissive = isDom ? '#eab308' : '#0ea5e9';
+    const visorMat = flatMat(visorHex, {
       metalness: 0.35,
       roughness: 0.12,
-      emissive: '#0ea5e9',
-      emissiveIntensity: 0.95,
+      emissive: visorEmissive,
+      emissiveIntensity: isDom ? 1.2 : 0.95,
     });
     const shell = new THREE.Mesh(new THREE.DodecahedronGeometry(0.215, 1), armorMat);
     shell.position.set(0, 0.06, -0.01);
@@ -393,24 +432,30 @@ export function createHelmMesh(
     collar.position.set(0, -0.075, 0);
     group.add(collar);
 
-    // Curved glowing cyan CMC visor face-shield
     const visor = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.12, 0.08), visorMat);
     visor.position.set(0, 0.055, 0.18);
     group.add(visor);
 
-    // Chin respirator vent
     const resp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.065, 0.08), darkMat);
     resp.position.set(0, -0.025, 0.195);
     group.add(resp);
 
-    // Brow lamp + side comm-antenna
     const lamp = new THREE.Mesh(
       new THREE.CylinderGeometry(0.032, 0.032, 0.05, 6),
-      flatMat('#fef08a', { emissive: '#facc15', emissiveIntensity: 1.1 }),
+      flatMat(isDom ? '#38bdf8' : '#fef08a', {
+        emissive: isDom ? '#0ea5e9' : '#facc15',
+        emissiveIntensity: 1.15,
+      }),
     );
     lamp.rotation.x = Math.PI / 2;
     lamp.position.set(0.14, 0.16, 0.13);
     group.add(lamp);
+
+    if (isDom) {
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.14, 0.26), trimMat);
+      crest.position.set(0, 0.24, -0.01);
+      group.add(crest);
+    }
 
     const antenna = new THREE.Mesh(
       new THREE.CylinderGeometry(0.009, 0.012, 0.22, 5),
@@ -570,87 +615,100 @@ export function createTorsoArmorMesh(
   buckle.position.set(0, -0.24, isFemale ? 0.125 : 0.145);
   group.add(buckle);
 
-  const pauldronX = isFemale ? 0.245 : 0.29;
-  const pauldronRadius = isFemale ? 0.108 : 0.125;
+  if (armorTrim !== 'none') {
+    const pauldronX = isFemale ? 0.245 : 0.29;
+    const pauldronRadius = isFemale ? 0.108 : 0.125;
 
-  // Shoulder pauldrons
-  const leftPauldron = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(pauldronRadius, 0),
-    armorMat,
-  );
-  leftPauldron.position.set(-pauldronX, 0.2, 0);
-  leftPauldron.scale.set(1.05, 0.88, 1.05);
-  leftPauldron.castShadow = true;
-  group.add(leftPauldron);
-
-  const rightPauldron = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(pauldronRadius, 0),
-    armorMat,
-  );
-  rightPauldron.position.set(pauldronX, 0.2, 0);
-  rightPauldron.scale.set(1.05, 0.88, 1.05);
-  rightPauldron.castShadow = true;
-  group.add(rightPauldron);
-
-  // Trim borders on chest & pauldrons for trimmed/god/dragon sets
-  if (spec.trimColor) {
-    const trimX = isFemale ? 0.145 : 0.18;
-    const trimW = isFemale ? 0.31 : 0.38;
-    const trimZ = isFemale ? 0.158 : 0.165;
-
-    const leftTrim = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.46, 0.03), trimMat);
-    leftTrim.position.set(-trimX, 0.01, trimZ);
-    group.add(leftTrim);
-
-    const rightTrim = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.46, 0.03), trimMat);
-    rightTrim.position.set(trimX, 0.01, trimZ);
-    group.add(rightTrim);
-
-    const collarTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(trimW, 0.034, 0.035),
-      trimMat,
+    // Shoulder pauldrons
+    const leftPauldron = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(pauldronRadius, 0),
+      armorMat,
     );
-    collarTrim.position.set(0, 0.23, trimZ);
-    group.add(collarTrim);
+    leftPauldron.position.set(-pauldronX, 0.2, 0);
+    leftPauldron.scale.set(1.05, 0.88, 1.05);
+    leftPauldron.castShadow = true;
+    group.add(leftPauldron);
 
-    const hemTrim = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.034, 0.035), trimMat);
-    hemTrim.position.set(0, -0.19, trimZ);
-    group.add(hemTrim);
-
-    const leftPauldronTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(isFemale ? 0.1 : 0.115, 0.018, 4, 6),
-      trimMat,
+    const rightPauldron = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(pauldronRadius, 0),
+      armorMat,
     );
-    leftPauldronTrim.position.set(-pauldronX, 0.17, 0);
-    leftPauldronTrim.rotation.x = Math.PI / 2;
-    group.add(leftPauldronTrim);
+    rightPauldron.position.set(pauldronX, 0.2, 0);
+    rightPauldron.scale.set(1.05, 0.88, 1.05);
+    rightPauldron.castShadow = true;
+    group.add(rightPauldron);
 
-    const rightPauldronTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(isFemale ? 0.1 : 0.115, 0.018, 4, 6),
-      trimMat,
-    );
-    rightPauldronTrim.position.set(pauldronX, 0.17, 0);
-    rightPauldronTrim.rotation.x = Math.PI / 2;
-    group.add(rightPauldronTrim);
+    // Trim borders on chest & pauldrons for trimmed/god/dragon sets
+    if (spec.trimColor) {
+      const trimX = isFemale ? 0.145 : 0.18;
+      const trimW = isFemale ? 0.31 : 0.38;
+      const trimZ = isFemale ? 0.158 : 0.165;
+
+      const leftTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(0.032, 0.46, 0.03),
+        trimMat,
+      );
+      leftTrim.position.set(-trimX, 0.01, trimZ);
+      group.add(leftTrim);
+
+      const rightTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(0.032, 0.46, 0.03),
+        trimMat,
+      );
+      rightTrim.position.set(trimX, 0.01, trimZ);
+      group.add(rightTrim);
+
+      const collarTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(trimW, 0.034, 0.035),
+        trimMat,
+      );
+      collarTrim.position.set(0, 0.23, trimZ);
+      group.add(collarTrim);
+
+      const hemTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(trimW, 0.034, 0.035),
+        trimMat,
+      );
+      hemTrim.position.set(0, -0.19, trimZ);
+      group.add(hemTrim);
+
+      const leftPauldronTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(isFemale ? 0.1 : 0.115, 0.018, 4, 6),
+        trimMat,
+      );
+      leftPauldronTrim.position.set(-pauldronX, 0.17, 0);
+      leftPauldronTrim.rotation.x = Math.PI / 2;
+      group.add(leftPauldronTrim);
+
+      const rightPauldronTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(isFemale ? 0.1 : 0.115, 0.018, 4, 6),
+        trimMat,
+      );
+      rightPauldronTrim.position.set(pauldronX, 0.17, 0);
+      rightPauldronTrim.rotation.x = Math.PI / 2;
+      group.add(rightPauldronTrim);
+    }
   }
 
-  // Raised God / Dragon / Terran emblem on chest
+  // Raised God / Dragon / Terran / Dominion emblem on chest
   const chestEmblem = createGodEmblemMesh(spec, isFemale ? 0.94 : 1.05);
   if (chestEmblem) {
     chestEmblem.position.set(0, 0.07, isFemale ? 0.175 : 0.182);
     group.add(chestEmblem);
   }
 
-  if (armorTrim === 'terran_marine') {
-    const cyanGlow = flatMat('#38bdf8', {
-      metalness: 0.2,
-      roughness: 0.2,
-      emissive: '#0ea5e9',
-      emissiveIntensity: 1.0,
+  if (armorTrim === 'terran_marine' || armorTrim === 'dominion_sovereign') {
+    const isDom = armorTrim === 'dominion_sovereign';
+    const glowHex = isDom ? '#facc15' : '#38bdf8';
+    const glowEmissive = isDom ? '#d97706' : '#0ea5e9';
+    const glowMat = flatMat(glowHex, {
+      metalness: 0.25,
+      roughness: 0.18,
+      emissive: glowEmissive,
+      emissiveIntensity: isDom ? 1.35 : 1.0,
     });
     const heavyX = isFemale ? 0.26 : 0.31;
     const heavyRad = isFemale ? 0.145 : 0.175;
-    // Iconic oversized curved CMC-300 shoulder pauldrons
     for (const side of [-1, 1]) {
       const heavyPauldron = new THREE.Mesh(
         new THREE.DodecahedronGeometry(heavyRad, 0),
@@ -668,7 +726,6 @@ export function createTorsoArmorMesh(
       stripe.position.set(side * (heavyX + 0.01), 0.285, 0.01);
       group.add(stripe);
     }
-    // Twin rear thruster-pack cylinders with cyan vents
     const packBase = new THREE.Mesh(
       new THREE.BoxGeometry(isFemale ? 0.29 : 0.34, 0.34, 0.15),
       darkMat,
@@ -692,7 +749,7 @@ export function createTorsoArmorMesh(
 
       const vent = new THREE.Mesh(
         new THREE.CylinderGeometry(0.042, 0.048, 0.04, 6),
-        cyanGlow,
+        glowMat,
       );
       vent.position.set(side * (isFemale ? 0.1 : 0.12), -0.08, -0.23);
       group.add(vent);
@@ -756,7 +813,19 @@ export function createPlateskirtMesh(armorTrim: ArmorTrim): THREE.Group {
           emissive: '#0ea5e9',
           emissiveIntensity: 0.75,
         })
-      : darkMat;
+      : armorTrim === 'dominion_sovereign'
+        ? flatMat('#facc15', {
+            metalness: 0.55,
+            roughness: 0.18,
+            emissive: '#d97706',
+            emissiveIntensity: 0.9,
+          })
+        : armorTrim === 'none'
+          ? flatMat('#6b5b47', {
+              metalness: 0.02,
+              roughness: 0.95,
+            })
+          : darkMat;
 
   for (let i = 0; i < 4; i++) {
     const angle = (i / 4) * Math.PI * 2 + Math.PI / 4;
@@ -1033,9 +1102,13 @@ export function createArmArmorMesh(
 }
 
 export function createKiteshieldMesh(armorTrim: ArmorTrim): THREE.Group {
-  const spec = ARMOR_SETS[armorTrim];
   const group = new THREE.Group();
   group.name = `kiteshield_${armorTrim}`;
+  if (armorTrim === 'none') {
+    return group;
+  }
+
+  const spec = ARMOR_SETS[armorTrim];
 
   const armorMat = flatMat(spec.primaryColor, {
     metalness: spec.metalness,
@@ -1099,14 +1172,15 @@ export function createKiteshieldMesh(armorTrim: ArmorTrim): THREE.Group {
     }
   }
 
-  if (armorTrim === 'terran_marine') {
+  if (armorTrim === 'terran_marine' || armorTrim === 'dominion_sovereign') {
+    const isDom = armorTrim === 'dominion_sovereign';
     const strip = new THREE.Mesh(
       new THREE.BoxGeometry(0.32, 0.04, 0.055),
-      flatMat('#38bdf8', {
+      flatMat(isDom ? '#facc15' : '#38bdf8', {
         metalness: 0.3,
         roughness: 0.2,
-        emissive: '#0ea5e9',
-        emissiveIntensity: 0.95,
+        emissive: isDom ? '#d97706' : '#0ea5e9',
+        emissiveIntensity: isDom ? 1.25 : 0.95,
       }),
     );
     strip.position.set(0, 0.14, 0.032);
@@ -1252,6 +1326,13 @@ function createCapeCrestMesh(capeId: SkillcapeId): THREE.Group | null {
     const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), crestMat);
     shard.scale.set(0.85, 1.35, 0.25);
     group.add(shard);
+  } else if (capeId === 'max_cape') {
+    const starV = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), accentMat);
+    starV.scale.set(0.45, 1.35, 0.25);
+    group.add(starV);
+    const starH = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), crestMat);
+    starH.scale.set(1.35, 0.45, 0.25);
+    group.add(starH);
   }
 
   return group;

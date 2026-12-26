@@ -9,7 +9,9 @@ import {
   GameEngine,
   createInitialPlayerState,
   sanitizePlayerState,
+  type CookableFishId,
   type EngineEvent,
+  type ShopSlot,
 } from './engine';
 import {
   LobbyNetworkClient,
@@ -18,11 +20,17 @@ import {
 } from './network';
 import { CloudflarePlayerRepository } from './persistence';
 import type {
+  AmuletId,
+  ArmorTrim,
   CharacterLoadout,
   EmoteId,
+  LogItemId,
   PlayerState,
   RemotePlayerPresence,
+  ResourceItemId,
   SkillId,
+  SkillcapeId,
+  ToolId,
   WorldInteractableNode,
 } from './types/contracts';
 import {
@@ -30,6 +38,7 @@ import {
   CharacterCreatorModal,
   GameHUD,
   MinimapWidget,
+  ShopModal,
   type ContextMenuOption,
 } from './ui';
 import {
@@ -42,10 +51,26 @@ const ACTION_LABELS: Record<
   WorldInteractableNode['kind'],
   { action: string; color: string }
 > = {
+  normal_tree: { action: 'Chop down', color: '#ffff00' },
+  oak_tree: { action: 'Chop down', color: '#ffff00' },
+  willow_tree: { action: 'Chop down', color: '#ffff00' },
   yew_tree: { action: 'Chop down', color: '#ffff00' },
+  magic_tree: { action: 'Chop down', color: '#38bdf8' },
+  redwood_tree: { action: 'Chop down', color: '#f97316' },
+  copper_rock: { action: 'Mine', color: '#f59e0b' },
+  iron_rock: { action: 'Mine', color: '#e2e8f0' },
+  coal_rock: { action: 'Mine', color: '#cbd5e1' },
+  mithril_rock: { action: 'Mine', color: '#818cf8' },
+  adamantite_rock: { action: 'Mine', color: '#4ade80' },
   runite_rock: { action: 'Mine', color: '#00ffff' },
+  rich_mineral_rock: { action: 'Mine', color: '#facc15' },
+  fishing_spot_net: { action: 'Net', color: '#00ffff' },
+  fishing_spot_fly: { action: 'Lure', color: '#00ffff' },
   fishing_spot_cage: { action: 'Cage', color: '#00ffff' },
   fishing_spot_harpoon: { action: 'Harpoon', color: '#00ffff' },
+  fishing_spot_shark: { action: 'Harpoon', color: '#38bdf8' },
+  fishing_spot_angler: { action: 'Harpoon', color: '#facc15' },
+  merchant_npc: { action: 'Trade', color: '#facc15' },
   campfire: { action: 'Cook-at', color: '#ff981f' },
   cooking_range: { action: 'Cook-at', color: '#ff981f' },
   bench: { action: 'Sit-on', color: '#00ff00' },
@@ -82,6 +107,7 @@ export class OldLobbyApp {
   private minimap!: MinimapWidget;
   private authModal!: AuthModal;
   private creator!: CharacterCreatorModal;
+  private shopModal!: ShopModal;
   private network: LobbyNetworkClient | null = null;
   private versionWatcher: VersionWatcherHandle | null = null;
   private updateBannerEl: HTMLDivElement | null = null;
@@ -119,6 +145,18 @@ export class OldLobbyApp {
       return true;
     }
     if (Object.values(state.inventory).some((stack) => (stack?.quantity ?? 0) > 0)) {
+      return true;
+    }
+    if ((state.coins ?? 0) > 0) {
+      return true;
+    }
+    if (
+      state.ownedEquipment &&
+      (state.ownedEquipment.armors.some((a) => a !== 'none') ||
+        state.ownedEquipment.amulets.some((a) => a !== 'none') ||
+        state.ownedEquipment.capes.some((c) => c !== 'none') ||
+        state.ownedEquipment.tools.length > 5)
+    ) {
       return true;
     }
     return state.loadout.username !== 'Adventurer';
@@ -193,13 +231,18 @@ export class OldLobbyApp {
       initialTimeMode: initialAtmo.timeMode,
       initialIsRaining: initialAtmo.isRaining,
       callbacks: {
-        onLightFire: () => this.handleLightFireAction(),
+        onLightFire: (logId) => this.handleLightFireAction(logId),
         onCookItem: (itemId) => this.handleCookFromInventory(itemId),
         onOpenCharacterCreator: () => {
           this.sound.unlock();
           this.sound.playUiClick();
-          this.creator.setLoadout(this.engine.getState().loadout);
-          this.creator.open();
+          const st = this.engine.getState();
+          this.creator.open(st.loadout, st.ownedEquipment, st.skills);
+        },
+        onOpenShop: () => {
+          this.sound.unlock();
+          this.sound.playUiClick();
+          this.openShop('sell');
         },
         onSendChat: (text) => this.handleSendChat(text),
         onSendEmote: (emoteId) => this.handleSendEmote(emoteId),
@@ -332,17 +375,19 @@ export class OldLobbyApp {
     );
 
     this.hud.addGameMessage(
-      'Welcome to SM Old Lobby — Oakbridge & Lofi Social Plaza! All 5 skills start at Level 1 (Combat Level 3).',
+      'Bem-vindo ao SM Old Lobby — todas as 5 skills começam no Nível 1 (Combat 3), com roupas básicas e ferramentas iniciais.',
       'success',
     );
     this.hud.addGameMessage(
-      'Click Yew trees, Runite rocks, or Fishing spots to gather infinite Noted resources. Hover any Noted item to inspect time spent acquiring!',
+      'Colete Árvores (Lv 1), Cobre (Lv 1) e Camarões (Lv 1), depois venda no Mercador Gideon em Oakbridge para comprar armaduras e ferramentas!',
       'normal',
     );
 
     this.creator = new CharacterCreatorModal({
       container: this.uiRoot,
       initialLoadout: initialState.loadout,
+      ownedEquipment: initialState.ownedEquipment,
+      skills: initialState.skills,
       isReturningPlayer: isReturning,
       onLoadoutChange: (loadout) => this.applyLoadout(loadout),
       onConfirm: (loadout) => {
@@ -366,6 +411,20 @@ export class OldLobbyApp {
         } else {
           this.sound.playUiClick();
         }
+      },
+    });
+
+    this.shopModal = new ShopModal({
+      container: this.uiRoot,
+      callbacks: {
+        onSellItem: (itemId, qty) => this.handleSellItem(itemId, qty),
+        onSellAll: () => this.handleSellAll(),
+        onBuyItem: (shopItemId) => this.handleBuyItem(shopItemId),
+        onEquipItem: (slot, itemId) => this.handleEquipFromShop(slot, itemId),
+        onPlayUiClick: () => {
+          this.sound.unlock();
+          this.sound.playUiClick();
+        },
       },
     });
 
@@ -405,9 +464,11 @@ export class OldLobbyApp {
             this.hasUnsavedProgress = false;
             this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
             this.authModal.close();
-            this.creator.setLoadout(this.engine.getState().loadout);
-            if (!this.hasSavedProgress(this.engine.getState())) {
-              this.creator.open();
+            const cur = this.engine.getState();
+            this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
+            this.creator.setLoadout(cur.loadout);
+            if (!this.hasSavedProgress(cur)) {
+              this.creator.open(cur.loadout, cur.ownedEquipment, cur.skills);
             }
           }
           return result;
@@ -452,8 +513,10 @@ export class OldLobbyApp {
             this.hasUnsavedProgress = false;
             this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
             this.authModal.close();
-            this.creator.setLoadout(this.engine.getState().loadout);
-            this.creator.open();
+            const cur = this.engine.getState();
+            this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
+            this.creator.setLoadout(cur.loadout);
+            this.creator.open(cur.loadout, cur.ownedEquipment, cur.skills);
           }
           return result;
         },
@@ -493,9 +556,11 @@ export class OldLobbyApp {
           this.hasUnsavedProgress = false;
           this.hud.updateAccountStatus(`Conta: ${result.user.username}`, true);
           this.authModal.close();
-          this.creator.setLoadout(this.engine.getState().loadout);
-          if (!this.hasSavedProgress(this.engine.getState())) {
-            this.creator.open();
+          const cur = this.engine.getState();
+          this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
+          this.creator.setLoadout(cur.loadout);
+          if (!this.hasSavedProgress(cur)) {
+            this.creator.open(cur.loadout, cur.ownedEquipment, cur.skills);
           }
         },
         onLogout: async () => {
@@ -773,6 +838,11 @@ export class OldLobbyApp {
       return;
     }
 
+    if (node.kind === 'merchant_npc') {
+      this.openShop('sell');
+      return;
+    }
+
     if (node.kind === 'radio_booth') {
       this.hud.setActiveTab('radio');
       this.radio.togglePlay();
@@ -809,6 +879,117 @@ export class OldLobbyApp {
     this.processEngineEvents(events);
   }
 
+  private openShop(tab: 'sell' | 'buy' = 'sell'): void {
+    this.shopModal.open(this.engine.getState(), tab);
+  }
+
+  private async flushSaveBeforeShop(): Promise<void> {
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.inFlightSave) {
+      await this.inFlightSave;
+    }
+    await this.persistNowAsync();
+  }
+
+  private applyAuthoritativeShopState(nextState: PlayerState, message?: string): void {
+    this.engine.replaceState(nextState);
+    const synced = this.engine.getState();
+    this.localAvatar.setLoadout(synced.loadout);
+    this.hud.updatePlayerState(synced);
+    this.shopModal.updateState(synced);
+    this.creator.setOwnershipContext(synced.ownedEquipment, synced.skills);
+    this.creator.setLoadout(synced.loadout);
+    this.network?.sendStateUpdate(
+      synced.position,
+      synced.activeAction,
+      synced.loadout,
+      this.localStatusText,
+    );
+    if (message) {
+      this.shopModal.setStatus(message, 'success');
+      this.hud.addGameMessage(message, 'success');
+    }
+  }
+
+  private async handleSellItem(
+    itemId: ResourceItemId,
+    quantity: number | 'all',
+  ): Promise<void> {
+    this.shopModal.setBusy(true);
+    try {
+      await this.flushSaveBeforeShop();
+      const res = await this.repository.sellResource(itemId, quantity);
+      if (res.ok && res.state) {
+        this.sound.playEquip();
+        this.applyAuthoritativeShopState(res.state, res.message);
+      } else {
+        this.shopModal.setStatus(res.error ?? 'Falha ao vender item.', 'error');
+      }
+    } finally {
+      this.shopModal.setBusy(false);
+    }
+  }
+
+  private async handleSellAll(): Promise<void> {
+    this.shopModal.setBusy(true);
+    try {
+      await this.flushSaveBeforeShop();
+      const res = await this.repository.sellAllResources();
+      if (res.ok && res.state) {
+        this.sound.playEquip();
+        this.applyAuthoritativeShopState(res.state, res.message);
+      } else {
+        this.shopModal.setStatus(res.error ?? 'Falha ao vender recursos.', 'error');
+      }
+    } finally {
+      this.shopModal.setBusy(false);
+    }
+  }
+
+  private async handleBuyItem(shopItemId: string): Promise<void> {
+    this.shopModal.setBusy(true);
+    try {
+      await this.flushSaveBeforeShop();
+      const res = await this.repository.buyShopItem(shopItemId, true);
+      if (res.ok && res.state) {
+        this.sound.playEquip();
+        this.applyAuthoritativeShopState(res.state, res.message);
+      } else {
+        this.shopModal.setStatus(res.error ?? 'Falha ao comprar item.', 'error');
+      }
+    } finally {
+      this.shopModal.setBusy(false);
+    }
+  }
+
+  private handleEquipFromShop(
+    slot: ShopSlot,
+    itemId: ArmorTrim | AmuletId | SkillcapeId | ToolId,
+  ): void {
+    const current = this.engine.getState().loadout;
+    const next: CharacterLoadout = { ...current };
+    switch (slot) {
+      case 'armor':
+        next.armorTrim = itemId as ArmorTrim;
+        break;
+      case 'amulet':
+        next.amulet = itemId as AmuletId;
+        break;
+      case 'cape':
+        next.cape = itemId as SkillcapeId;
+        break;
+      case 'tool':
+        next.heldTool = itemId as ToolId;
+        break;
+    }
+    this.sound.playEquip();
+    this.applyLoadout(next);
+    this.shopModal.updateState(this.engine.getState());
+  }
+
   private examineNode(node: WorldInteractableNode): void {
     this.hud.addGameMessage(node.examineText, 'normal');
     if (node.kind === 'verdant_dragon') {
@@ -818,13 +999,13 @@ export class OldLobbyApp {
     }
   }
 
-  private handleLightFireAction(): void {
+  private handleLightFireAction(logId?: LogItemId): void {
     this.sound.unlock();
-    const events = this.engine.startFiremaking(Date.now());
+    const events = this.engine.startFiremaking(Date.now(), logId);
     this.processEngineEvents(events);
   }
 
-  private handleCookFromInventory(itemId: 'raw_lobster' | 'raw_swordfish'): void {
+  private handleCookFromInventory(itemId: CookableFishId): void {
     this.sound.unlock();
     const events = this.engine.startCooking(undefined, itemId, Date.now());
     this.processEngineEvents(events);
@@ -1173,6 +1354,7 @@ export class OldLobbyApp {
     this.localAvatar?.dispose();
     this.authModal?.destroy();
     this.creator?.destroy();
+    this.shopModal?.destroy();
     this.minimap?.destroy();
     this.hud?.destroy();
     this.ambient.dispose();

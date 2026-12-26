@@ -5,12 +5,20 @@ import {
   type RadioStationFilter,
   type RadioTrack,
 } from '../audio/ClockSyncedOSRSRadio';
+import {
+  isCookableFishId,
+  isLogItemId,
+  type CookableFishId,
+} from '../engine/inventory';
 import { getGatherSuccessChance, type GatherNodeKind } from '../engine/recipes';
+import { RESOURCE_SELL_PRICES, formatGp } from '../engine/shopCatalog';
+import { getSkillTickDurationMs } from '../engine/xpTable';
 import type { TimeOfDayMode } from '../world/atmosphere';
 import {
   EMOTE_LIST,
   type CharacterLoadout,
   type EmoteId,
+  type LogItemId,
   type NotedItemStack,
   type PlayerState,
   type ResourceItemId,
@@ -85,9 +93,10 @@ export interface ChatMessage {
 }
 
 export interface GameHUDCallbacks {
-  onLightFire: () => void;
-  onCookItem: (itemId: 'raw_lobster' | 'raw_swordfish') => void;
+  onLightFire: (logId?: LogItemId) => void;
+  onCookItem: (itemId: CookableFishId) => void;
   onOpenCharacterCreator: () => void;
+  onOpenShop?: () => void;
   onOpenAuth?: () => void;
   onSendChat: (text: string) => void;
   onSendEmote?: (emoteId: EmoteId) => void;
@@ -137,6 +146,7 @@ export class GameHUD {
   private rootEl: HTMLDivElement | null = null;
   private hoverBannerEl: HTMLDivElement | null = null;
   private totalXpEl: HTMLElement | null = null;
+  private gpPillEl: HTMLButtonElement | null = null;
   private xpDropsContainerEl: HTMLDivElement | null = null;
   private levelUpBannerEl: HTMLDivElement | null = null;
   private sidePanelEl: HTMLElement | null = null;
@@ -235,7 +245,8 @@ export class GameHUD {
       }
       if (
         document.querySelector('.osrs-auth-overlay:not([hidden])') ||
-        document.querySelector('.osrs-creator-overlay:not([hidden])')
+        document.querySelector('.osrs-creator-overlay:not([hidden])') ||
+        document.querySelector('.osrs-shop-overlay:not([hidden])')
       ) {
         return;
       }
@@ -591,6 +602,7 @@ export class GameHUD {
             <option value="AFK">AFK</option>
           </select>
           <button type="button" class="osrs-pill-btn osrs-zen-btn" data-action="toggle-zen" title="Modo Zen (Z)">Zen</button>
+          <button type="button" class="osrs-gp-pill" data-role="gp-pill" title="Abrir Loja de Gideon">🪙 0 GP</button>
           <div class="osrs-total-xp-pill">
             <span class="osrs-total-xp-label">Total XP</span>
             <strong class="osrs-total-xp-val" data-role="total-xp">0</strong>
@@ -674,7 +686,12 @@ export class GameHUD {
     this.rootEl = root;
     this.hoverBannerEl = root.querySelector('.osrs-hover-banner');
     this.totalXpEl = root.querySelector('[data-role="total-xp"]');
+    this.gpPillEl = root.querySelector('[data-role="gp-pill"]');
     this.xpDropsContainerEl = root.querySelector('[data-role="xp-drops"]');
+    this.gpPillEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onOpenShop?.();
+    });
     this.levelUpBannerEl = root.querySelector('.osrs-levelup-banner');
     this.sidePanelEl = root.querySelector('.osrs-stone-panel');
     this.chatboxEl = root.querySelector('.osrs-chatbox');
@@ -1060,18 +1077,18 @@ export class GameHUD {
 
     slot.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();
-      if (this.tinderboxArmed && stack.itemId === 'yew_logs') {
+      if (this.tinderboxArmed && isLogItemId(stack.itemId)) {
         this.setTinderboxArmed(false);
-        this.callbacks.onLightFire();
+        this.callbacks.onLightFire(stack.itemId);
         return;
       }
-      if (stack.itemId === 'raw_lobster' || stack.itemId === 'raw_swordfish') {
+      if (isCookableFishId(stack.itemId)) {
         this.callbacks.onCookItem(stack.itemId);
         return;
       }
-      if (stack.itemId === 'yew_logs') {
+      if (isLogItemId(stack.itemId)) {
         this.addGameMessage(
-          'Dica: clique no Tinderbox e depois em Yew logs para acender uma fogueira!',
+          'Dica: clique no Tinderbox e depois em qualquer tronco para acender uma fogueira!',
           'normal',
         );
       }
@@ -1206,6 +1223,13 @@ export class GameHUD {
               ) * 100,
             )
           : undefined;
+        const tickSec = (
+          getSkillTickDurationMs(
+            skillId,
+            progress.level,
+            this.playerState?.loadout.heldTool,
+          ) / 1000
+        ).toFixed(2);
         this.showSkillTooltip(
           getSkillDisplayName(skillId),
           progress.level,
@@ -1215,6 +1239,7 @@ export class GameHUD {
           x,
           y,
           gatherChancePct,
+          tickSec,
         );
       };
 
@@ -1457,12 +1482,13 @@ export class GameHUD {
       stack.totalAcquisitionMs / Math.max(1, stack.quantity),
     );
 
-    let hint = 'Recurso infinito armazenado em formato Noted.';
-    if (stack.itemId === 'raw_lobster' || stack.itemId === 'raw_swordfish') {
-      hint = 'Clique para cozinhar este peixe em uma fogueira ou fogão.';
-    } else if (stack.itemId === 'yew_logs') {
+    let hint = 'Venda em Gideon por GP ou mantenha em formato Noted.';
+    if (isCookableFishId(stack.itemId)) {
+      hint = 'Clique para cozinhar este peixe e aumentar seu valor de venda!';
+    } else if (isLogItemId(stack.itemId)) {
       hint = 'Use o Tinderbox aqui para acender uma fogueira 3D.';
     }
+    const unitGp = RESOURCE_SELL_PRICES[stack.itemId] ?? 0;
 
     this.tooltipEl.innerHTML = `
       <div class="osrs-tooltip-title">
@@ -1472,6 +1498,10 @@ export class GameHUD {
       <div class="osrs-tooltip-row">
         <span>Quantidade exata:</span>
         <strong>${stack.quantity.toLocaleString('en-US')}</strong>
+      </div>
+      <div class="osrs-tooltip-row">
+        <span>Valor no Gideon:</span>
+        <strong>🪙 ${unitGp.toLocaleString('en-US')} GP/un</strong>
       </div>
       <div class="osrs-tooltip-row">
         <span>Tempo gasto para adquirir:</span>
@@ -1501,8 +1531,16 @@ export class GameHUD {
     clientX: number,
     clientY: number,
     gatherChancePct?: number,
+    tickSec?: string,
   ): void {
     if (!this.tooltipEl) return;
+    const speedRow =
+      tickSec !== undefined
+        ? `<div class="osrs-tooltip-row">
+            <span>Velocidade:</span>
+            <strong>${this.escapeHtml(tickSec)}s / tentativa</strong>
+          </div>`
+        : '';
     const chanceRow =
       gatherChancePct !== undefined
         ? `<div class="osrs-tooltip-row">
@@ -1527,6 +1565,7 @@ export class GameHUD {
         <span>Restante:</span>
         <strong>${remaining.toLocaleString('en-US')}</strong>
       </div>
+      ${speedRow}
       ${chanceRow}
     `;
     this.tooltipEl.hidden = false;
@@ -1566,12 +1605,19 @@ export class GameHUD {
   }
 
   private updateTotalXpDisplay(): void {
-    if (!this.totalXpEl || !this.playerState) return;
-    let sum = 0;
-    for (const skillId of SKILL_ORDER) {
-      sum += this.playerState.skills[skillId]?.xp ?? 0;
+    if (!this.playerState) return;
+    if (this.totalXpEl) {
+      let sum = 0;
+      for (const skillId of SKILL_ORDER) {
+        sum += this.playerState.skills[skillId]?.xp ?? 0;
+      }
+      this.totalXpEl.textContent = Math.floor(sum).toLocaleString('en-US');
     }
-    this.totalXpEl.textContent = Math.floor(sum).toLocaleString('en-US');
+    if (this.gpPillEl) {
+      const coins = Math.max(0, Math.floor(this.playerState.coins ?? 0));
+      this.gpPillEl.textContent = `🪙 ${formatGp(coins)} GP`;
+      this.gpPillEl.title = `Abrir Loja de Gideon (${coins.toLocaleString('en-US')} GP)`;
+    }
   }
 
   private updateActivityBadge(): void {

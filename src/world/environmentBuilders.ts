@@ -620,16 +620,22 @@ export function buildOakbridgeEnvironment(
   }
   root.add(pierGroup);
 
-  // Infinite Cage & Harpoon Fishing Spots (animated ripples & bubbles ONLY — zero fish animals!)
-  const fishingNodes = STATIC_WORLD_NODES.filter(
-    (n) => n.kind === 'fishing_spot_cage' || n.kind === 'fishing_spot_harpoon',
-  );
+  // Infinite Tiered Fishing Spots (animated ripples & bubbles ONLY — zero fish animals!)
+  const fishingKinds = new Set([
+    'fishing_spot_net',
+    'fishing_spot_fly',
+    'fishing_spot_cage',
+    'fishing_spot_harpoon',
+    'fishing_spot_shark',
+    'fishing_spot_angler',
+  ]);
+  const fishingNodes = STATIC_WORLD_NODES.filter((n) => fishingKinds.has(n.kind));
   for (let i = 0; i < fishingNodes.length; i++) {
     const fNode = fishingNodes[i];
     const spotGroup = new THREE.Group();
+    spotGroup.name = fNode.id;
     spotGroup.position.set(fNode.position.x, RIVER_OAK.waterY + 0.05, fNode.position.z);
 
-    // Clickable invisible hit cylinder over water ripples
     const hitDisc = new THREE.Mesh(
       new THREE.CylinderGeometry(1.15, 1.15, 0.45, 8),
       new THREE.MeshBasicMaterial({ visible: false }),
@@ -637,19 +643,35 @@ export function buildOakbridgeEnvironment(
     hitDisc.position.y = 0.2;
     spotGroup.add(hitDisc);
 
-    // Two expanding concentric water ripple rings
-    for (let r = 0; r < 2; r++) {
+    const rippleMat =
+      fNode.kind === 'fishing_spot_fly'
+        ? palette.waterRippleSilver
+        : fNode.kind === 'fishing_spot_shark'
+          ? palette.waterRippleDeep
+          : fNode.kind === 'fishing_spot_angler'
+            ? palette.waterRippleAngler
+            : palette.waterRipple;
+
+    const ringCount = fNode.kind === 'fishing_spot_shark' ? 3 : 2;
+    for (let r = 0; r < ringCount; r++) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.45, 0.62, 14),
-        palette.waterRipple,
+        new THREE.RingGeometry(
+          fNode.kind === 'fishing_spot_net' ? 0.35 : 0.45,
+          fNode.kind === 'fishing_spot_net' ? 0.48 : 0.64,
+          14,
+        ),
+        rippleMat,
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.03;
       spotGroup.add(ring);
-      rippleRings.push({ mesh: ring, phase: i * 1.3 + r * Math.PI, baseScale: 1 });
+      rippleRings.push({
+        mesh: ring,
+        phase: i * 1.3 + r * (Math.PI / (ringCount * 0.5)),
+        baseScale: fNode.kind === 'fishing_spot_angler' ? 1.18 : 1,
+      });
     }
 
-    // Floating wooden cage buoy for Cage spots, or swirling foam crest for Harpoon spots
     if (fNode.kind === 'fishing_spot_cage') {
       const buoy = new THREE.Mesh(
         new THREE.CylinderGeometry(0.24, 0.28, 0.26, 7),
@@ -657,14 +679,17 @@ export function buildOakbridgeEnvironment(
       );
       buoy.position.y = 0.06;
       spotGroup.add(buoy);
+    } else if (fNode.kind === 'fishing_spot_angler') {
+      const glowBeacon = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.22, 0),
+        palette.mineralGold,
+      );
+      glowBeacon.position.y = 0.16;
+      spotGroup.add(glowBeacon);
     }
 
-    // Rising water bubbles
     for (let b = 0; b < 3; b++) {
-      const bubble = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.11, 0),
-        palette.waterRipple,
-      );
+      const bubble = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), rippleMat);
       bubble.position.set((b - 1) * 0.35, 0.05, (b % 2 === 0 ? 1 : -1) * 0.28);
       spotGroup.add(bubble);
       bubbles.push({ mesh: bubble, phase: i * 1.7 + b * 2.1, baseY: 0.04 });
@@ -675,27 +700,55 @@ export function buildOakbridgeEnvironment(
   }
 
   // -------------------------------------------------------------------------
-  // 6. Ancient Yew Grove — Infinite Yew Trees with Wind Sway
+  // 6. Tiered Woodcutting Grove — All 6 Tree Kinds with Wind Sway
   // -------------------------------------------------------------------------
-  const yewNodes = STATIC_WORLD_NODES.filter((n) => n.kind === 'yew_tree');
-  for (let i = 0; i < yewNodes.length; i++) {
-    const node = yewNodes[i];
-    const tree = buildYewTree(palette, node, i);
+  const treeKinds = new Set([
+    'normal_tree',
+    'oak_tree',
+    'willow_tree',
+    'yew_tree',
+    'magic_tree',
+    'redwood_tree',
+  ]);
+  const treeNodes = STATIC_WORLD_NODES.filter((n) => treeKinds.has(n.kind));
+  for (let i = 0; i < treeNodes.length; i++) {
+    const node = treeNodes[i];
+    const tree = buildTieredTree(palette, node, i);
     tagInteractable(tree.group, node.id);
     root.add(tree.group);
     swayCanopies.push({ group: tree.canopy, phase: i * 1.4 });
   }
 
   // -------------------------------------------------------------------------
-  // 7. Runite Mining Outcrop — Craggy Dark Rocks with Glowing Cyan Runite Veins
+  // 7. Tiered Mining Outcrop — Ores & SC2 Mineral Crystal Formations
   // -------------------------------------------------------------------------
-  const runiteNodes = STATIC_WORLD_NODES.filter((n) => n.kind === 'runite_rock');
-  for (let i = 0; i < runiteNodes.length; i++) {
-    const node = runiteNodes[i];
-    const rock = buildRuniteRock(palette, node, i);
+  const rockKinds = new Set([
+    'copper_rock',
+    'iron_rock',
+    'coal_rock',
+    'mithril_rock',
+    'adamantite_rock',
+    'runite_rock',
+    'rich_mineral_rock',
+  ]);
+  const rockNodes = STATIC_WORLD_NODES.filter((n) => rockKinds.has(n.kind));
+  for (let i = 0; i < rockNodes.length; i++) {
+    const node = rockNodes[i];
+    const rock = buildTieredRock(palette, node, i);
     tagInteractable(rock.group, node.id);
     root.add(rock.group);
     runiteVeins.push(...rock.veins);
+  }
+
+  // -------------------------------------------------------------------------
+  // 7b. Gideon — Human Merchant NPC & Oakbridge Market Stall
+  // -------------------------------------------------------------------------
+  const merchantNode = STATIC_WORLD_NODES.find((n) => n.kind === 'merchant_npc');
+  if (merchantNode) {
+    const stall = buildMerchantStallAndNpc(palette, merchantNode);
+    tagInteractable(stall.group, merchantNode.id);
+    root.add(stall.group);
+    sc2Handles.push(stall);
   }
 
   // -------------------------------------------------------------------------
@@ -875,7 +928,7 @@ export function buildOakbridgeEnvironment(
   return { root, groundMesh, update };
 }
 
-function buildYewTree(
+function buildTieredTree(
   palette: WorldMaterialPalette,
   node: WorldInteractableNode,
   seed: number,
@@ -885,71 +938,136 @@ function buildYewTree(
   group.position.set(node.position.x, 0, node.position.z);
   group.rotation.y = seed * 1.2;
 
-  // Iconic gnarled twisted dark-bark Yew trunk & exposed roots
+  const isNormal = node.kind === 'normal_tree';
+  const isOak = node.kind === 'oak_tree';
+  const isWillow = node.kind === 'willow_tree';
+  const isMagic = node.kind === 'magic_tree';
+  const isRedwood = node.kind === 'redwood_tree';
+
+  const barkMat = isNormal
+    ? palette.normalBark
+    : isOak
+      ? palette.oakBark
+      : isWillow
+        ? palette.willowBark
+        : isMagic
+          ? palette.magicBark
+          : isRedwood
+            ? palette.redwoodBark
+            : palette.yewBark;
+
+  const leafDark = isNormal
+    ? palette.normalLeaves
+    : isOak
+      ? palette.oakLeaves
+      : isWillow
+        ? palette.willowLeaves
+        : isMagic
+          ? palette.magicLeaves
+          : isRedwood
+            ? palette.redwoodLeaves
+            : palette.yewLeavesDark;
+
+  const leafLight = isNormal
+    ? palette.grassLight
+    : isMagic
+      ? palette.magicSparkle
+      : isRedwood
+        ? palette.bannerGold
+        : palette.yewLeavesLight;
+
+  const trunkScale = isRedwood ? 1.45 : isNormal ? 0.72 : isOak ? 1.1 : 1.0;
+  const trunkHeight = isRedwood ? 4.4 : isNormal ? 2.1 : isWillow ? 2.5 : 2.75;
+
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.42, 0.72, 2.75, 7),
-    palette.yewBark,
+    new THREE.CylinderGeometry(0.4 * trunkScale, 0.68 * trunkScale, trunkHeight, 7),
+    barkMat,
   );
-  trunk.position.y = 1.35;
+  trunk.position.y = trunkHeight * 0.5;
   trunk.castShadow = true;
   trunk.receiveShadow = true;
+  if (isWillow) {
+    trunk.rotation.z = 0.14;
+  }
   group.add(trunk);
 
-  for (let r = 0; r < 4; r++) {
-    const angle = (r / 4) * Math.PI * 2 + 0.4;
-    const rootBranch = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.26, 1.15, 5),
-      palette.yewBark,
-    );
-    rootBranch.position.set(Math.cos(angle) * 0.65, 0.35, Math.sin(angle) * 0.65);
-    rootBranch.rotation.z = -Math.cos(angle) * 0.75;
-    rootBranch.rotation.x = Math.sin(angle) * 0.75;
-    group.add(rootBranch);
+  if (!isNormal) {
+    for (let r = 0; r < 4; r++) {
+      const angle = (r / 4) * Math.PI * 2 + 0.4;
+      const rootBranch = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14 * trunkScale, 0.25 * trunkScale, 1.15, 5),
+        barkMat,
+      );
+      rootBranch.position.set(
+        Math.cos(angle) * 0.62 * trunkScale,
+        0.35,
+        Math.sin(angle) * 0.62 * trunkScale,
+      );
+      rootBranch.rotation.z = -Math.cos(angle) * 0.75;
+      rootBranch.rotation.x = Math.sin(angle) * 0.75;
+      group.add(rootBranch);
+    }
   }
 
-  // Gnarled upper trunk limbs branching into the Yew canopy
-  for (let b = 0; b < 3; b++) {
-    const angle = (b / 3) * Math.PI * 2 + 0.5;
-    const limb = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.28, 1.45, 5),
-      palette.yewBark,
-    );
-    limb.position.set(Math.cos(angle) * 0.42, 2.45, Math.sin(angle) * 0.42);
-    limb.rotation.z = -Math.cos(angle) * 0.55;
-    limb.rotation.x = Math.sin(angle) * 0.55;
-    limb.castShadow = true;
-    group.add(limb);
-  }
-
-  // Layered OSRS olive-green low-poly canopy clusters
   const canopy = new THREE.Group();
-  canopy.position.y = 2.65;
+  canopy.position.y = isRedwood ? 4.2 : isNormal ? 1.9 : 2.65;
   group.add(canopy);
 
+  if (isWillow) {
+    // Broad weeping willow dome + hanging foliage tendrils
+    const dome = new THREE.Mesh(new THREE.DodecahedronGeometry(1.9, 0), leafDark);
+    dome.position.y = 0.85;
+    dome.scale.set(1.25, 0.68, 1.25);
+    dome.castShadow = true;
+    canopy.add(dome);
+    for (let f = 0; f < 6; f++) {
+      const a = (f / 6) * Math.PI * 2;
+      const tendril = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.04, 1.75, 5),
+        leafDark,
+      );
+      tendril.position.set(Math.cos(a) * 1.55, -0.25, Math.sin(a) * 1.55);
+      canopy.add(tendril);
+    }
+    return { group, canopy };
+  }
+
+  const scale = isRedwood ? 1.32 : isNormal ? 0.68 : isOak ? 1.08 : 1.0;
   const puffSpecs: Array<[number, number, number, number, boolean]> = [
-    [0, 1.05, 0, 1.95, false],
-    [-1.15, 0.45, 0.55, 1.35, true],
-    [1.15, 0.55, -0.45, 1.4, true],
-    [0.25, 0.5, 1.15, 1.25, false],
-    [-0.35, 0.65, -1.05, 1.3, true],
-    [0, 2.15, 0, 1.25, true],
+    [0, 1.05, 0, 1.9 * scale, false],
+    [-1.1 * scale, 0.45 * scale, 0.52 * scale, 1.28 * scale, true],
+    [1.1 * scale, 0.55 * scale, -0.45 * scale, 1.34 * scale, true],
+    [0.25 * scale, 0.5 * scale, 1.1 * scale, 1.2 * scale, false],
+    [0, 2.08 * scale, 0, 1.18 * scale, true],
   ];
   for (const [px, py, pz, radius, isLight] of puffSpecs) {
     const puff = new THREE.Mesh(
       new THREE.DodecahedronGeometry(radius, 0),
-      isLight ? palette.yewLeavesLight : palette.yewLeavesDark,
+      isLight && !isMagic ? leafLight : leafDark,
     );
     puff.position.set(px, py, pz);
-    puff.scale.y = 0.78;
+    puff.scale.y = isOak ? 0.92 : 0.78;
     puff.castShadow = true;
     puff.receiveShadow = true;
     canopy.add(puff);
   }
 
+  if (isMagic) {
+    for (let s = 0; s < 6; s++) {
+      const a = (s / 6) * Math.PI * 2;
+      const gem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.18, 0),
+        palette.magicSparkle,
+      );
+      gem.position.set(Math.cos(a) * 1.45, 0.8 + (s % 2) * 0.9, Math.sin(a) * 1.45);
+      canopy.add(gem);
+    }
+  }
+
   return { group, canopy };
 }
 
-function buildRuniteRock(
+function buildTieredRock(
   palette: WorldMaterialPalette,
   node: WorldInteractableNode,
   seed: number,
@@ -959,50 +1077,191 @@ function buildRuniteRock(
   group.position.set(node.position.x, 0, node.position.z);
   group.rotation.y = seed * 1.5;
 
-  const isRichGold = node.id === 'runite-rock-2';
-  const crystalMat = isRichGold ? palette.mineralGold : palette.mineralBlue;
+  const isCrystal = node.kind === 'runite_rock' || node.kind === 'rich_mineral_rock';
 
   const boulder = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(1.18, 0),
+    new THREE.DodecahedronGeometry(isCrystal ? 1.18 : 1.0, 0),
     palette.runiteRock,
   );
-  boulder.position.y = 0.68;
-  boulder.scale.set(1.15, 0.65, 1.05);
+  boulder.position.y = isCrystal ? 0.68 : 0.56;
+  boulder.scale.set(1.15, isCrystal ? 0.65 : 0.82, 1.05);
   boulder.castShadow = true;
   boulder.receiveShadow = true;
   group.add(boulder);
 
   const sideRock = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.68, 0),
+    new THREE.DodecahedronGeometry(0.62, 0),
     palette.runiteRock,
   );
-  sideRock.position.set(0.78, 0.36, 0.42);
+  sideRock.position.set(0.74, 0.34, 0.38);
   sideRock.castShadow = true;
   group.add(sideRock);
 
-  // StarCraft II angled glowing crystal spires sprouting from the dark rock base
   const veins: THREE.Mesh[] = [];
-  const spireSpecs: Array<[number, number, number, number, number, number, number]> = [
-    [0, 1.38, 0, 0.34, 2.05, 0.08, -0.06],
-    [-0.56, 1.08, 0.35, 0.25, 1.52, -0.28, 0.36],
-    [0.58, 1.02, -0.28, 0.24, 1.48, 0.3, -0.34],
-    [0.24, 0.94, 0.62, 0.21, 1.24, 0.42, 0.16],
-    [-0.4, 0.9, -0.58, 0.22, 1.32, -0.36, -0.22],
-    [0.82, 0.72, 0.45, 0.18, 0.98, 0.25, -0.45],
+
+  if (isCrystal) {
+    const crystalMat =
+      node.kind === 'rich_mineral_rock' ? palette.mineralGold : palette.mineralBlue;
+    const spireSpecs: Array<[number, number, number, number, number, number, number]> =
+      [
+        [0, 1.38, 0, 0.34, 2.05, 0.08, -0.06],
+        [-0.56, 1.08, 0.35, 0.25, 1.52, -0.28, 0.36],
+        [0.58, 1.02, -0.28, 0.24, 1.48, 0.3, -0.34],
+        [0.24, 0.94, 0.62, 0.21, 1.24, 0.42, 0.16],
+        [-0.4, 0.9, -0.58, 0.22, 1.32, -0.36, -0.22],
+        [0.82, 0.72, 0.45, 0.18, 0.98, 0.25, -0.45],
+      ];
+    for (const [sx, sy, sz, radius, height, rotX, rotZ] of spireSpecs) {
+      const spire = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, radius, height, 6),
+        crystalMat,
+      );
+      spire.position.set(sx, sy, sz);
+      spire.rotation.set(rotX, sx + sz, rotZ);
+      spire.castShadow = true;
+      group.add(spire);
+      veins.push(spire);
+    }
+    return { group, veins };
+  }
+
+  // OSRS ore boulder with distinct colored mineral chunks
+  const veinMat =
+    node.kind === 'copper_rock'
+      ? palette.copperVein
+      : node.kind === 'iron_rock'
+        ? palette.ironVein
+        : node.kind === 'coal_rock'
+          ? palette.coalVein
+          : node.kind === 'mithril_rock'
+            ? palette.mithrilVein
+            : palette.adamantiteVein;
+
+  const veinOffsets: Array<[number, number, number, number]> = [
+    [0.05, 1.12, 0.22, 0.36],
+    [-0.58, 0.82, 0.48, 0.3],
+    [0.62, 0.78, -0.32, 0.28],
+    [0.12, 0.85, -0.64, 0.26],
   ];
-  for (const [sx, sy, sz, radius, height, rotX, rotZ] of spireSpecs) {
-    const spire = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, radius, height, 6),
-      crystalMat,
-    );
-    spire.position.set(sx, sy, sz);
-    spire.rotation.set(rotX, sx + sz, rotZ);
-    spire.castShadow = true;
-    group.add(spire);
-    veins.push(spire);
+  for (const [vx, vy, vz, rad] of veinOffsets) {
+    const chunk = new THREE.Mesh(new THREE.OctahedronGeometry(rad, 0), veinMat);
+    chunk.position.set(vx, vy, vz);
+    chunk.scale.set(1.1, 0.75, 0.95);
+    chunk.castShadow = true;
+    group.add(chunk);
   }
 
   return { group, veins };
+}
+
+function buildMerchantStallAndNpc(
+  palette: WorldMaterialPalette,
+  node: WorldInteractableNode,
+): StarCraftLandmarkHandle {
+  const group = new THREE.Group();
+  group.name = 'merchant-gideon-stall';
+  group.position.set(node.position.x, 0, node.position.z);
+
+  // Wooden counter table
+  const counter = new THREE.Mesh(
+    new THREE.BoxGeometry(2.6, 0.92, 1.1),
+    palette.woodWarm,
+  );
+  counter.position.set(0, 0.46, 0.52);
+  counter.castShadow = true;
+  counter.receiveShadow = true;
+  group.add(counter);
+
+  // Corner support posts
+  for (const px of [-1.2, 1.2]) {
+    for (const pz of [-0.7, 0.95]) {
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 2.35, 0.14),
+        palette.woodDark,
+      );
+      post.position.set(px, 1.18, pz);
+      post.castShadow = true;
+      group.add(post);
+    }
+  }
+
+  // Striped amber & cream medieval awning roof
+  for (let s = 0; s < 5; s++) {
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.56, 0.12, 2.1),
+      s % 2 === 0 ? palette.merchantAwningAmber : palette.merchantAwningCream,
+    );
+    stripe.position.set(-1.12 + s * 0.56, 2.38, 0.14);
+    stripe.rotation.x = 0.16;
+    stripe.castShadow = true;
+    group.add(stripe);
+  }
+
+  // Gold coin stacks displayed on the counter
+  for (let c = 0; c < 3; c++) {
+    const stack = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.14, 0.1 + c * 0.08, 8),
+      palette.bannerGold,
+    );
+    stack.position.set(-0.7 + c * 0.34, 0.97 + c * 0.04, 0.65);
+    group.add(stack);
+  }
+
+  // Gideon — Human NPC behind the counter
+  const npc = new THREE.Group();
+  npc.name = 'npc-gideon-human';
+  npc.position.set(0, 0, -0.25);
+
+  const torso = new THREE.Mesh(
+    new THREE.BoxGeometry(0.52, 0.68, 0.32),
+    palette.merchantTunic,
+  );
+  torso.position.y = 1.12;
+  torso.castShadow = true;
+  npc.add(torso);
+
+  const apron = new THREE.Mesh(
+    new THREE.BoxGeometry(0.4, 0.54, 0.06),
+    palette.merchantAwningCream,
+  );
+  apron.position.set(0, 1.05, 0.17);
+  npc.add(apron);
+
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0xe5b887,
+    roughness: 0.8,
+    flatShading: true,
+  });
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.3), skinMat);
+  head.position.y = 1.66;
+  head.castShadow = true;
+  npc.add(head);
+
+  const hat = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.24, 0.18, 6),
+    palette.merchantAwningAmber,
+  );
+  hat.position.y = 1.88;
+  npc.add(hat);
+
+  // Floating spinning golden emblem above stall
+  const coinSign = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.26, 0),
+    palette.mineralGold,
+  );
+  coinSign.position.set(0, 2.95, 0.2);
+  group.add(coinSign);
+
+  group.add(npc);
+
+  return {
+    group,
+    update: (elapsedSec: number) => {
+      npc.position.y = Math.sin(elapsedSec * 2.1) * 0.025;
+      coinSign.rotation.y = elapsedSec * 1.9;
+      coinSign.position.y = 2.95 + Math.sin(elapsedSec * 2.8) * 0.09;
+    },
+  };
 }
 
 /**
@@ -1202,25 +1461,32 @@ export class CampfireManager {
     coals.position.y = 0.08;
     group.add(coals);
 
-    // Multi-layered low-poly OSRS flames
-    const outerFlame = new THREE.Mesh(
-      this.geometries.outerFlame,
-      this.palette.flameOuter,
-    );
+    // Multi-layered low-poly OSRS flames (material swapped by logType — geometries stay shared!)
+    const outerMat =
+      fire.logType === 'magic_logs'
+        ? this.palette.flameMagicOuter
+        : fire.logType === 'redwood_logs'
+          ? this.palette.flameRedwoodOuter
+          : this.palette.flameOuter;
+    const innerMat =
+      fire.logType === 'magic_logs'
+        ? this.palette.flameMagicInner
+        : fire.logType === 'redwood_logs'
+          ? this.palette.flameRedwoodInner
+          : this.palette.flameInner;
+
+    const outerFlame = new THREE.Mesh(this.geometries.outerFlame, outerMat);
     outerFlame.position.y = 0.58;
     group.add(outerFlame);
 
-    const innerFlame = new THREE.Mesh(
-      this.geometries.innerFlame,
-      this.palette.flameInner,
-    );
+    const innerFlame = new THREE.Mesh(this.geometries.innerFlame, innerMat);
     innerFlame.position.y = 0.48;
     group.add(innerFlame);
 
     // Rising ember particles
     const embers: CampfireVisual['embers'] = [];
     for (let i = 0; i < 5; i++) {
-      const ember = new THREE.Mesh(this.geometries.ember, this.palette.flameInner);
+      const ember = new THREE.Mesh(this.geometries.ember, innerMat);
       group.add(ember);
       embers.push({
         mesh: ember,

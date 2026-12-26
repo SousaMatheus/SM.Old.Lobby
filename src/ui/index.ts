@@ -17,6 +17,13 @@ export {
   type MinimapRenderData,
 } from './MinimapWidget';
 export {
+  ShopModal,
+  type ShopCategoryFilter,
+  type ShopModalCallbacks,
+  type ShopModalOptions,
+  type ShopTabId,
+} from './ShopModal';
+export {
   SKILL_ORDER,
   RESOURCE_ORDER,
   formatOSRSStackCount,

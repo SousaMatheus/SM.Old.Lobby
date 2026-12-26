@@ -92,12 +92,31 @@ export const SKILL_ORDER: readonly SkillId[] = [
 ];
 
 export const RESOURCE_ORDER: readonly ResourceItemId[] = [
+  'logs',
+  'oak_logs',
+  'willow_logs',
   'yew_logs',
+  'magic_logs',
+  'redwood_logs',
+  'copper_ore',
+  'iron_ore',
+  'coal_ore',
+  'mithril_ore',
+  'adamantite_ore',
   'runite_ore',
+  'rich_mineral_ore',
+  'raw_shrimps',
+  'raw_trout',
   'raw_lobster',
   'raw_swordfish',
+  'raw_shark',
+  'raw_anglerfish',
+  'shrimps',
+  'trout',
   'lobster',
   'swordfish',
+  'shark',
+  'anglerfish',
 ];
 
 export function getSkillDisplayName(skill: SkillId): string {
@@ -117,23 +136,73 @@ export function getSkillDisplayName(skill: SkillId): string {
 
 export function getResourceDisplayName(itemId: ResourceItemId): string {
   switch (itemId) {
+    case 'logs':
+      return 'Logs';
+    case 'oak_logs':
+      return 'Oak logs';
+    case 'willow_logs':
+      return 'Willow logs';
     case 'yew_logs':
       return 'Yew logs';
+    case 'magic_logs':
+      return 'Magic logs';
+    case 'redwood_logs':
+      return 'Redwood logs';
+    case 'copper_ore':
+      return 'Copper ore';
+    case 'iron_ore':
+      return 'Iron ore';
+    case 'coal_ore':
+      return 'Coal';
+    case 'mithril_ore':
+      return 'Mithril ore';
+    case 'adamantite_ore':
+      return 'Adamantite ore';
     case 'runite_ore':
       return 'Runite ore';
+    case 'rich_mineral_ore':
+      return 'Rich Gold Mineral';
+    case 'raw_shrimps':
+      return 'Raw shrimps';
+    case 'raw_trout':
+      return 'Raw trout';
     case 'raw_lobster':
       return 'Raw lobster';
     case 'raw_swordfish':
       return 'Raw swordfish';
+    case 'raw_shark':
+      return 'Raw shark';
+    case 'raw_anglerfish':
+      return 'Raw anglerfish';
+    case 'shrimps':
+      return 'Shrimps';
+    case 'trout':
+      return 'Trout';
     case 'lobster':
       return 'Lobster';
     case 'swordfish':
       return 'Swordfish';
+    case 'shark':
+      return 'Shark';
+    case 'anglerfish':
+      return 'Anglerfish';
   }
 }
 
 export function getArmorTrimLabel(trim: ArmorTrim): string {
   switch (trim) {
+    case 'none':
+      return 'Sem Armadura';
+    case 'bronze':
+      return 'Bronze';
+    case 'iron':
+      return 'Iron';
+    case 'steel':
+      return 'Steel';
+    case 'mithril':
+      return 'Mithril';
+    case 'adamant':
+      return 'Adamant';
     case 'rune':
       return 'Rune';
     case 'dragon':
@@ -150,6 +219,8 @@ export function getArmorTrimLabel(trim: ArmorTrim): string {
       return 'Guthix';
     case 'terran_marine':
       return 'Terran Marine';
+    case 'dominion_sovereign':
+      return 'Dominion Sovereign';
   }
 }
 
@@ -188,6 +259,8 @@ export function getSkillcapeLabel(cape: SkillcapeId): string {
       return 'Fire Cape';
     case 'obsidian_cape':
       return 'Obsidian Cape';
+    case 'max_cape':
+      return 'Max Cape';
   }
 }
 
@@ -195,16 +268,40 @@ export function getToolLabel(tool: ToolId): string {
   switch (tool) {
     case 'none':
       return 'None';
+    case 'bronze_axe':
+      return 'Bronze Axe';
+    case 'iron_axe':
+      return 'Iron Axe';
+    case 'steel_axe':
+      return 'Steel Axe';
+    case 'mithril_axe':
+      return 'Mithril Axe';
+    case 'adamant_axe':
+      return 'Adamant Axe';
     case 'rune_axe':
       return 'Rune Axe';
     case 'dragon_axe':
       return 'Dragon Axe';
+    case 'bronze_pickaxe':
+      return 'Bronze Pickaxe';
+    case 'iron_pickaxe':
+      return 'Iron Pickaxe';
+    case 'steel_pickaxe':
+      return 'Steel Pickaxe';
+    case 'mithril_pickaxe':
+      return 'Mithril Pickaxe';
+    case 'adamant_pickaxe':
+      return 'Adamant Pickaxe';
     case 'rune_pickaxe':
       return 'Rune Pickaxe';
     case 'dragon_pickaxe':
       return 'Dragon Pickaxe';
     case 'terran_cutter':
       return 'Terran Cutter';
+    case 'small_net':
+      return 'Small Net';
+    case 'fly_fishing_rod':
+      return 'Fly Rod';
     case 'harpoon':
       return 'Harpoon';
     case 'lobster_pot':
@@ -216,6 +313,18 @@ export function getToolLabel(tool: ToolId): string {
 
 export function getArmorPalette(trim: ArmorTrim): { primary: string; accent: string } {
   switch (trim) {
+    case 'none':
+      return { primary: '#8f7d63', accent: '#5c4b37' };
+    case 'bronze':
+      return { primary: '#92623a', accent: '#d97706' };
+    case 'iron':
+      return { primary: '#6b7280', accent: '#9ca3af' };
+    case 'steel':
+      return { primary: '#cbd5e1', accent: '#f1f5f9' };
+    case 'mithril':
+      return { primary: '#3730a3', accent: '#818cf8' };
+    case 'adamant':
+      return { primary: '#166534', accent: '#4ade80' };
     case 'rune':
       return { primary: '#4990a6', accent: '#6ec4de' };
     case 'dragon':
@@ -232,6 +341,8 @@ export function getArmorPalette(trim: ArmorTrim): { primary: string; accent: str
       return { primary: '#2d6a40', accent: '#d6dce0' };
     case 'terran_marine':
       return { primary: '#1d4ed8', accent: '#38bdf8' };
+    case 'dominion_sovereign':
+      return { primary: '#f8fafc', accent: '#facc15' };
   }
 }
 
@@ -280,37 +391,80 @@ export function getTinderboxSvg(size = 30): string {
   </svg>`;
 }
 
+function miniLogs(bark: string, ring: string): string {
+  return `
+    <rect x="8" y="18" width="20" height="6" rx="2.5" fill="${bark}" stroke="#2b1708" stroke-width="1.3"/>
+    <rect x="11" y="12" width="17" height="5.5" rx="2.5" fill="${bark}" stroke="#2b1708" stroke-width="1.3"/>
+    <circle cx="11" cy="21" r="2.1" fill="${ring}"/>
+    <circle cx="14" cy="14.7" r="1.8" fill="${ring}"/>`;
+}
+
+function miniOre(rock: string, vein: string): string {
+  return `
+    <polygon points="10,24 14,12 22,11 27,20 22,26 13,26" fill="${rock}" stroke="#1e2529" stroke-width="1.4"/>
+    <polygon points="15,14 19,13 21,17 16,18" fill="${vein}"/>
+    <polygon points="21,19 25,18 24,23 20,23" fill="${vein}"/>`;
+}
+
+function miniFish(body: string, fin: string, outline: string): string {
+  return `
+    <ellipse cx="19" cy="19" rx="7.2" ry="4.4" fill="${body}" stroke="${outline}" stroke-width="1.3"/>
+    <polygon points="25,19 30,15 30,23" fill="${fin}"/>
+    <circle cx="15" cy="18" r="1" fill="#0f172a"/>`;
+}
+
 function getInnerResourceArtwork(itemId: ResourceItemId): string {
   switch (itemId) {
+    case 'logs':
+      return miniLogs('#8f6236', '#e0be8a');
+    case 'oak_logs':
+      return miniLogs('#6f4e2a', '#d0a76d');
+    case 'willow_logs':
+      return miniLogs('#58654b', '#c9d1a6');
     case 'yew_logs':
-      return `
-        <rect x="8" y="18" width="20" height="6" rx="2.5" fill="#6b4423" stroke="#2b1708" stroke-width="1.3"/>
-        <rect x="11" y="12" width="17" height="5.5" rx="2.5" fill="#7d522c" stroke="#2b1708" stroke-width="1.3"/>
-        <circle cx="11" cy="21" r="2.1" fill="#b8844c"/>
-        <circle cx="14" cy="14.7" r="1.8" fill="#c4925a"/>`;
+      return miniLogs('#54371e', '#b8844c');
+    case 'magic_logs':
+      return miniLogs('#312e81', '#67e8f9');
+    case 'redwood_logs':
+      return miniLogs('#7f1d1d', '#fbbf24');
+    case 'copper_ore':
+      return miniOre('#6b7280', '#d97706');
+    case 'iron_ore':
+      return miniOre('#57534e', '#9a3412');
+    case 'coal_ore':
+      return miniOre('#1f2937', '#374151');
+    case 'mithril_ore':
+      return miniOre('#334155', '#6366f1');
+    case 'adamantite_ore':
+      return miniOre('#334155', '#22c55e');
     case 'runite_ore':
-      return `
-        <polygon points="10,24 14,12 22,11 27,20 22,26 13,26" fill="#4b5a61" stroke="#1e2529" stroke-width="1.4"/>
-        <polygon points="15,14 19,13 21,17 16,18" fill="#46c2d6"/>
-        <polygon points="21,19 25,18 24,23 20,23" fill="#6be2f2"/>`;
+      return miniOre('#4b5a61', '#46c2d6');
+    case 'rich_mineral_ore':
+      return miniOre('#44403c', '#facc15');
+    case 'raw_shrimps':
+      return miniFish('#94a3b8', '#64748b', '#1e293b');
+    case 'shrimps':
+      return miniFish('#fb7185', '#f97316', '#7c2d12');
+    case 'raw_trout':
+      return miniFish('#7dd3fc', '#0284c7', '#1e293b');
+    case 'trout':
+      return miniFish('#f59e0b', '#b45309', '#451a03');
     case 'raw_lobster':
-      return `
-        <ellipse cx="19" cy="19" rx="7" ry="4.5" fill="#78533d" stroke="#2d1d14" stroke-width="1.3"/>
-        <path d="M12 17c-3-2-3-5 0-6M12 21c-3 2-3 5 0 6" stroke="#78533d" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-        <polygon points="25,19 29,16 29,22" fill="#634230"/>`;
-    case 'raw_swordfish':
-      return `
-        <path d="M7 19h7l10-4 4 4-4 4-10-4" fill="#6f9bb5" stroke="#233b4a" stroke-width="1.3"/>
-        <polygon points="26,19 30,15 29,23" fill="#517b94"/>`;
+      return miniFish('#78533d', '#634230', '#2d1d14');
     case 'lobster':
-      return `
-        <ellipse cx="19" cy="19" rx="7" ry="4.5" fill="#d93829" stroke="#5e120b" stroke-width="1.3"/>
-        <path d="M12 17c-3-2-3-5 0-6M12 21c-3 2-3 5 0 6" stroke="#d93829" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-        <polygon points="25,19 29,16 29,22" fill="#b82518"/>`;
+      return miniFish('#d93829', '#b82518', '#5e120b');
+    case 'raw_swordfish':
+      return miniFish('#6f9bb5', '#517b94', '#233b4a');
     case 'swordfish':
-      return `
-        <path d="M7 19h7l10-4 4 4-4 4-10-4" fill="#d48c46" stroke="#5e3610" stroke-width="1.3"/>
-        <polygon points="26,19 30,15 29,23" fill="#b86d28"/>`;
+      return miniFish('#d48c46', '#b86d28', '#5e3610');
+    case 'raw_shark':
+      return miniFish('#475569', '#1e293b', '#0f172a');
+    case 'shark':
+      return miniFish('#b45309', '#78350f', '#291506');
+    case 'raw_anglerfish':
+      return miniFish('#06b6d4', '#facc15', '#0e7490');
+    case 'anglerfish':
+      return miniFish('#eab308', '#38bdf8', '#713f12');
   }
 }
 

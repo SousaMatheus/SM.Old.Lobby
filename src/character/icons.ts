@@ -49,7 +49,7 @@ function renderGodEmblemSvg(
       <polygon points="0,-6 3,0 0,6 -3,0" fill="${spec.emblemSecondaryColor}"/>
     </g>`;
   }
-  if (spec.emblem === 'terran') {
+  if (spec.emblem === 'terran' || spec.emblem === 'dominion') {
     return `<g transform="translate(${cx},${cy}) scale(${scale})">
       <path d="M-9,-3 L0,2 L9,-3" fill="none" stroke="${spec.emblemSecondaryColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
       <polygon points="0,-5 4,0 0,5 -4,0" fill="${spec.emblemPrimaryColor}"/>
@@ -59,6 +59,14 @@ function renderGodEmblemSvg(
 }
 
 export function getArmorIconDataUrl(trim: ArmorTrim): string {
+  if (trim === 'none') {
+    return toSvgDataUrl(
+      wrapSvg(`
+        <path d="M22,18 L32,14 L42,18 L48,28 L42,32 L39,26 L39,50 L25,50 L25,26 L22,32 L16,28 Z" fill="#8f7d63" stroke="#4a3a26" stroke-width="2.2" stroke-linejoin="round"/>
+        <rect x="25" y="39" width="14" height="4" fill="#5c4b37"/>
+      `),
+    );
+  }
   const spec = ARMOR_SETS[trim];
   const border = spec.trimColor ?? spec.secondaryColor;
   const horns = spec.hasHorns
@@ -132,6 +140,8 @@ function renderCapeCrestSvg(cape: SkillcapeId): string {
               <path d="M29,26 Q36,27 41,34" fill="none" stroke="${spec.crestColor}" stroke-width="3" stroke-linecap="round"/>`;
     case 'obsidian_cape':
       return `<polygon points="32,24 38,35 32,46 26,35" fill="${spec.crestColor}" stroke="${spec.trimColor}" stroke-width="1.2"/>`;
+    case 'max_cape':
+      return `<polygon points="32,21 35,31 45,34 35,37 32,47 29,37 19,34 29,31" fill="${spec.trimColor}" stroke="${spec.crestColor}" stroke-width="1.2"/>`;
     default:
       return '';
   }
@@ -194,6 +204,11 @@ export function getToolIconDataUrl(tool: ToolId): string {
 
   const spec = TOOLS[tool];
   switch (tool) {
+    case 'bronze_axe':
+    case 'iron_axe':
+    case 'steel_axe':
+    case 'mithril_axe':
+    case 'adamant_axe':
     case 'rune_axe':
     case 'dragon_axe': {
       const spike =
@@ -210,6 +225,11 @@ export function getToolIconDataUrl(tool: ToolId): string {
       );
     }
 
+    case 'bronze_pickaxe':
+    case 'iron_pickaxe':
+    case 'steel_pickaxe':
+    case 'mithril_pickaxe':
+    case 'adamant_pickaxe':
     case 'rune_pickaxe':
     case 'dragon_pickaxe':
       return toSvgDataUrl(
@@ -228,6 +248,24 @@ export function getToolIconDataUrl(tool: ToolId): string {
           <rect x="42" y="21" width="10" height="4" fill="${spec.handleColor}"/>
           <rect x="42" y="33" width="10" height="4" fill="${spec.handleColor}"/>
           <polygon points="48,29 56,22 54,29 58,36 48,31" fill="${spec.accentColor}"/>
+        `),
+      );
+
+    case 'small_net':
+      return toSvgDataUrl(
+        wrapSvg(`
+          <line x1="16" y1="52" x2="34" y2="28" stroke="${spec.handleColor}" stroke-width="4.5" stroke-linecap="round"/>
+          <ellipse cx="42" cy="24" rx="12" ry="9" fill="none" stroke="${spec.handleColor}" stroke-width="3"/>
+          <path d="M31,24 Q42,42 53,24" fill="${spec.primaryColor}" fill-opacity="0.7" stroke="${spec.accentColor}" stroke-width="1.5"/>
+        `),
+      );
+
+    case 'fly_fishing_rod':
+      return toSvgDataUrl(
+        wrapSvg(`
+          <line x1="14" y1="52" x2="48" y2="12" stroke="${spec.primaryColor}" stroke-width="4" stroke-linecap="round"/>
+          <line x1="48" y1="12" x2="48" y2="42" stroke="${spec.accentColor}" stroke-width="1.6"/>
+          <circle cx="48" cy="44" r="3" fill="#facc15"/>
         `),
       );
 
@@ -264,79 +302,90 @@ export function getToolIconDataUrl(tool: ToolId): string {
   }
 }
 
+function renderLogsSvg(bark: string, ring: string, glow?: string): string {
+  const glowEl = glow
+    ? `<circle cx="28" cy="24" r="3" fill="${glow}" opacity="0.8"/><circle cx="40" cy="34" r="2.4" fill="${glow}" opacity="0.8"/>`
+    : '';
+  return `
+    <g stroke="#24160b" stroke-width="1.5" stroke-linejoin="round">
+      <path d="M18,36 L40,26 L44,33 L22,43 Z" fill="${bark}"/>
+      <ellipse cx="20" cy="39.5" rx="3.2" ry="4.2" fill="${ring}"/>
+      <path d="M22,29 L44,19 L48,26 L26,36 Z" fill="${bark}"/>
+      <ellipse cx="24" cy="32.5" rx="3.2" ry="4.2" fill="${ring}"/>
+      <path d="M25,41 L46,32 L49,38 L28,47 Z" fill="${bark}"/>
+      <ellipse cx="26.5" cy="44" rx="2.8" ry="3.6" fill="${ring}"/>
+    </g>${glowEl}`;
+}
+
+function renderOreSvg(rock: string, v1: string, v2: string): string {
+  return `
+    <polygon points="18,42 16,28 28,18 44,21 49,35 41,46 25,47" fill="${rock}" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
+    <polygon points="21,29 28,22 36,27 29,34" fill="${v1}" stroke="#0f172a" stroke-width="1"/>
+    <polygon points="36,31 44,29 45,38 37,41" fill="${v2}" stroke="#0f172a" stroke-width="1"/>
+    <polygon points="23,39 30,36 32,43 24,44" fill="${v1}" stroke="#0f172a" stroke-width="0.9"/>`;
+}
+
+function renderFishSvg(body: string, fin: string, outline = '#1e293b'): string {
+  return `
+    <g stroke="${outline}" stroke-width="1.5" stroke-linejoin="round">
+      <ellipse cx="34" cy="33" rx="13" ry="7.5" transform="rotate(-18 34 33)" fill="${body}"/>
+      <polygon points="22,37 14,34 15,45" fill="${fin}"/>
+      <circle cx="42" cy="30" r="1.5" fill="#0f172a"/>
+    </g>`;
+}
+
 function renderResourceIllustrationSvg(itemId: ResourceItemId): string {
   switch (itemId) {
+    case 'logs':
+      return renderLogsSvg('#8f6236', '#e0be8a');
+    case 'oak_logs':
+      return renderLogsSvg('#6f4e2a', '#d0a76d');
+    case 'willow_logs':
+      return renderLogsSvg('#58654b', '#c9d1a6');
     case 'yew_logs':
-      return `
-        <!-- Stacked Yew Logs -->
-        <g stroke="#291d12" stroke-width="1.5" stroke-linejoin="round">
-          <path d="M18,36 L40,26 L44,33 L22,43 Z" fill="#5c4028"/>
-          <ellipse cx="20" cy="39.5" rx="3.2" ry="4.2" fill="#c29b61"/>
-          <path d="M22,29 L44,19 L48,26 L26,36 Z" fill="#4a3420"/>
-          <ellipse cx="24" cy="32.5" rx="3.2" ry="4.2" fill="#d4b078"/>
-          <path d="M25,41 L46,32 L49,38 L28,47 Z" fill="#3f2c1a"/>
-          <ellipse cx="26.5" cy="44" rx="2.8" ry="3.6" fill="#c29b61"/>
-        </g>
-      `;
-
+      return renderLogsSvg('#4a3420', '#c29b61');
+    case 'magic_logs':
+      return renderLogsSvg('#312e81', '#67e8f9', '#38bdf8');
+    case 'redwood_logs':
+      return renderLogsSvg('#7f1d1d', '#fbbf24', '#f59e0b');
+    case 'copper_ore':
+      return renderOreSvg('#6b7280', '#d97706', '#b45309');
+    case 'iron_ore':
+      return renderOreSvg('#57534e', '#9a3412', '#7c2d12');
+    case 'coal_ore':
+      return renderOreSvg('#1f2937', '#374151', '#111827');
+    case 'mithril_ore':
+      return renderOreSvg('#334155', '#4f46e5', '#6366f1');
+    case 'adamantite_ore':
+      return renderOreSvg('#334155', '#15803d', '#22c55e');
     case 'runite_ore':
-      return `
-        <!-- Dark Craggy Rock with Cyan-Teal Runite Veins -->
-        <polygon points="18,42 16,28 28,18 44,21 49,35 41,46 25,47" fill="#334155" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
-        <polygon points="21,29 28,22 36,27 29,34" fill="#2dd4bf" stroke="#0f766e" stroke-width="1.2"/>
-        <polygon points="36,31 44,29 45,38 37,41" fill="#38bdf8" stroke="#0369a1" stroke-width="1.2"/>
-        <polygon points="23,39 30,36 32,43 24,44" fill="#5eead4" stroke="#0f766e" stroke-width="1"/>
-      `;
-
+      return renderOreSvg('#334155', '#2dd4bf', '#38bdf8');
+    case 'rich_mineral_ore':
+      return renderOreSvg('#44403c', '#facc15', '#fb923c');
+    case 'raw_shrimps':
+      return renderFishSvg('#94a3b8', '#64748b');
+    case 'shrimps':
+      return renderFishSvg('#fb7185', '#f97316', '#7c2d12');
+    case 'raw_trout':
+      return renderFishSvg('#7dd3fc', '#0284c7');
+    case 'trout':
+      return renderFishSvg('#f59e0b', '#b45309', '#451a03');
     case 'raw_lobster':
-      return `
-        <!-- Raw Slate-Olive Spiny Lobster -->
-        <g stroke="#1e293b" stroke-width="1.5" stroke-linejoin="round">
-          <ellipse cx="33" cy="34" rx="11" ry="7" transform="rotate(-24 33 34)" fill="#6b7280"/>
-          <polygon points="22,40 15,44 19,48 25,43" fill="#4b5563"/>
-          <path d="M39,26 Q47,18 49,25 Q45,29 41,29 Z" fill="#64748b"/>
-          <path d="M42,32 Q50,28 50,35 Q45,38 41,35 Z" fill="#64748b"/>
-          <line x1="40" y1="24" x2="47" y2="16" stroke="#475569" stroke-width="1.4"/>
-          <line x1="36" y1="22" x2="41" y2="14" stroke="#475569" stroke-width="1.4"/>
-        </g>
-      `;
-
-    case 'raw_swordfish':
-      return `
-        <!-- Silvery-Blue Raw Swordfish -->
-        <g stroke="#1e293b" stroke-width="1.5" stroke-linejoin="round">
-          <path d="M16,44 Q28,26 44,22 Q38,37 22,44 Z" fill="#60a5fa"/>
-          <line x1="42" y1="23" x2="52" y2="15" stroke="#cbd5e1" stroke-width="2.6" stroke-linecap="round"/>
-          <polygon points="20,42 13,41 16,48" fill="#3b82f6"/>
-          <polygon points="30,28 33,20 37,25" fill="#93c5fd"/>
-          <circle cx="39" cy="26" r="1.4" fill="#0f172a"/>
-        </g>
-      `;
-
+      return renderFishSvg('#6b7280', '#4b5563');
     case 'lobster':
-      return `
-        <!-- Cooked Bright Crimson-Orange OSRS Lobster -->
-        <g stroke="#450a0a" stroke-width="1.5" stroke-linejoin="round">
-          <ellipse cx="33" cy="34" rx="11" ry="7" transform="rotate(-24 33 34)" fill="#ea580c"/>
-          <polygon points="22,40 15,44 19,48 25,43" fill="#dc2626"/>
-          <path d="M39,26 Q47,18 49,25 Q45,29 41,29 Z" fill="#ef4444"/>
-          <path d="M42,32 Q50,28 50,35 Q45,38 41,35 Z" fill="#ef4444"/>
-          <path d="M28,36 Q33,31 38,32" fill="none" stroke="#fed7aa" stroke-width="1.6" stroke-linecap="round"/>
-        </g>
-      `;
-
+      return renderFishSvg('#ea580c', '#dc2626', '#450a0a');
+    case 'raw_swordfish':
+      return renderFishSvg('#60a5fa', '#3b82f6');
     case 'swordfish':
-      return `
-        <!-- Cooked Golden-Brown Grilled Swordfish -->
-        <g stroke="#451a03" stroke-width="1.5" stroke-linejoin="round">
-          <path d="M16,44 Q28,26 44,22 Q38,37 22,44 Z" fill="#d97706"/>
-          <line x1="42" y1="23" x2="52" y2="15" stroke="#fde68a" stroke-width="2.6" stroke-linecap="round"/>
-          <polygon points="20,42 13,41 16,48" fill="#b45309"/>
-          <line x1="27" y1="32" x2="31" y2="38" stroke="#78350f" stroke-width="1.8"/>
-          <line x1="33" y1="28" x2="37" y2="34" stroke="#78350f" stroke-width="1.8"/>
-          <circle cx="39" cy="26" r="1.4" fill="#1c1917"/>
-        </g>
-      `;
+      return renderFishSvg('#d97706', '#b45309', '#451a03');
+    case 'raw_shark':
+      return renderFishSvg('#475569', '#1e293b');
+    case 'shark':
+      return renderFishSvg('#b45309', '#78350f', '#291506');
+    case 'raw_anglerfish':
+      return renderFishSvg('#06b6d4', '#facc15', '#0e7490');
+    case 'anglerfish':
+      return renderFishSvg('#eab308', '#38bdf8', '#713f12');
   }
 }
 

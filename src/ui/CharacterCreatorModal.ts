@@ -1,8 +1,17 @@
+import {
+  createStarterOwnedEquipment,
+  isEquipmentOwned,
+  meetsEquipmentRequirements,
+  type ShopSlot,
+} from '../engine/shopCatalog';
 import type {
   AmuletId,
   ArmorTrim,
   CharacterBodyType,
   CharacterLoadout,
+  OwnedEquipment,
+  SkillId,
+  SkillProgress,
   SkillcapeId,
   ToolId,
 } from '../types/contracts';
@@ -20,6 +29,8 @@ import {
 export interface CharacterCreatorOptions {
   container: HTMLElement;
   initialLoadout: CharacterLoadout;
+  ownedEquipment?: OwnedEquipment;
+  skills?: Record<SkillId, SkillProgress>;
   isReturningPlayer?: boolean;
   onLoadoutChange: (loadout: CharacterLoadout) => void;
   onConfirm: (loadout: CharacterLoadout) => void;
@@ -35,50 +46,70 @@ const HAIR_LABEL_BY_HEX: Record<string, string> = Object.fromEntries(
 );
 
 const ARMOR_OPTIONS: readonly ArmorTrim[] = [
+  'none',
+  'bronze',
+  'iron',
+  'steel',
+  'mithril',
+  'adamant',
   'rune',
-  'dragon',
   'rune_t',
   'rune_g',
-  'saradomin',
-  'zamorak',
   'guthix',
+  'zamorak',
+  'saradomin',
+  'dragon',
   'terran_marine',
+  'dominion_sovereign',
 ];
 
 const AMULET_OPTIONS: readonly AmuletId[] = [
-  'amulet_of_glory',
-  'amulet_of_fury',
+  'none',
   'amulet_of_power',
   'amulet_of_strength',
+  'amulet_of_glory',
+  'amulet_of_fury',
   'amulet_of_torture',
-  'none',
 ];
 
 const CAPE_OPTIONS: readonly SkillcapeId[] = [
+  'none',
+  'obsidian_cape',
   'woodcutting_cape',
-  'fishing_cape',
   'cooking_cape',
   'firemaking_cape',
+  'fishing_cape',
   'mining_cape',
   'fire_cape',
-  'obsidian_cape',
-  'none',
+  'max_cape',
 ];
 
 const TOOL_OPTIONS: readonly ToolId[] = [
+  'bronze_axe',
+  'iron_axe',
+  'steel_axe',
+  'mithril_axe',
+  'adamant_axe',
   'rune_axe',
   'dragon_axe',
+  'bronze_pickaxe',
+  'iron_pickaxe',
+  'steel_pickaxe',
+  'mithril_pickaxe',
+  'adamant_pickaxe',
   'rune_pickaxe',
   'dragon_pickaxe',
   'terran_cutter',
-  'harpoon',
+  'small_net',
+  'fly_fishing_rod',
   'lobster_pot',
+  'harpoon',
   'tinderbox',
 ];
 
 /**
- * Classic classic early-2000s medieval MMORPG stone & parchment Character & Equipment Creator Modal.
- * Shown at startup (and re-openable anytime from the HUD) with instant live 3D avatar preview updates.
+ * Classic early-2000s medieval MMORPG Character & Equipment Creator Modal.
+ * New accounts start unarmored with basic gathering tools; unlocked gear is bought from Gideon.
  */
 export class CharacterCreatorModal {
   private readonly container: HTMLElement;
@@ -87,6 +118,8 @@ export class CharacterCreatorModal {
   private readonly onPlayUiSound?: (type: 'click' | 'equip') => void;
 
   private loadout: CharacterLoadout;
+  private ownedEquipment: OwnedEquipment;
+  private skills?: Record<SkillId, SkillProgress>;
   private isReturningPlayer: boolean;
   private overlayEl: HTMLDivElement | null = null;
   private previewBadgeEl: HTMLElement | null = null;
@@ -96,6 +129,8 @@ export class CharacterCreatorModal {
   public constructor(options: CharacterCreatorOptions) {
     this.container = options.container;
     this.loadout = { ...options.initialLoadout };
+    this.ownedEquipment = options.ownedEquipment ?? createStarterOwnedEquipment();
+    this.skills = options.skills;
     this.isReturningPlayer = Boolean(options.isReturningPlayer);
     this.onLoadoutChange = options.onLoadoutChange;
     this.onConfirm = options.onConfirm;
@@ -103,17 +138,36 @@ export class CharacterCreatorModal {
     this.mount();
   }
 
-  public open(loadout?: CharacterLoadout): void {
+  public open(
+    loadout?: CharacterLoadout,
+    ownedEquipment?: OwnedEquipment,
+    skills?: Record<SkillId, SkillProgress>,
+  ): void {
     if (loadout) {
       this.loadout = { ...loadout };
-      this.syncControls();
     }
+    if (ownedEquipment) {
+      this.ownedEquipment = ownedEquipment;
+    }
+    if (skills) {
+      this.skills = skills;
+    }
+    this.syncControls();
     this.openState = true;
     if (this.overlayEl) {
       this.overlayEl.hidden = false;
       this.overlayEl.classList.add('osrs-modal-open');
     }
     this.updatePreview();
+  }
+
+  public setOwnershipContext(
+    ownedEquipment: OwnedEquipment,
+    skills?: Record<SkillId, SkillProgress>,
+  ): void {
+    this.ownedEquipment = ownedEquipment;
+    this.skills = skills;
+    this.syncControls();
   }
 
   public close(): void {
@@ -334,6 +388,7 @@ export class CharacterCreatorModal {
         btn.textContent = getLabel(option);
       }
       btn.addEventListener('click', () => {
+        if (btn.disabled) return;
         this.loadout = {
           ...this.loadout,
           [field]: option,
@@ -357,6 +412,13 @@ export class CharacterCreatorModal {
       usernameInput.value = this.loadout.username;
     }
 
+    const slotByField: Partial<Record<string, ShopSlot>> = {
+      armorTrim: 'armor',
+      amulet: 'amulet',
+      cape: 'cape',
+      heldTool: 'tool',
+    };
+
     const chips = this.overlayEl.querySelectorAll<HTMLButtonElement>('.osrs-chip');
     chips.forEach((chip) => {
       const field = chip.dataset.field as
@@ -375,6 +437,36 @@ export class CharacterCreatorModal {
           : field === 'hairColor'
             ? (this.loadout.hairColor ?? '#5c3317')
             : this.loadout[field];
+
+      const shopSlot = slotByField[field];
+      let locked = false;
+      let lockReason = '';
+      if (shopSlot) {
+        const owned = isEquipmentOwned(
+          this.ownedEquipment,
+          shopSlot,
+          value as ArmorTrim | AmuletId | SkillcapeId | ToolId,
+        );
+        if (!owned) {
+          locked = true;
+          lockReason = 'Compre com Gideon na loja de Oakbridge';
+        } else if (this.skills) {
+          const req = meetsEquipmentRequirements(
+            shopSlot,
+            value as ArmorTrim | AmuletId | SkillcapeId | ToolId,
+            this.skills,
+          );
+          if (!req.ok) {
+            locked = true;
+            lockReason = req.reason ?? 'Requisito não atendido';
+          }
+        }
+      }
+
+      chip.disabled = locked;
+      chip.classList.toggle('is-locked', locked);
+      chip.title = locked ? `🔒 ${lockReason}` : '';
+
       const isSelected = currentVal === value;
       chip.classList.toggle('is-selected', isSelected);
       chip.setAttribute('aria-pressed', String(isSelected));
