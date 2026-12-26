@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CharacterLoadout, ToolId } from '../types/contracts';
+import type { CharacterBodyType, CharacterLoadout, ToolId } from '../types/contracts';
 import {
   DEFAULT_CHARACTER_LOADOUT,
   resolveToolForAction,
@@ -10,6 +10,7 @@ import {
   createForearmArmorMesh,
   createHelmMesh,
   createKiteshieldMesh,
+  createPlateskirtMesh,
   createShinArmorMesh,
   createSkillcapeMesh,
   createThighArmorMesh,
@@ -60,6 +61,7 @@ export class OSRSCharacterAvatar {
   private readonly rightShinPivot: THREE.Group;
 
   private readonly torsoMeshSlot: THREE.Group;
+  private readonly plateskirtMeshSlot: THREE.Group;
   private readonly headMeshSlot: THREE.Group;
   private readonly leftUpperArmMeshSlot: THREE.Group;
   private readonly rightUpperArmMeshSlot: THREE.Group;
@@ -90,6 +92,12 @@ export class OSRSCharacterAvatar {
     this.hipsPivot.name = 'hips_pivot';
     this.hipsPivot.position.set(0, 0.74, 0);
     this.group.add(this.hipsPivot);
+
+    // Optional Plateskirt slot (populated for female characters)
+    this.plateskirtMeshSlot = new THREE.Group();
+    this.plateskirtMeshSlot.name = 'plateskirt_slot';
+    this.plateskirtMeshSlot.position.set(0, -0.01, 0);
+    this.hipsPivot.add(this.plateskirtMeshSlot);
 
     // Legs (articulated hip + knee joints)
     this.leftLegPivot = new THREE.Group();
@@ -235,11 +243,15 @@ export class OSRSCharacterAvatar {
   private rebuildVisuals(): void {
     const skinColor =
       this.loadout.skinColor ?? DEFAULT_CHARACTER_LOADOUT.skinColor ?? '#e5b887';
+    const bodyType: CharacterBodyType = this.loadout.bodyType ?? 'male';
+    const hairColor = this.loadout.hairColor ?? '#5c3317';
+    const isFemale = bodyType === 'female';
     const { armorTrim, amulet, cape, heldTool } = this.loadout;
 
     // Clear previous meshes cleanly
     clearGroup(this.headMeshSlot);
     clearGroup(this.torsoMeshSlot);
+    clearGroup(this.plateskirtMeshSlot);
     clearGroup(this.leftUpperArmMeshSlot);
     clearGroup(this.rightUpperArmMeshSlot);
     clearGroup(this.leftForearmMeshSlot);
@@ -252,7 +264,25 @@ export class OSRSCharacterAvatar {
     clearGroup(this.neckAnchor);
     clearGroup(this.capePivot);
 
-    // Inner head block (neck & jaw visible slightly beneath full helm)
+    // Adapt shoulder/hip pivot widths and limb proportions
+    this.leftArmPivot.position.x = isFemale ? -0.245 : -0.29;
+    this.rightArmPivot.position.x = isFemale ? 0.245 : 0.29;
+    this.leftLegPivot.position.x = isFemale ? -0.11 : -0.125;
+    this.rightLegPivot.position.x = isFemale ? 0.11 : 0.125;
+
+    const limbScaleX = isFemale ? 0.88 : 1;
+    const limbScaleY = isFemale ? 0.98 : 1;
+    const limbScaleZ = isFemale ? 0.88 : 1;
+    this.leftUpperArmMeshSlot.scale.set(limbScaleX, limbScaleY, limbScaleZ);
+    this.rightUpperArmMeshSlot.scale.set(limbScaleX, limbScaleY, limbScaleZ);
+    this.leftForearmMeshSlot.scale.set(limbScaleX, limbScaleY, limbScaleZ);
+    this.rightForearmMeshSlot.scale.set(limbScaleX, limbScaleY, limbScaleZ);
+    this.leftThighMeshSlot.scale.set(limbScaleX, limbScaleY, limbScaleZ);
+    this.rightThighMeshSlot.scale.set(limbScaleX, limbScaleY, limbScaleZ);
+    this.leftShinMeshSlot.scale.set(limbScaleX, limbScaleY, limbScaleZ);
+    this.rightShinMeshSlot.scale.set(limbScaleX, limbScaleY, limbScaleZ);
+
+    // Inner head block (neck & jaw visible beneath helm/circlet)
     const skinMat = new THREE.MeshStandardMaterial({
       color: skinColor,
       flatShading: true,
@@ -271,8 +301,11 @@ export class OSRSCharacterAvatar {
     this.headMeshSlot.add(innerHead);
 
     // Armor pieces
-    this.headMeshSlot.add(createHelmMesh(armorTrim));
-    this.torsoMeshSlot.add(createTorsoArmorMesh(armorTrim));
+    this.headMeshSlot.add(createHelmMesh(armorTrim, bodyType, hairColor));
+    this.torsoMeshSlot.add(createTorsoArmorMesh(armorTrim, bodyType));
+    if (isFemale) {
+      this.plateskirtMeshSlot.add(createPlateskirtMesh(armorTrim));
+    }
     this.leftUpperArmMeshSlot.add(createUpperArmArmorMesh(armorTrim));
     this.rightUpperArmMeshSlot.add(createUpperArmArmorMesh(armorTrim));
     this.leftForearmMeshSlot.add(createForearmArmorMesh(armorTrim, skinColor));
@@ -608,6 +641,12 @@ export class OSRSCharacterAvatar {
       damp(this.rightShinPivot.rotation.x, rightShinRx),
       0,
       0,
+    );
+    const skirtTargetRx =
+      actionType === 'sitting' ? -0.24 : actionType === 'firemaking' ? -0.14 : 0;
+    this.plateskirtMeshSlot.rotation.x = damp(
+      this.plateskirtMeshSlot.rotation.x,
+      skirtTargetRx,
     );
     this.capePivot.rotation.set(damp(this.capePivot.rotation.x, capeRx), 0, 0);
     this.toolAnchor.rotation.set(

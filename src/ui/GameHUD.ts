@@ -23,6 +23,7 @@ import {
   formatOSRSStackCount,
   getAmuletLabel,
   getArmorTrimLabel,
+  getBodyTypeLabel,
   getResourceDisplayName,
   getSkillDisplayName,
   getSkillIconSvg,
@@ -1111,6 +1112,10 @@ export class GameHUD {
         <div class="osrs-equip-row">
           <span class="osrs-equip-slot-label">Adventurer</span>
           <strong class="osrs-equip-val">${this.escapeHtml(loadout.username)}</strong>
+        </div>
+        <div class="osrs-equip-row">
+          <span class="osrs-equip-slot-label">Personagem</span>
+          <strong class="osrs-equip-val">${this.escapeHtml(getBodyTypeLabel(loadout.bodyType))}</strong>
         </div>
         <div class="osrs-equip-row">
           <span class="osrs-equip-slot-label">Armor Set</span>

@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { AmuletId, ArmorTrim, SkillcapeId } from '../types/contracts';
+import type {
+  AmuletId,
+  ArmorTrim,
+  CharacterBodyType,
+  SkillcapeId,
+} from '../types/contracts';
 import { AMULETS, ARMOR_SETS, SKILLCAPES, type ArmorSetSpec } from './catalog';
 
 export interface SkillcapeBuildResult {
@@ -190,7 +195,11 @@ function createGodEmblemMesh(spec: ArmorSetSpec, scale = 1): THREE.Group | null 
   return group;
 }
 
-export function createHelmMesh(armorTrim: ArmorTrim): THREE.Group {
+export function createHelmMesh(
+  armorTrim: ArmorTrim,
+  bodyType: CharacterBodyType = 'male',
+  hairColor = '#5c3317',
+): THREE.Group {
   const spec = ARMOR_SETS[armorTrim];
   const group = new THREE.Group();
   group.name = `helm_${armorTrim}`;
@@ -207,6 +216,162 @@ export function createHelmMesh(armorTrim: ArmorTrim): THREE.Group {
     ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
     : darkMat;
   const plumeMat = flatMat(spec.plumeColor, { metalness: 0.15, roughness: 0.65 });
+
+  if (bodyType === 'female') {
+    const hairMat = flatMat(hairColor, { roughness: 0.78, metalness: 0.05 });
+    const hairGroup = new THREE.Group();
+    hairGroup.name = 'hair_female';
+
+    // Rounded hair crown
+    const hairCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.145, 0.165, 0.16, 8),
+      hairMat,
+    );
+    hairCap.position.set(0, 0.095, -0.015);
+    hairCap.castShadow = true;
+    hairGroup.add(hairCap);
+
+    // Side bangs framing the face
+    for (const side of [-1, 1]) {
+      const bang = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.24, 0.13), hairMat);
+      bang.position.set(side * 0.125, -0.02, 0.055);
+      bang.rotation.z = side * 0.08;
+      bang.castShadow = true;
+      hairGroup.add(bang);
+    }
+
+    // Back hair + segmented flowing ponytail
+    const backHair = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.12), hairMat);
+    backHair.position.set(0, 0.0, -0.13);
+    backHair.castShadow = true;
+    hairGroup.add(backHair);
+
+    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.016, 5, 8), trimMat);
+    tie.position.set(0, 0.04, -0.175);
+    tie.rotation.x = Math.PI / 2;
+    hairGroup.add(tie);
+
+    const ponyUpper = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.052, 0.072, 0.19, 6),
+      hairMat,
+    );
+    ponyUpper.position.set(0, -0.06, -0.2);
+    ponyUpper.rotation.x = 0.28;
+    ponyUpper.castShadow = true;
+    hairGroup.add(ponyUpper);
+
+    const ponyLower = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.21, 6), hairMat);
+    ponyLower.position.set(0, -0.22, -0.235);
+    ponyLower.rotation.x = Math.PI + 0.16;
+    ponyLower.castShadow = true;
+    hairGroup.add(ponyLower);
+
+    group.add(hairGroup);
+
+    // Expressive eyes on open face
+    const eyeMat = flatMat('#111827', { roughness: 0.35, metalness: 0.05 });
+    const glintMat = flatMat('#ffffff', {
+      roughness: 0.1,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.4,
+    });
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.034, 0.018), eyeMat);
+      eye.position.set(side * 0.055, 0.045, 0.125);
+      group.add(eye);
+
+      const glint = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.02), glintMat);
+      glint.position.set(side * 0.055 + 0.008, 0.054, 0.127);
+      group.add(glint);
+    }
+
+    if (armorTrim === 'terran_marine') {
+      const visorMat = flatMat('#38bdf8', {
+        metalness: 0.35,
+        roughness: 0.12,
+        emissive: '#0ea5e9',
+        emissiveIntensity: 0.9,
+      });
+      const cowl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.168, 0.18, 0.14, 8),
+        armorMat,
+      );
+      cowl.position.set(0, 0.115, -0.02);
+      cowl.castShadow = true;
+      group.add(cowl);
+
+      const earL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.12), darkMat);
+      earL.position.set(-0.165, 0.04, 0.01);
+      group.add(earL);
+
+      const earR = earL.clone();
+      earR.position.x = 0.165;
+      group.add(earR);
+
+      const visorStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.055, 0.06),
+        visorMat,
+      );
+      visorStrip.position.set(0, 0.072, 0.135);
+      group.add(visorStrip);
+
+      const lamp = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.028, 0.028, 0.045, 6),
+        flatMat('#fef08a', { emissive: '#facc15', emissiveIntensity: 1.0 }),
+      );
+      lamp.rotation.x = Math.PI / 2;
+      lamp.position.set(0.12, 0.165, 0.125);
+      group.add(lamp);
+
+      const antenna = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.008, 0.011, 0.2, 5),
+        darkMat,
+      );
+      antenna.position.set(-0.185, 0.22, -0.03);
+      antenna.rotation.z = 0.12;
+      group.add(antenna);
+
+      return group;
+    }
+
+    // Ornate Valkyrie open-face armored circlet / tiara
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.162, 0.162, 0.045, 8),
+      trimMat,
+    );
+    band.position.set(0, 0.115, 0);
+    group.add(band);
+
+    const diadem = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 4), armorMat);
+    diadem.position.set(0, 0.17, 0.155);
+    diadem.rotation.x = 0.22;
+    group.add(diadem);
+
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), plumeMat);
+    gem.position.set(0, 0.145, 0.178);
+    group.add(gem);
+
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.095, 0.13), armorMat);
+      wing.position.set(side * 0.165, 0.14, -0.01);
+      wing.rotation.z = side * -0.22;
+      wing.rotation.x = -0.18;
+      group.add(wing);
+    }
+
+    if (spec.hasHorns) {
+      const hornMat = flatMat('#fef3c7', { metalness: 0.2, roughness: 0.45 });
+      for (const side of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.2, 5), hornMat);
+        horn.position.set(side * 0.175, 0.21, 0.01);
+        horn.rotation.z = side * -0.68;
+        horn.rotation.x = 0.12;
+        group.add(horn);
+      }
+    }
+
+    return group;
+  }
 
   if (armorTrim === 'terran_marine') {
     const visorMat = flatMat('#38bdf8', {
@@ -348,10 +513,14 @@ export function createHelmMesh(armorTrim: ArmorTrim): THREE.Group {
   return group;
 }
 
-export function createTorsoArmorMesh(armorTrim: ArmorTrim): THREE.Group {
+export function createTorsoArmorMesh(
+  armorTrim: ArmorTrim,
+  bodyType: CharacterBodyType = 'male',
+): THREE.Group {
   const spec = ARMOR_SETS[armorTrim];
   const group = new THREE.Group();
   group.name = `platebody_${armorTrim}`;
+  const isFemale = bodyType === 'female';
 
   const armorMat = flatMat(spec.primaryColor, {
     metalness: spec.metalness,
@@ -365,91 +534,110 @@ export function createTorsoArmorMesh(armorTrim: ArmorTrim): THREE.Group {
     ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
     : darkMat;
 
-  // Tapered OSRS platebody chest
+  // Tapered OSRS platebody chest (hourglass cuirass for female)
   const chest = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.24, 0.19, 0.56, 6),
+    isFemale
+      ? new THREE.CylinderGeometry(0.205, 0.142, 0.54, 6)
+      : new THREE.CylinderGeometry(0.24, 0.19, 0.56, 6),
     armorMat,
   );
-  chest.scale.set(1.12, 1, 0.72);
+  chest.scale.set(isFemale ? 1.06 : 1.12, 1, 0.72);
   chest.castShadow = true;
   group.add(chest);
 
   // Sculpted pectoral breastplate ridge
-  const breastplate = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.14), armorMat);
-  breastplate.position.set(0, 0.1, 0.1);
+  const breastplate = new THREE.Mesh(
+    isFemale
+      ? new THREE.BoxGeometry(0.32, 0.21, 0.14)
+      : new THREE.BoxGeometry(0.38, 0.24, 0.14),
+    armorMat,
+  );
+  breastplate.position.set(0, 0.1, isFemale ? 0.095 : 0.1);
   breastplate.castShadow = true;
   group.add(breastplate);
 
-  // Waist belt
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.28), darkMat);
+  // Waist belt (cinched for female)
+  const belt = new THREE.Mesh(
+    isFemale
+      ? new THREE.BoxGeometry(0.33, 0.065, 0.24)
+      : new THREE.BoxGeometry(0.42, 0.07, 0.28),
+    darkMat,
+  );
   belt.position.set(0, -0.24, 0);
   group.add(belt);
 
   const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.075, 0.04), trimMat);
-  buckle.position.set(0, -0.24, 0.145);
+  buckle.position.set(0, -0.24, isFemale ? 0.125 : 0.145);
   group.add(buckle);
+
+  const pauldronX = isFemale ? 0.245 : 0.29;
+  const pauldronRadius = isFemale ? 0.108 : 0.125;
 
   // Shoulder pauldrons
   const leftPauldron = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.125, 0),
+    new THREE.DodecahedronGeometry(pauldronRadius, 0),
     armorMat,
   );
-  leftPauldron.position.set(-0.29, 0.2, 0);
+  leftPauldron.position.set(-pauldronX, 0.2, 0);
   leftPauldron.scale.set(1.05, 0.88, 1.05);
   leftPauldron.castShadow = true;
   group.add(leftPauldron);
 
   const rightPauldron = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.125, 0),
+    new THREE.DodecahedronGeometry(pauldronRadius, 0),
     armorMat,
   );
-  rightPauldron.position.set(0.29, 0.2, 0);
+  rightPauldron.position.set(pauldronX, 0.2, 0);
   rightPauldron.scale.set(1.05, 0.88, 1.05);
   rightPauldron.castShadow = true;
   group.add(rightPauldron);
 
   // Trim borders on chest & pauldrons for trimmed/god/dragon sets
   if (spec.trimColor) {
-    const leftTrim = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.48, 0.03), trimMat);
-    leftTrim.position.set(-0.18, 0.01, 0.165);
+    const trimX = isFemale ? 0.145 : 0.18;
+    const trimW = isFemale ? 0.31 : 0.38;
+    const trimZ = isFemale ? 0.158 : 0.165;
+
+    const leftTrim = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.46, 0.03), trimMat);
+    leftTrim.position.set(-trimX, 0.01, trimZ);
     group.add(leftTrim);
 
-    const rightTrim = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.48, 0.03), trimMat);
-    rightTrim.position.set(0.18, 0.01, 0.165);
+    const rightTrim = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.46, 0.03), trimMat);
+    rightTrim.position.set(trimX, 0.01, trimZ);
     group.add(rightTrim);
 
     const collarTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(0.38, 0.034, 0.035),
+      new THREE.BoxGeometry(trimW, 0.034, 0.035),
       trimMat,
     );
-    collarTrim.position.set(0, 0.23, 0.165);
+    collarTrim.position.set(0, 0.23, trimZ);
     group.add(collarTrim);
 
-    const hemTrim = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.034, 0.035), trimMat);
-    hemTrim.position.set(0, -0.19, 0.165);
+    const hemTrim = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.034, 0.035), trimMat);
+    hemTrim.position.set(0, -0.19, trimZ);
     group.add(hemTrim);
 
     const leftPauldronTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.115, 0.018, 4, 6),
+      new THREE.TorusGeometry(isFemale ? 0.1 : 0.115, 0.018, 4, 6),
       trimMat,
     );
-    leftPauldronTrim.position.set(-0.29, 0.17, 0);
+    leftPauldronTrim.position.set(-pauldronX, 0.17, 0);
     leftPauldronTrim.rotation.x = Math.PI / 2;
     group.add(leftPauldronTrim);
 
     const rightPauldronTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.115, 0.018, 4, 6),
+      new THREE.TorusGeometry(isFemale ? 0.1 : 0.115, 0.018, 4, 6),
       trimMat,
     );
-    rightPauldronTrim.position.set(0.29, 0.17, 0);
+    rightPauldronTrim.position.set(pauldronX, 0.17, 0);
     rightPauldronTrim.rotation.x = Math.PI / 2;
     group.add(rightPauldronTrim);
   }
 
   // Raised God / Dragon / Terran emblem on chest
-  const chestEmblem = createGodEmblemMesh(spec, 1.05);
+  const chestEmblem = createGodEmblemMesh(spec, isFemale ? 0.94 : 1.05);
   if (chestEmblem) {
-    chestEmblem.position.set(0, 0.07, 0.182);
+    chestEmblem.position.set(0, 0.07, isFemale ? 0.175 : 0.182);
     group.add(chestEmblem);
   }
 
@@ -460,42 +648,123 @@ export function createTorsoArmorMesh(armorTrim: ArmorTrim): THREE.Group {
       emissive: '#0ea5e9',
       emissiveIntensity: 1.0,
     });
+    const heavyX = isFemale ? 0.26 : 0.31;
+    const heavyRad = isFemale ? 0.145 : 0.175;
     // Iconic oversized curved CMC-300 shoulder pauldrons
     for (const side of [-1, 1]) {
       const heavyPauldron = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.175, 0),
+        new THREE.DodecahedronGeometry(heavyRad, 0),
         armorMat,
       );
-      heavyPauldron.position.set(side * 0.31, 0.22, 0.01);
-      heavyPauldron.scale.set(1.18, 1.02, 1.18);
+      heavyPauldron.position.set(side * heavyX, 0.21, 0.01);
+      heavyPauldron.scale.set(1.14, 1.0, 1.14);
       heavyPauldron.castShadow = true;
       group.add(heavyPauldron);
 
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.24), trimMat);
-      stripe.position.set(side * 0.32, 0.3, 0.01);
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(isFemale ? 0.12 : 0.14, 0.04, 0.22),
+        trimMat,
+      );
+      stripe.position.set(side * (heavyX + 0.01), 0.285, 0.01);
       group.add(stripe);
     }
     // Twin rear thruster-pack cylinders with cyan vents
-    const packBase = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.36, 0.16), darkMat);
-    packBase.position.set(0, 0.08, -0.2);
+    const packBase = new THREE.Mesh(
+      new THREE.BoxGeometry(isFemale ? 0.29 : 0.34, 0.34, 0.15),
+      darkMat,
+    );
+    packBase.position.set(0, 0.08, -0.19);
     packBase.castShadow = true;
     group.add(packBase);
     for (const side of [-1, 1]) {
       const cyl = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.068, 0.078, 0.38, 7),
+        new THREE.CylinderGeometry(
+          isFemale ? 0.058 : 0.068,
+          isFemale ? 0.068 : 0.078,
+          0.36,
+          7,
+        ),
         armorMat,
       );
-      cyl.position.set(side * 0.12, 0.1, -0.24);
+      cyl.position.set(side * (isFemale ? 0.1 : 0.12), 0.1, -0.23);
       cyl.castShadow = true;
       group.add(cyl);
 
       const vent = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.045, 0.05, 0.04, 6),
+        new THREE.CylinderGeometry(0.042, 0.048, 0.04, 6),
         cyanGlow,
       );
-      vent.position.set(side * 0.12, -0.09, -0.24);
+      vent.position.set(side * (isFemale ? 0.1 : 0.12), -0.08, -0.23);
       group.add(vent);
     }
+  }
+
+  return group;
+}
+
+/**
+ * Iconic flared octagonal OSRS Plateskirt worn by female characters.
+ */
+export function createPlateskirtMesh(armorTrim: ArmorTrim): THREE.Group {
+  const spec = ARMOR_SETS[armorTrim];
+  const group = new THREE.Group();
+  group.name = `plateskirt_${armorTrim}`;
+
+  const armorMat = flatMat(spec.primaryColor, {
+    metalness: spec.metalness,
+    roughness: spec.roughness,
+  });
+  const darkMat = flatMat(spec.secondaryColor, {
+    metalness: spec.metalness,
+    roughness: spec.roughness + 0.08,
+  });
+  const trimMat = spec.trimColor
+    ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
+    : darkMat;
+
+  const skirt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.285, 0.42, 8),
+    armorMat,
+  );
+  skirt.scale.set(1.08, 1, 0.88);
+  skirt.position.y = -0.19;
+  skirt.castShadow = true;
+  skirt.receiveShadow = true;
+  group.add(skirt);
+
+  const waistBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.188, 0.195, 0.06, 8),
+    darkMat,
+  );
+  waistBand.scale.set(1.08, 1, 0.88);
+  waistBand.position.y = 0.0;
+  group.add(waistBand);
+
+  const hemTrim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.275, 0.292, 0.055, 8),
+    trimMat,
+  );
+  hemTrim.scale.set(1.08, 1, 0.88);
+  hemTrim.position.y = -0.37;
+  group.add(hemTrim);
+
+  const pleatMat =
+    armorTrim === 'terran_marine'
+      ? flatMat('#38bdf8', {
+          metalness: 0.35,
+          roughness: 0.2,
+          emissive: '#0ea5e9',
+          emissiveIntensity: 0.75,
+        })
+      : darkMat;
+
+  for (let i = 0; i < 4; i++) {
+    const angle = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const pleat = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.39, 0.04), pleatMat);
+    pleat.position.set(Math.sin(angle) * 0.24, -0.19, Math.cos(angle) * 0.2);
+    pleat.rotation.y = angle;
+    pleat.rotation.x = -0.21;
+    group.add(pleat);
   }
 
   return group;

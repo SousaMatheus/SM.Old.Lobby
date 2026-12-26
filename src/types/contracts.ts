@@ -42,6 +42,8 @@ export type ToolId =
 export type ResourceItemId =
   'yew_logs' | 'runite_ore' | 'raw_lobster' | 'raw_swordfish' | 'lobster' | 'swordfish';
 
+export type CharacterBodyType = 'male' | 'female';
+
 export interface CharacterLoadout {
   username: string;
   armorTrim: ArmorTrim;
@@ -49,6 +51,8 @@ export interface CharacterLoadout {
   cape: SkillcapeId;
   heldTool: ToolId;
   skinColor?: string;
+  bodyType?: CharacterBodyType;
+  hairColor?: string;
 }
 
 export interface SkillProgress {

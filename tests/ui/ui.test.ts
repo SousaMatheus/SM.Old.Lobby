@@ -173,6 +173,47 @@ describe('CharacterCreatorModal', () => {
 
     modal.destroy();
   });
+
+  it('supports switching between Masculino and Feminino with custom hair color', () => {
+    const onConfirm = vi.fn();
+    const modal = new CharacterCreatorModal({
+      container: document.body,
+      initialLoadout: {
+        username: 'Freya',
+        armorTrim: 'terran_marine',
+        amulet: 'amulet_of_fury',
+        cape: 'mining_cape',
+        heldTool: 'terran_cutter',
+      },
+      onLoadoutChange: vi.fn(),
+      onConfirm,
+    });
+    modal.open();
+
+    document
+      .querySelector<HTMLButtonElement>('[data-field="bodyType"][data-value="female"]')
+      ?.click();
+    document
+      .querySelector<HTMLButtonElement>(
+        '[data-field="hairColor"][data-value="#eab308"]',
+      )
+      ?.click();
+
+    expect(modal.getLoadout().bodyType).toBe('female');
+    expect(modal.getLoadout().hairColor).toBe('#eab308');
+    expect(document.body.textContent).toContain('Feminino');
+
+    document.querySelector<HTMLButtonElement>('[data-action="confirm"]')?.click();
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        username: 'Freya',
+        bodyType: 'female',
+        hairColor: '#eab308',
+      }),
+    );
+
+    modal.destroy();
+  });
 });
 
 describe('GameHUD Inventory Tooltip, Firemaking & Cooking Flows', () => {

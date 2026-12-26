@@ -1,14 +1,17 @@
 import type {
   AmuletId,
   ArmorTrim,
+  CharacterBodyType,
   CharacterLoadout,
   SkillcapeId,
   ToolId,
 } from '../types/contracts';
 import {
+  HAIR_COLOR_OPTIONS,
   getAmuletLabel,
   getArmorPalette,
   getArmorTrimLabel,
+  getBodyTypeLabel,
   getSkillIconSvg,
   getSkillcapeLabel,
   getToolLabel,
@@ -22,6 +25,14 @@ export interface CharacterCreatorOptions {
   onConfirm: (loadout: CharacterLoadout) => void;
   onPlayUiSound?: (type: 'click' | 'equip') => void;
 }
+
+const BODY_TYPE_OPTIONS: readonly CharacterBodyType[] = ['male', 'female'];
+
+const HAIR_HEX_OPTIONS: readonly string[] = HAIR_COLOR_OPTIONS.map((item) => item.hex);
+
+const HAIR_LABEL_BY_HEX: Record<string, string> = Object.fromEntries(
+  HAIR_COLOR_OPTIONS.map((item) => [item.hex, item.label]),
+);
 
 const ARMOR_OPTIONS: readonly ArmorTrim[] = [
   'rune',
@@ -174,6 +185,16 @@ export class CharacterCreatorModal {
             </label>
 
             <div class="osrs-field">
+              <span class="osrs-field-label" style="color:#ff981f;">Personagem</span>
+              <div class="osrs-chip-grid" data-group="bodyType"></div>
+            </div>
+
+            <div class="osrs-field">
+              <span class="osrs-field-label" style="color:#ff981f;">Cor do Cabelo</span>
+              <div class="osrs-chip-grid" data-group="hairColor"></div>
+            </div>
+
+            <div class="osrs-field">
               <span class="osrs-field-label" style="color:#ff981f;">Armor Set</span>
               <div class="osrs-chip-grid" data-group="armorTrim"></div>
             </div>
@@ -215,6 +236,19 @@ export class CharacterCreatorModal {
     this.previewBadgeEl = overlay.querySelector('[data-role="preview-badge"]');
     this.previewSummaryEl = overlay.querySelector('[data-role="preview-summary"]');
 
+    this.buildOptionChips<CharacterBodyType>(
+      overlay.querySelector('[data-group="bodyType"]'),
+      'bodyType',
+      BODY_TYPE_OPTIONS,
+      (value) => (value === 'female' ? '♀ Feminino' : '♂ Masculino'),
+    );
+    this.buildOptionChips<string>(
+      overlay.querySelector('[data-group="hairColor"]'),
+      'hairColor',
+      HAIR_HEX_OPTIONS,
+      (hex) => HAIR_LABEL_BY_HEX[hex] ?? hex,
+      (hex) => hex,
+    );
     this.buildOptionChips<ArmorTrim>(
       overlay.querySelector('[data-group="armorTrim"]'),
       'armorTrim',
@@ -276,9 +310,10 @@ export class CharacterCreatorModal {
 
   private buildOptionChips<T extends string>(
     groupEl: HTMLElement | null,
-    field: 'armorTrim' | 'amulet' | 'cape' | 'heldTool',
+    field: 'bodyType' | 'hairColor' | 'armorTrim' | 'amulet' | 'cape' | 'heldTool',
     options: readonly T[],
     getLabel: (value: T) => string,
+    getSwatchColor?: (value: T) => string,
   ): void {
     if (!groupEl) return;
     groupEl.innerHTML = '';
@@ -288,7 +323,16 @@ export class CharacterCreatorModal {
       btn.className = 'osrs-chip';
       btn.dataset.field = field;
       btn.dataset.value = option;
-      btn.textContent = getLabel(option);
+      if (getSwatchColor) {
+        const swatch = document.createElement('span');
+        swatch.className = 'osrs-hair-swatch';
+        swatch.style.background = getSwatchColor(option);
+        swatch.setAttribute('aria-hidden', 'true');
+        btn.appendChild(swatch);
+        btn.appendChild(document.createTextNode(getLabel(option)));
+      } else {
+        btn.textContent = getLabel(option);
+      }
       btn.addEventListener('click', () => {
         this.loadout = {
           ...this.loadout,
@@ -316,10 +360,22 @@ export class CharacterCreatorModal {
     const chips = this.overlayEl.querySelectorAll<HTMLButtonElement>('.osrs-chip');
     chips.forEach((chip) => {
       const field = chip.dataset.field as
-        'armorTrim' | 'amulet' | 'cape' | 'heldTool' | undefined;
+        | 'bodyType'
+        | 'hairColor'
+        | 'armorTrim'
+        | 'amulet'
+        | 'cape'
+        | 'heldTool'
+        | undefined;
       const value = chip.dataset.value;
       if (!field || value === undefined) return;
-      const isSelected = this.loadout[field] === value;
+      const currentVal =
+        field === 'bodyType'
+          ? (this.loadout.bodyType ?? 'male')
+          : field === 'hairColor'
+            ? (this.loadout.hairColor ?? '#5c3317')
+            : this.loadout[field];
+      const isSelected = currentVal === value;
       chip.classList.toggle('is-selected', isSelected);
       chip.setAttribute('aria-pressed', String(isSelected));
     });
@@ -328,28 +384,53 @@ export class CharacterCreatorModal {
   private updatePreview(): void {
     const palette = getArmorPalette(this.loadout.armorTrim);
     const displayName = this.loadout.username.trim() || 'Adventurer';
+    const isFemale = (this.loadout.bodyType ?? 'male') === 'female';
+    const hairColor = this.loadout.hairColor ?? '#5c3317';
+    const skinColor = this.loadout.skinColor ?? '#d9b18c';
 
     if (this.previewBadgeEl) {
-      this.previewBadgeEl.innerHTML = `
-        <svg width="110" height="128" viewBox="0 0 110 128" aria-label="Character preview">
-          <rect x="26" y="34" width="58" height="72" rx="10" fill="${
-            this.loadout.cape === 'none' ? 'transparent' : '#5e2323'
-          }" opacity="0.55"/>
-          <circle cx="55" cy="24" r="14" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="3"/>
-          <rect x="34" y="42" width="42" height="44" rx="6" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="3"/>
-          <polygon points="55,44 62,53 55,61 48,53" fill="${
-            this.loadout.amulet === 'none' ? 'transparent' : '#ffcf40'
-          }" stroke="${this.loadout.amulet === 'none' ? 'none' : '#704900'}" stroke-width="1.4"/>
-          <rect x="37" y="88" width="15" height="30" rx="4" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2.5"/>
-          <rect x="58" y="88" width="15" height="30" rx="4" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2.5"/>
-        </svg>
-      `;
+      if (isFemale) {
+        this.previewBadgeEl.innerHTML = `
+          <svg width="110" height="128" viewBox="0 0 110 128" aria-label="Character preview">
+            <rect x="28" y="36" width="54" height="72" rx="10" fill="${
+              this.loadout.cape === 'none' ? 'transparent' : '#5e2323'
+            }" opacity="0.55"/>
+            <path d="M36 24 C36 6, 74 6, 74 24 L78 58 L32 58 Z" fill="${hairColor}"/>
+            <circle cx="55" cy="25" r="12" fill="${skinColor}" stroke="#7c5b3f" stroke-width="1.2"/>
+            <path d="M42 19 L55 11 L68 19 L65 23 L55 16 L45 23 Z" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2"/>
+            <path d="M38 42 L72 42 L67 74 L43 74 Z" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2.6"/>
+            <polygon points="55,44 61,52 55,59 49,52" fill="${
+              this.loadout.amulet === 'none' ? 'transparent' : '#ffcf40'
+            }" stroke="${this.loadout.amulet === 'none' ? 'none' : '#704900'}" stroke-width="1.3"/>
+            <path d="M42 74 L68 74 L77 100 L33 100 Z" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2.5"/>
+            <line x1="35" y1="95" x2="75" y2="95" stroke="${palette.accent}" stroke-width="3"/>
+            <rect x="42" y="100" width="11" height="20" rx="3" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2"/>
+            <rect x="57" y="100" width="11" height="20" rx="3" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2"/>
+          </svg>
+        `;
+      } else {
+        this.previewBadgeEl.innerHTML = `
+          <svg width="110" height="128" viewBox="0 0 110 128" aria-label="Character preview">
+            <rect x="26" y="34" width="58" height="72" rx="10" fill="${
+              this.loadout.cape === 'none' ? 'transparent' : '#5e2323'
+            }" opacity="0.55"/>
+            <circle cx="55" cy="24" r="14" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="3"/>
+            <rect x="34" y="42" width="42" height="44" rx="6" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="3"/>
+            <polygon points="55,44 62,53 55,61 48,53" fill="${
+              this.loadout.amulet === 'none' ? 'transparent' : '#ffcf40'
+            }" stroke="${this.loadout.amulet === 'none' ? 'none' : '#704900'}" stroke-width="1.4"/>
+            <rect x="37" y="88" width="15" height="30" rx="4" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2.5"/>
+            <rect x="58" y="88" width="15" height="30" rx="4" fill="${palette.primary}" stroke="${palette.accent}" stroke-width="2.5"/>
+          </svg>
+        `;
+      }
     }
 
     if (this.previewSummaryEl) {
       this.previewSummaryEl.innerHTML = `
         <div class="osrs-preview-name">${this.escapeHtml(displayName)} <span style="color:#00ff00;">(level-3)</span></div>
         <dl class="osrs-preview-dl">
+          <div><dt>Personagem</dt><dd>${this.escapeHtml(getBodyTypeLabel(this.loadout.bodyType))}</dd></div>
           <div><dt>Armor</dt><dd>${this.escapeHtml(getArmorTrimLabel(this.loadout.armorTrim))}</dd></div>
           <div><dt>Amulet</dt><dd>${this.escapeHtml(getAmuletLabel(this.loadout.amulet))}</dd></div>
           <div><dt>Cape</dt><dd>${this.escapeHtml(getSkillcapeLabel(this.loadout.cape))}</dd></div>
