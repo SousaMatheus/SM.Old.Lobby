@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   ALL_SKILLS,
   COMBAT_LEVEL,
@@ -12,6 +12,7 @@ import {
   formatOsrsStackCount,
   getItemHoverTooltipData,
   getItemQuantity,
+  getGatherSuccessChance,
   getSkillTickDurationMs,
   levelForXp,
   levelProgressRatio,
@@ -103,12 +104,23 @@ describe('OSRS XP Table & Level Curve', () => {
   });
 
   it('speeds up gather ticks smoothly from Level 1 to Level 99 without gating', () => {
-    expect(getSkillTickDurationMs('woodcutting', 1)).toBe(3600);
-    expect(getSkillTickDurationMs('woodcutting', 99)).toBe(2200);
+    expect(getSkillTickDurationMs('woodcutting', 1)).toBe(4800);
+    expect(getSkillTickDurationMs('woodcutting', 99)).toBe(2600);
+    expect(getSkillTickDurationMs('mining', 1)).toBe(5400);
     expect(getSkillTickDurationMs('mining', 50)).toBeLessThan(
       getSkillTickDurationMs('mining', 1),
     );
-    expect(getSkillTickDurationMs('fishing', 99)).toBe(2200);
+    expect(getSkillTickDurationMs('fishing', 99)).toBe(2600);
+  });
+
+  it('scales gather rarity chance from Level 1 to Level 99 with dragon tool bonus', () => {
+    expect(getGatherSuccessChance('runite_rock', 1)).toBeCloseTo(0.15, 5);
+    expect(getGatherSuccessChance('runite_rock', 99)).toBeCloseTo(0.52, 5);
+    expect(getGatherSuccessChance('yew_tree', 1)).toBeCloseTo(0.22, 5);
+    expect(getGatherSuccessChance('yew_tree', 1, 'dragon_axe')).toBeCloseTo(0.27, 5);
+    expect(getGatherSuccessChance('runite_rock', 50, 'dragon_pickaxe')).toBeGreaterThan(
+      getGatherSuccessChance('runite_rock', 50, 'rune_pickaxe'),
+    );
   });
 });
 
@@ -192,14 +204,16 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     const engine = new GameEngine({
       initialState: createInitialPlayerState({ heldTool: 'none' }, 0),
       nodes: TEST_NODES,
+      rng: () => 0,
     });
 
     const startEvents = engine.interactWithNode('yew-1', 1_000);
     expect(engine.getState().loadout.heldTool).toBe('rune_axe');
     expect(startEvents.some((e) => e.type === 'skill_sound_tick')).toBe(true);
 
-    // Step exact Lv 1 tick duration (3600ms)
-    const tick1 = engine.step(3600, 4_600);
+    // Step exact Lv 1 tick duration (4800ms)
+    const lv1Tick = getSkillTickDurationMs('woodcutting', 1);
+    const tick1 = engine.step(lv1Tick, 1_000 + lv1Tick);
     const state = engine.getState();
 
     expect(state.combatLevel).toBe(3);
@@ -207,57 +221,90 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     expect(state.skills.woodcutting.level).toBe(3); // 175 XP >= 174 (Lv 3)
     expect(state.inventory.yew_logs?.noted).toBe(true);
     expect(state.inventory.yew_logs?.quantity).toBe(1);
-    expect(state.inventory.yew_logs?.lastUnitAcquisitionMs).toBe(3600);
-    expect(state.inventory.yew_logs?.totalAcquisitionMs).toBe(3600);
+    expect(state.inventory.yew_logs?.lastUnitAcquisitionMs).toBe(lv1Tick);
+    expect(state.inventory.yew_logs?.totalAcquisitionMs).toBe(lv1Tick);
     expect(tick1.some((e) => e.type === 'item_acquired')).toBe(true);
     expect(tick1.some((e) => e.type === 'level_up' && e.newLevel === 3)).toBe(true);
 
     // Preserves dragon_axe if selected
-    engine.updateLoadout({ heldTool: 'dragon_axe' }, 5_000);
-    engine.interactWithNode('yew-1', 5_100);
+    engine.updateLoadout({ heldTool: 'dragon_axe' }, 6_000);
+    engine.interactWithNode('yew-1', 6_100);
     expect(engine.getState().loadout.heldTool).toBe('dragon_axe');
+  });
+
+  it('accumulates failed gather attempts into totalAcquisitionMs for rarer drops', () => {
+    const rolls = [0.99, 0.95, 0.05];
+    let i = 0;
+    const engine = new GameEngine({
+      initialState: createInitialPlayerState({ heldTool: 'rune_pickaxe' }, 0),
+      nodes: TEST_NODES,
+      rng: () => rolls[i++] ?? 0.05,
+    });
+
+    const lv1MiningTick = getSkillTickDurationMs('mining', 1);
+    engine.interactWithNode('runite-1', 0);
+
+    engine.step(lv1MiningTick, lv1MiningTick);
+    expect(getItemQuantity(engine.getState().inventory, 'runite_ore')).toBe(0);
+    expect(engine.getState().skills.mining.xp).toBe(0);
+
+    engine.step(lv1MiningTick, lv1MiningTick * 2);
+    expect(getItemQuantity(engine.getState().inventory, 'runite_ore')).toBe(0);
+
+    engine.step(lv1MiningTick, lv1MiningTick * 3);
+    expect(getItemQuantity(engine.getState().inventory, 'runite_ore')).toBe(1);
+    expect(engine.getState().inventory.runite_ore?.lastUnitAcquisitionMs).toBe(
+      lv1MiningTick * 3,
+    );
+    expect(engine.getState().inventory.runite_ore?.totalAcquisitionMs).toBe(
+      lv1MiningTick * 3,
+    );
   });
 
   it('Mining at runite_rock grants Noted runite_ore + 125 XP from Level 1', () => {
     const engine = new GameEngine({
       initialState: createInitialPlayerState({ heldTool: 'none' }, 0),
       nodes: TEST_NODES,
+      rng: () => 0,
     });
 
     engine.interactWithNode('runite-1', 1_000);
     expect(engine.getState().loadout.heldTool).toBe('rune_pickaxe');
 
-    engine.step(3600, 4_600);
+    const lv1Tick = getSkillTickDurationMs('mining', 1);
+    engine.step(lv1Tick, 1_000 + lv1Tick);
     const state = engine.getState();
     expect(state.skills.mining.xp).toBe(125);
     expect(state.skills.mining.level).toBe(2);
     expect(state.inventory.runite_ore?.noted).toBe(true);
     expect(state.inventory.runite_ore?.quantity).toBe(1);
-    expect(state.inventory.runite_ore?.totalAcquisitionMs).toBe(3600);
+    expect(state.inventory.runite_ore?.totalAcquisitionMs).toBe(lv1Tick);
   });
 
   it('Fishing supports both cage (raw_lobster, 90 XP) and harpoon (raw_swordfish, 100 XP) from Level 1', () => {
     const engine = new GameEngine({
       initialState: createInitialPlayerState({}, 0),
       nodes: TEST_NODES,
+      rng: () => 0,
     });
 
     // Lobster cage
     engine.interactWithNode('fish-cage-1', 1_000);
     expect(engine.getState().loadout.heldTool).toBe('lobster_pot');
-    engine.step(3600, 4_600);
+    const lv1Tick = getSkillTickDurationMs('fishing', 1);
+    engine.step(lv1Tick, 1_000 + lv1Tick);
     expect(engine.getState().inventory.raw_lobster?.quantity).toBe(1);
     expect(engine.getState().inventory.raw_lobster?.noted).toBe(true);
     expect(engine.getState().skills.fishing.xp).toBe(90);
 
     // Harpoon swordfish (Lv 2 tick duration)
-    engine.interactWithNode('fish-harpoon-1', 5_000);
+    engine.interactWithNode('fish-harpoon-1', 7_000);
     expect(engine.getState().loadout.heldTool).toBe('harpoon');
     const lv2Tick = getSkillTickDurationMs(
       'fishing',
       engine.getState().skills.fishing.level,
     );
-    engine.step(lv2Tick, 5_000 + lv2Tick);
+    engine.step(lv2Tick, 7_000 + lv2Tick);
     expect(engine.getState().inventory.raw_swordfish?.quantity).toBe(1);
     expect(engine.getState().inventory.raw_swordfish?.noted).toBe(true);
     expect(engine.getState().skills.fishing.xp).toBe(190);
@@ -267,6 +314,7 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     const engine = new GameEngine({
       initialState: createInitialPlayerState({}, 0),
       nodes: TEST_NODES,
+      rng: () => 0,
     });
 
     // Fails without yew_logs
@@ -281,14 +329,15 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
 
     // Chop 1 yew log first
     engine.interactWithNode('yew-1', 2_000);
-    engine.step(3600, 5_600);
+    const wcTick = getSkillTickDurationMs('woodcutting', 1);
+    engine.step(wcTick, 2_000 + wcTick);
     expect(getItemQuantity(engine.getState().inventory, 'yew_logs')).toBe(1);
 
     // Light fire
-    engine.startFiremaking(6_000);
+    engine.startFiremaking(8_000);
     expect(engine.getState().loadout.heldTool).toBe('tinderbox');
     const fmDuration = getSkillTickDurationMs('firemaking', 1);
-    const fmEvents = engine.step(fmDuration, 6_000 + fmDuration);
+    const fmEvents = engine.step(fmDuration, 8_000 + fmDuration);
 
     expect(getItemQuantity(engine.getState().inventory, 'yew_logs')).toBe(0);
     expect(engine.getState().skills.firemaking.xp).toBe(202.5);
@@ -312,6 +361,7 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     const engine = new GameEngine({
       initialState: createInitialPlayerState({}, 0),
       nodes: TEST_NODES,
+      rng: () => 0,
     });
 
     // 1. Fails if player has NO caught raw fish
@@ -325,12 +375,12 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
 
     // 2. Catch 1 raw_lobster and 1 raw_swordfish
     engine.interactWithNode('fish-cage-1', 2_000);
-    engine.step(getSkillTickDurationMs('fishing', 1), 5_600);
+    engine.step(getSkillTickDurationMs('fishing', 1), 7_000);
 
-    engine.interactWithNode('fish-harpoon-1', 6_000);
+    engine.interactWithNode('fish-harpoon-1', 8_000);
     engine.step(
       getSkillTickDurationMs('fishing', engine.getState().skills.fishing.level),
-      9_600,
+      13_000,
     );
 
     expect(getItemQuantity(engine.getState().inventory, 'raw_lobster')).toBe(1);
@@ -340,8 +390,9 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     const noHeatEngine = new GameEngine({
       initialState: engine.getState(),
       nodes: [],
+      rng: () => 0,
     });
-    const noHeatEvents = noHeatEngine.startCooking(undefined, 'raw_lobster', 10_000);
+    const noHeatEvents = noHeatEngine.startCooking(undefined, 'raw_lobster', 14_000);
     expect(noHeatEvents).toContainEqual(
       expect.objectContaining({
         type: 'game_message',
@@ -350,15 +401,15 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     );
 
     // 4. Light a campfire and cook raw_lobster on the campfire
-    engine.interactWithNode('yew-1', 10_000);
-    engine.step(getSkillTickDurationMs('woodcutting', 1), 13_600);
-    engine.startFiremaking(14_000);
-    engine.step(getSkillTickDurationMs('firemaking', 1), 16_400);
+    engine.interactWithNode('yew-1', 14_000);
+    engine.step(getSkillTickDurationMs('woodcutting', 1), 19_000);
+    engine.startFiremaking(20_000);
+    engine.step(getSkillTickDurationMs('firemaking', 1), 24_000);
     const fireId = engine.getFires()[0].id;
 
-    engine.startCooking(fireId, 'raw_lobster', 17_000);
+    engine.startCooking(fireId, 'raw_lobster', 25_000);
     const cook1Duration = getSkillTickDurationMs('cooking', 1);
-    const cook1Events = engine.step(cook1Duration, 17_000 + cook1Duration);
+    const cook1Events = engine.step(cook1Duration, 25_000 + cook1Duration);
 
     expect(getItemQuantity(engine.getState().inventory, 'raw_lobster')).toBe(0);
     expect(getItemQuantity(engine.getState().inventory, 'lobster')).toBe(1);
@@ -372,12 +423,12 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     ).toBe(true);
 
     // 5. Cook remaining raw_swordfish on the cooking_range
-    engine.interactWithNode('range-1', 21_000, { preferredCookItem: 'raw_swordfish' });
+    engine.interactWithNode('range-1', 30_000, { preferredCookItem: 'raw_swordfish' });
     const cook2Duration = getSkillTickDurationMs(
       'cooking',
       engine.getState().skills.cooking.level,
     );
-    const cook2Events = engine.step(cook2Duration, 21_000 + cook2Duration);
+    const cook2Events = engine.step(cook2Duration, 30_000 + cook2Duration);
 
     expect(getItemQuantity(engine.getState().inventory, 'raw_swordfish')).toBe(0);
     expect(getItemQuantity(engine.getState().inventory, 'swordfish')).toBe(1);
@@ -395,6 +446,7 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     const engine = new GameEngine({
       initialState: createInitialPlayerState({}, 0),
       nodes: TEST_NODES,
+      rng: () => 0,
     });
 
     engine.interactWithNode('far-yew', 1_000);
@@ -410,6 +462,7 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
     const engine = new GameEngine({
       initialState: createInitialPlayerState({}, 0),
       nodes: TEST_NODES,
+      rng: () => 0,
     });
 
     engine.interactWithNode('yew-1', 0);
@@ -433,11 +486,12 @@ describe('GameEngine — All 5 Skills from Level 1', () => {
 
   it('supports 100% AFK Bonfire Firemaking: refreshes nearby fire without duplicating and burns until yew_logs hits 0', () => {
     const initial = createInitialPlayerState({}, 0);
-    addNotedItem(initial.inventory, 'yew_logs', 3, 3600, 1_000);
+    addNotedItem(initial.inventory, 'yew_logs', 3, 4800, 1_000);
 
     const engine = new GameEngine({
       initialState: initial,
       nodes: TEST_NODES,
+      rng: () => 0,
     });
 
     engine.startFiremaking(2_000);

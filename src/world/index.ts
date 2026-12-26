@@ -49,3 +49,15 @@ export {
   type FindPathOptions,
   type PathPoint,
 } from './pathfinding';
+export {
+  AtmosphereController,
+  AUTO_START_PHASE,
+  DEFAULT_CYCLE_MS,
+  duskAt,
+  nextTimeOfDayMode,
+  phaseForTimeMode,
+  sampleAtmosphereLook,
+  type AtmosphereLook,
+  type AtmosphereState,
+  type TimeOfDayMode,
+} from './atmosphere';

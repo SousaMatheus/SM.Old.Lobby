@@ -35,6 +35,8 @@ export {
   COOKING_RECIPES,
   FIREMAKING_RECIPE,
   GATHER_RECIPES,
+  GATHER_SUCCESS_BOUNDS,
+  getGatherSuccessChance,
   isGatherNodeKind,
   resolveToolForSkill,
   type CookingRecipe,

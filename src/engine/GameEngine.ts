@@ -22,6 +22,7 @@ import {
   COOKING_RECIPES,
   FIREMAKING_RECIPE,
   GATHER_RECIPES,
+  getGatherSuccessChance,
   isGatherNodeKind,
   resolveToolForSkill,
 } from './recipes';
@@ -48,6 +49,7 @@ export interface GameEngineOptions {
   interactRadius?: number;
   soundTickIntervalMs?: number;
   isWalkable?: (x: number, z: number) => boolean;
+  rng?: () => number;
 }
 
 interface PendingWalkTarget {
@@ -187,8 +189,10 @@ export class GameEngine {
   private interactRadius: number;
   private soundTickIntervalMs: number;
   private soundAccumulatorMs = 0;
+  private accumulatedAttemptMs = 0;
   private fireCounter = 0;
   private isWalkableFn: (x: number, z: number) => boolean;
+  private readonly rng: () => number;
 
   constructor(options: GameEngineOptions = {}) {
     this.player = options.initialState
@@ -206,6 +210,7 @@ export class GameEngine {
     this.soundTickIntervalMs =
       options.soundTickIntervalMs ?? DEFAULT_SOUND_TICK_INTERVAL_MS;
     this.isWalkableFn = options.isWalkable ?? ((x, z) => isWalkable(x, z));
+    this.rng = options.rng ?? Math.random;
   }
 
   public getState(): PlayerState {
@@ -267,6 +272,7 @@ export class GameEngine {
   public stopAction(now = Date.now()): void {
     this.walkTarget = null;
     this.soundAccumulatorMs = 0;
+    this.accumulatedAttemptMs = 0;
     this.player.activeAction = {
       type: 'idle',
       startedAt: now,
@@ -642,6 +648,7 @@ export class GameEngine {
       const tool = resolveToolForSkill(recipe.skill, this.player.loadout, node.kind);
       this.walkTarget = null;
       this.soundAccumulatorMs = 0;
+      this.accumulatedAttemptMs = 0;
       this.player.loadout.heldTool = tool;
       this.player.activeAction = {
         type: recipe.skill,
@@ -911,11 +918,33 @@ export class GameEngine {
     }
 
     const recipe = GATHER_RECIPES[node.kind];
+    this.accumulatedAttemptMs += unitAcquisitionMs;
+    const currentLevel = this.player.skills[skill].level;
+    const successChance = getGatherSuccessChance(
+      node.kind,
+      currentLevel,
+      this.player.loadout.heldTool,
+    );
+
+    if (this.rng() >= successChance) {
+      events.push({
+        type: 'skill_sound_tick',
+        skill,
+        tool: resolveToolForSkill(skill, this.player.loadout, node.kind),
+        nodeKind: node.kind,
+        timestamp: now,
+      });
+      return true;
+    }
+
+    const totalAttemptMs = Math.max(unitAcquisitionMs, this.accumulatedAttemptMs);
+    this.accumulatedAttemptMs = 0;
+
     const stack = addNotedItem(
       this.player.inventory,
       recipe.produces,
       1,
-      unitAcquisitionMs,
+      totalAttemptMs,
       now,
     );
 

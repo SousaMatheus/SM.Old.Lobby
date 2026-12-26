@@ -1,4 +1,9 @@
-import { ClockSyncedOSRSRadio, OSRS_RADIO_PLAYLIST, OSRSSoundEngine } from './audio';
+import {
+  AmbientSoundscape,
+  ClockSyncedOSRSRadio,
+  OSRS_RADIO_PLAYLIST,
+  OSRSSoundEngine,
+} from './audio';
 import { OSRSCharacterAvatar, type CharacterActionType } from './character';
 import {
   GameEngine,
@@ -66,6 +71,7 @@ export class OldLobbyApp {
   private readonly repository: CloudflarePlayerRepository;
   private readonly sound: OSRSSoundEngine;
   private readonly radio: ClockSyncedOSRSRadio;
+  private readonly ambient: AmbientSoundscape;
 
   private world!: OakbridgeLobbyWorld;
   private engine!: GameEngine;
@@ -102,6 +108,7 @@ export class OldLobbyApp {
     this.repository = new CloudflarePlayerRepository();
     this.sound = new OSRSSoundEngine();
     this.radio = new ClockSyncedOSRSRadio();
+    this.ambient = new AmbientSoundscape();
   }
 
   public async start(): Promise<void> {
@@ -163,11 +170,15 @@ export class OldLobbyApp {
       true,
     );
 
+    const initialAtmo = this.world.getAtmosphereState();
     this.hud = new GameHUD({
       container: this.uiRoot,
       playlist: OSRS_RADIO_PLAYLIST,
       initialMusicVolume: this.radio.getVolume(),
       initialSfxVolume: this.sound.getVolume(),
+      initialAmbientLevels: this.ambient.getLevels(),
+      initialTimeMode: initialAtmo.timeMode,
+      initialIsRaining: initialAtmo.isRaining,
       callbacks: {
         onLightFire: () => this.handleLightFireAction(),
         onCookItem: (itemId) => this.handleCookFromInventory(itemId),
@@ -180,6 +191,7 @@ export class OldLobbyApp {
         onSendChat: (text) => this.handleSendChat(text),
         onRadioTogglePlay: () => {
           this.sound.unlock();
+          this.ambient.unlock();
           this.radio.togglePlay();
         },
         onRadioToggleMute: () => {
@@ -189,6 +201,13 @@ export class OldLobbyApp {
         onRadioSelectTrack: (trackIndex) => {
           this.sound.unlock();
           this.radio.selectTrack(trackIndex);
+        },
+        onRadioSelectStation: (stationId) => {
+          this.sound.unlock();
+          this.radio.selectStation(stationId);
+          if (!this.radio.isPlaying()) {
+            this.radio.start();
+          }
         },
         onRadioNextTrack: () => {
           this.sound.unlock();
@@ -204,6 +223,33 @@ export class OldLobbyApp {
         onSfxVolumeChange: (volume) => {
           this.sound.setVolume(volume);
         },
+        onAmbientChange: (partial) => {
+          this.ambient.unlock();
+          this.ambient.setLevels(partial);
+        },
+        onPreviewLevelUp: () => {
+          this.sound.unlock();
+          this.sound.playLevelUp();
+        },
+        onCycleTimeMode: () => {
+          const nextMode = this.world.cycleTimeMode();
+          const st = this.world.getAtmosphereState();
+          this.hud.updateAtmosphereState(nextMode, st.isRaining);
+        },
+        onToggleRain: () => {
+          const nextRain = !this.world.getAtmosphereState().isRaining;
+          this.world.setRaining(nextRain);
+          const curLevels = this.ambient.getLevels();
+          if (nextRain && curLevels.rain < 0.05) {
+            this.ambient.unlock();
+            this.ambient.setLevels({ rain: 0.35 });
+          } else if (!nextRain && curLevels.rain > 0) {
+            this.ambient.setLevels({ rain: 0 });
+          }
+          const st = this.world.getAtmosphereState();
+          this.hud.updateAmbientLevels(this.ambient.getLevels());
+          this.hud.updateAtmosphereState(st.timeMode, nextRain);
+        },
         onPlayUiClick: () => {
           this.sound.unlock();
           this.sound.playUiClick();
@@ -217,6 +263,11 @@ export class OldLobbyApp {
       },
     });
 
+    const miniTvEl = this.hud.getRadioPlayerContainer();
+    if (miniTvEl) {
+      this.radio.attachPlayerContainer(miniTvEl);
+    }
+
     this.minimap = new MinimapWidget({
       container: this.uiRoot,
       onCompassClick: () => {
@@ -226,8 +277,10 @@ export class OldLobbyApp {
       },
       onToggleAudioMute: () => {
         this.sound.unlock();
-        this.sound.setMuted(!this.sound.isMuted());
-        this.radio.setMuted(this.sound.isMuted());
+        const nextMuted = !this.sound.isMuted();
+        this.sound.setMuted(nextMuted);
+        this.radio.setMuted(nextMuted);
+        this.ambient.setMuted(nextMuted);
       },
     });
 
@@ -258,6 +311,7 @@ export class OldLobbyApp {
       onLoadoutChange: (loadout) => this.applyLoadout(loadout),
       onConfirm: (loadout) => {
         this.sound.unlock();
+        this.ambient.unlock();
         if (!this.radio.isPlaying()) {
           this.radio.start();
         }
@@ -1062,6 +1116,7 @@ export class OldLobbyApp {
     this.creator?.destroy();
     this.minimap?.destroy();
     this.hud?.destroy();
+    this.ambient.dispose();
     this.radio.dispose();
     this.sound.dispose();
     this.world?.dispose();
