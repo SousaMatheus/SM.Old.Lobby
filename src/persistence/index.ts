@@ -1,15 +1,11 @@
 export {
-  BrowserPlayerRepository,
-  PERSISTENCE_SCHEMA_VERSION,
-  type BrowserPlayerRepositoryOptions,
-  type PersistedEnvelope,
-} from './BrowserPlayerRepository';
-export {
   CloudflarePlayerRepository,
   type AuthResult,
   type AuthUser,
+  type CloudflareRepositoryOptions,
 } from './CloudflarePlayerRepository';
 export {
+  PERSISTENCE_SCHEMA_VERSION,
   RemoteDatabasePlayerRepository,
   type RemoteDatabaseConfig,
 } from './RemoteDatabasePlayerRepository';

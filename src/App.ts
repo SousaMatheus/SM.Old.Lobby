@@ -7,7 +7,7 @@ import {
   type EngineEvent,
 } from './engine';
 import { LobbyNetworkClient } from './network';
-import { BrowserPlayerRepository, CloudflarePlayerRepository } from './persistence';
+import { CloudflarePlayerRepository } from './persistence';
 import type {
   CharacterLoadout,
   PlayerState,
@@ -93,12 +93,7 @@ export class OldLobbyApp {
   constructor(canvasHost: HTMLElement, uiRoot: HTMLElement) {
     this.canvasHost = canvasHost;
     this.uiRoot = uiRoot;
-    this.repository = new CloudflarePlayerRepository(
-      new BrowserPlayerRepository({
-        localStorageKey: 'sm-old-lobby:guest:v1',
-        recordKey: 'guest_player',
-      }),
-    );
+    this.repository = new CloudflarePlayerRepository();
     this.sound = new OSRSSoundEngine();
     this.radio = new ClockSyncedOSRSRadio();
   }
@@ -106,13 +101,12 @@ export class OldLobbyApp {
   public async start(): Promise<void> {
     let existingUser = await this.repository.checkSession();
     let saved: PlayerState | null = null;
-    try {
-      saved = await this.repository.loadPlayer();
-    } catch {
-      if (existingUser) {
+    if (existingUser) {
+      try {
+        saved = await this.repository.loadPlayer();
+      } catch {
         await this.repository.logout();
         existingUser = null;
-        saved = await this.repository.loadPlayer().catch(() => null);
       }
     }
     const isReturning = saved !== null;
@@ -238,7 +232,7 @@ export class OldLobbyApp {
     this.hud.updatePlayerState(this.engine.getState());
     this.hud.updateOnlineCount(1);
     this.hud.updateAccountStatus(
-      existingUser ? `Conta: ${existingUser.username}` : 'Guest · Save',
+      existingUser ? `Conta: ${existingUser.username}` : 'Entrar / Login',
       existingUser !== null,
     );
 
@@ -365,11 +359,6 @@ export class OldLobbyApp {
           }
           return result;
         },
-        onPlayAsGuest: () => {
-          this.hud.updateAccountStatus('Guest · Save', false);
-          this.creator.setLoadout(this.engine.getState().loadout);
-          this.creator.open();
-        },
         onLogout: async () => {
           let pending: Promise<void> | null = null;
           if (this.saveTimer !== null) {
@@ -401,18 +390,17 @@ export class OldLobbyApp {
           this.failedSaveRevision = 0;
           await this.repository.logout();
           this.hasUnsavedProgress = false;
-          const guestSaved = await this.repository.loadPlayer();
-          const guestState = guestSaved
-            ? sanitizePlayerState(guestSaved)
-            : createInitialPlayerState(undefined, Date.now());
+          const freshState = createInitialPlayerState(undefined, Date.now());
           this.engine = new GameEngine({
-            initialState: guestState,
+            initialState: freshState,
             nodes: this.world.getInteractableNodes(),
             fires: this.engine.getFires(),
           });
-          this.localAvatar.setLoadout(guestState.loadout);
+          this.localAvatar.setLoadout(freshState.loadout);
           this.hud.updatePlayerState(this.engine.getState());
-          this.hud.updateAccountStatus('Guest · Save', false);
+          this.hud.updateAccountStatus('Entrar / Login', false);
+          this.creator.close();
+          this.authModal.open('login', null);
         },
         onPlayUiClick: () => {
           this.sound.unlock();
@@ -424,7 +412,10 @@ export class OldLobbyApp {
     if (existingUser) {
       this.creator.open();
     } else {
-      this.authModal.open('login', null);
+      const unreachableNotice = this.repository.isBackendAvailable()
+        ? undefined
+        : 'Backend API is currently unreachable. Login is required to enter the lobby and save progress.';
+      this.authModal.open('login', null, unreachableNotice);
     }
 
     this.initNetwork(initialState);
@@ -898,6 +889,9 @@ export class OldLobbyApp {
   }
 
   private async persistNowAsync(): Promise<void> {
+    if (!this.repository.isAuthenticated()) {
+      return;
+    }
     const rev = ++this.saveRevision;
     const sessionCounter = this.accountSessionCounter;
     const savePromise = this.repository
@@ -908,7 +902,7 @@ export class OldLobbyApp {
           this.hasUnsavedProgress = false;
           const user = this.repository.getCurrentUser();
           this.hud?.updateAccountStatus(
-            user ? `Conta: ${user.username}` : 'Guest · Save',
+            user ? `Conta: ${user.username}` : 'Entrar / Login',
             user !== null,
           );
         }
