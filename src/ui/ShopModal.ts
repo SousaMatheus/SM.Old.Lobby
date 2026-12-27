@@ -28,12 +28,14 @@ export interface ShopModalCallbacks {
     slot: ShopSlot,
     itemId: ArmorTrim | AmuletId | SkillcapeId | ToolId,
   ) => void;
+  onTogglePinGoal?: (shopItemId: string | null) => void;
   onPlayUiClick?: () => void;
 }
 
 export interface ShopModalOptions {
   container: HTMLElement;
   callbacks: ShopModalCallbacks;
+  initialPinnedGoalId?: string | null;
 }
 
 /**
@@ -52,12 +54,14 @@ export class ShopModal {
   private activeTab: ShopTabId = 'sell';
   private buyFilter: ShopCategoryFilter = 'all';
   private state: PlayerState | null = null;
+  private pinnedGoalId: string | null = null;
   private busy = false;
   private openState = false;
 
   public constructor(options: ShopModalOptions) {
     this.container = options.container;
     this.callbacks = options.callbacks;
+    this.pinnedGoalId = options.initialPinnedGoalId ?? null;
     this.mount();
   }
 
@@ -87,6 +91,13 @@ export class ShopModal {
 
   public updateState(state: PlayerState): void {
     this.state = state;
+    if (this.openState) {
+      this.render();
+    }
+  }
+
+  public setPinnedGoal(itemId: string | null): void {
+    this.pinnedGoalId = itemId;
     if (this.openState) {
       this.render();
     }
@@ -362,6 +373,20 @@ export class ShopModal {
 
     const actionsEl = row.querySelector('.osrs-shop-actions');
     if (actionsEl) {
+      if (!owned && this.callbacks.onTogglePinGoal) {
+        const isPinned = this.pinnedGoalId === item.id;
+        const pinBtn = document.createElement('button');
+        pinBtn.type = 'button';
+        pinBtn.className = `osrs-btn osrs-btn-small osrs-goal-pin-btn${isPinned ? ' is-pinned' : ''}`;
+        pinBtn.dataset.pinGoal = item.id;
+        pinBtn.textContent = isPinned ? '📌 Fixado' : '📌 Meta';
+        pinBtn.addEventListener('click', () => {
+          this.callbacks.onPlayUiClick?.();
+          this.callbacks.onTogglePinGoal?.(isPinned ? null : item.id);
+        });
+        actionsEl.appendChild(pinBtn);
+      }
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'osrs-btn osrs-btn-small';

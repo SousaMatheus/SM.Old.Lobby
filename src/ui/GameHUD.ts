@@ -11,7 +11,7 @@ import {
   type CookableFishId,
 } from '../engine/inventory';
 import { getGatherSuccessChance, type GatherNodeKind } from '../engine/recipes';
-import { RESOURCE_SELL_PRICES, formatGp } from '../engine/shopCatalog';
+import { RESOURCE_SELL_PRICES, SHOP_ITEMS, formatGp } from '../engine/shopCatalog';
 import { getSkillTickDurationMs } from '../engine/xpTable';
 import type { TimeOfDayMode } from '../world/atmosphere';
 import type { GraphicsQualityMode } from '../world/OakbridgeLobbyWorld';
@@ -101,6 +101,8 @@ export interface GameHUDCallbacks {
   onOpenCharacterCreator: () => void;
   onOpenShop?: () => void;
   onOpenAuth?: () => void;
+  onLogoutAccount?: () => void;
+  onUnpinGoal?: () => void;
   onSendChat: (text: string) => void;
   onSendEmote?: (emoteId: EmoteId) => void;
   onStatusChange?: (statusText: string) => void;
@@ -133,6 +135,7 @@ export interface GameHUDOptions {
   initialTimeMode?: TimeOfDayMode;
   initialIsRaining?: boolean;
   initialGraphicsQuality?: GraphicsQualityMode;
+  initialPinnedGoalId?: string | null;
 }
 
 /**
@@ -157,6 +160,7 @@ export class GameHUD {
   private levelUpBannerEl: HTMLDivElement | null = null;
   private sidePanelEl: HTMLElement | null = null;
   private chatboxEl: HTMLElement | null = null;
+  private mobileChatBtnEl: HTMLButtonElement | null = null;
   private tabContentEl: HTMLDivElement | null = null;
   private tooltipEl: HTMLDivElement | null = null;
   private contextMenuEl: HTMLDivElement | null = null;
@@ -186,6 +190,10 @@ export class GameHUD {
   private miniTvPinned = false;
   private panelCollapsed = false;
   private chatCollapsed = false;
+  private mobileChatOpen = false;
+  private pinnedGoalId: string | null = null;
+  private xpPerHour = 0;
+  private gpPerHour = 0;
   private pomodoroMode: PomodoroMode = 'focus';
   private pomodoroRunning = false;
   private pomodoroRemainingSec = POMODORO_FOCUS_SEC;
@@ -217,6 +225,7 @@ export class GameHUD {
     this.timeMode = options.initialTimeMode ?? 'golden';
     this.isRaining = options.initialIsRaining ?? false;
     this.graphicsQualityMode = options.initialGraphicsQuality ?? 'auto';
+    this.pinnedGoalId = options.initialPinnedGoalId ?? null;
     const defaultPanelCollapsed =
       typeof window !== 'undefined' && window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT;
     this.panelCollapsed = readBoolPref(STORAGE_PANEL_COLLAPSED, defaultPanelCollapsed);
@@ -301,8 +310,44 @@ export class GameHUD {
   public togglePanelCollapsed(force?: boolean): boolean {
     this.panelCollapsed = force !== undefined ? force : !this.panelCollapsed;
     writeBoolPref(STORAGE_PANEL_COLLAPSED, this.panelCollapsed);
+    if (
+      !this.panelCollapsed &&
+      typeof window !== 'undefined' &&
+      window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT
+    ) {
+      this.mobileChatOpen = false;
+    }
     this.syncCollapseState();
     return this.panelCollapsed;
+  }
+
+  public isMobileChatOpen(): boolean {
+    return this.mobileChatOpen;
+  }
+
+  public toggleMobileChat(force?: boolean): boolean {
+    this.mobileChatOpen = force !== undefined ? force : !this.mobileChatOpen;
+    if (this.mobileChatOpen) {
+      this.panelCollapsed = true;
+      this.chatCollapsed = false;
+    }
+    this.syncCollapseState();
+    return this.mobileChatOpen;
+  }
+
+  public setPinnedGoal(itemId: string | null): void {
+    this.pinnedGoalId = itemId;
+    if (this.activeTab === 'skills') {
+      this.renderActiveTab();
+    }
+  }
+
+  public updateRates(xpPerHour: number, gpPerHour: number): void {
+    this.xpPerHour = Math.max(0, xpPerHour);
+    this.gpPerHour = Math.max(0, gpPerHour);
+    if (this.activeTab === 'skills') {
+      this.renderActiveTab();
+    }
   }
 
   public toggleChatCollapsed(force?: boolean): boolean {
@@ -429,6 +474,12 @@ export class GameHUD {
     if (this.panelCollapsed) {
       this.panelCollapsed = false;
       writeBoolPref(STORAGE_PANEL_COLLAPSED, false);
+      if (
+        typeof window !== 'undefined' &&
+        window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT
+      ) {
+        this.mobileChatOpen = false;
+      }
       this.syncCollapseState();
     }
     this.syncTabButtons();
@@ -703,6 +754,8 @@ export class GameHUD {
 
       <div class="osrs-radio-tv" data-role="radio-mini-tv" aria-label="YouTube Radio Player"></div>
 
+      <button type="button" class="osrs-mobile-chat-btn" data-action="toggle-mobile-chat" aria-label="Abrir chat e emotes" aria-expanded="false" title="Chat e Emotes">💬</button>
+
       <div class="osrs-emote-bar" data-role="emote-bar" role="group" aria-label="Emotes">
         ${emoteButtonsHtml}
       </div>
@@ -780,6 +833,11 @@ export class GameHUD {
     this.statusSelectEl = root.querySelector('[data-role="status-select"]');
     this.panelToggleBtnEl = root.querySelector('[data-action="toggle-panel"]');
     this.chatToggleBtnEl = root.querySelector('[data-action="toggle-chat"]');
+    this.mobileChatBtnEl = root.querySelector('[data-action="toggle-mobile-chat"]');
+    this.mobileChatBtnEl?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.toggleMobileChat();
+    });
 
     this.accountBtnEl?.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();
@@ -899,11 +957,23 @@ export class GameHUD {
 
   private syncMiniTvVisibility(): void {
     if (!this.radioMiniTvEl) return;
-    const showTv = !this.zenMode && (this.miniTvPinned || this.activeTab === 'radio');
+    const isMobile =
+      typeof window !== 'undefined' && window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT;
+    const blockedOnMobile = isMobile && (!this.panelCollapsed || this.mobileChatOpen);
+    const showTv =
+      !this.zenMode &&
+      !blockedOnMobile &&
+      (this.miniTvPinned || this.activeTab === 'radio');
     this.radioMiniTvEl.classList.toggle('is-visible', showTv);
   }
 
   private syncCollapseState(): void {
+    this.rootEl?.classList.toggle('is-mobile-panel-open', !this.panelCollapsed);
+    this.rootEl?.classList.toggle('is-mobile-chat-open', this.mobileChatOpen);
+    if (this.mobileChatBtnEl) {
+      this.mobileChatBtnEl.classList.toggle('is-open', this.mobileChatOpen);
+      this.mobileChatBtnEl.setAttribute('aria-expanded', String(this.mobileChatOpen));
+    }
     this.sidePanelEl?.classList.toggle('is-collapsed', this.panelCollapsed);
     if (this.panelToggleBtnEl) {
       this.panelToggleBtnEl.textContent = this.panelCollapsed ? '▴' : '▾';
@@ -920,6 +990,7 @@ export class GameHUD {
         this.chatCollapsed ? 'Expandir chat' : 'Minimizar chat',
       );
     }
+    this.syncMiniTvVisibility();
   }
 
   private syncTopControls(): void {
@@ -1219,6 +1290,9 @@ export class GameHUD {
       <button type="button" class="osrs-btn osrs-btn-primary osrs-equip-edit-btn" data-action="edit-gear">
         Trocar Equipamento
       </button>
+      <button type="button" class="osrs-btn osrs-btn-small osrs-equip-logout-btn" data-action="logout-account">
+        🚪 Trocar de Conta / Sair
+      </button>
     `;
 
     const editBtn = container.querySelector<HTMLButtonElement>(
@@ -1227,6 +1301,14 @@ export class GameHUD {
     editBtn?.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();
       this.callbacks.onOpenCharacterCreator();
+    });
+
+    const logoutBtn = container.querySelector<HTMLButtonElement>(
+      '[data-action="logout-account"]',
+    );
+    logoutBtn?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onLogoutAccount?.();
     });
   }
 
@@ -1240,6 +1322,56 @@ export class GameHUD {
       <span class="osrs-combat-inline">Combat Lvl: <strong>3</strong></span>
     `;
     container.appendChild(header);
+
+    const ratesStrip = document.createElement('div');
+    ratesStrip.className = 'osrs-rates-strip';
+    ratesStrip.innerHTML = `
+      <span data-role="rate-xp">⚡ ${Math.round(this.xpPerHour).toLocaleString('en-US')} XP/h</span>
+      <span data-role="rate-gp">🪙 ${formatGp(Math.round(this.gpPerHour))} GP/h</span>
+    `;
+    container.appendChild(ratesStrip);
+
+    if (this.pinnedGoalId) {
+      const goalItem = SHOP_ITEMS.find((i) => i.id === this.pinnedGoalId);
+      if (goalItem) {
+        const coins = Math.max(0, Math.floor(this.playerState?.coins ?? 0));
+        const pct = Math.min(
+          100,
+          Math.round((coins / Math.max(1, goalItem.price)) * 100),
+        );
+        const remaining = Math.max(0, goalItem.price - coins);
+        const etaText =
+          remaining === 0
+            ? '✅ Pronto!'
+            : this.gpPerHour > 0
+              ? `ETA ~${(remaining / this.gpPerHour).toFixed(1)}h`
+              : `${pct}%`;
+
+        const goalCard = document.createElement('div');
+        goalCard.className = 'osrs-goal-card';
+        goalCard.dataset.goalItem = goalItem.id;
+        goalCard.innerHTML = `
+          <div class="osrs-goal-card-head">
+            <strong>📌 ${this.escapeHtml(goalItem.name)}</strong>
+            <button type="button" class="osrs-goal-unpin" data-action="unpin-goal" aria-label="Remover meta">✕</button>
+          </div>
+          <div class="osrs-goal-bar">
+            <div class="osrs-goal-bar-fill" style="width:${pct}%;"></div>
+          </div>
+          <div class="osrs-goal-meta">
+            <span>${formatGp(coins)} / ${formatGp(goalItem.price)} GP</span>
+            <span>${etaText}</span>
+          </div>
+        `;
+        goalCard
+          .querySelector('[data-action="unpin-goal"]')
+          ?.addEventListener('click', () => {
+            this.callbacks.onPlayUiClick?.();
+            this.callbacks.onUnpinGoal?.();
+          });
+        container.appendChild(goalCard);
+      }
+    }
 
     const grid = document.createElement('div');
     grid.className = 'osrs-skills-grid';

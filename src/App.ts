@@ -13,6 +13,7 @@ import {
   type EngineEvent,
   type ShopSlot,
 } from './engine';
+import { formatGp } from './engine/shopCatalog';
 import {
   LobbyNetworkClient,
   startVersionWatcher,
@@ -45,6 +46,7 @@ import {
   ShopModal,
   type ContextMenuOption,
 } from './ui';
+import { getResourceDisplayName } from './ui/icons';
 import {
   OakbridgeLobbyWorld,
   PLAYER_SPAWN_POSITION,
@@ -142,6 +144,18 @@ export class OldLobbyApp {
       : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   private tabChannel: BroadcastChannel | null = null;
   private displacedOverlayEl: HTMLDivElement | null = null;
+  private pinnedGoalId: string | null = (() => {
+    try {
+      return typeof localStorage !== 'undefined'
+        ? localStorage.getItem('sm-old-lobby:pinned-goal:v1')
+        : null;
+    } catch {
+      return null;
+    }
+  })();
+  private readonly sessionStartedAt = Date.now();
+  private xpSamples: Array<{ at: number; amount: number }> = [];
+  private gpSamples: Array<{ at: number; amount: number }> = [];
 
   constructor(canvasHost: HTMLElement, uiRoot: HTMLElement) {
     this.canvasHost = canvasHost;
@@ -150,6 +164,93 @@ export class OldLobbyApp {
     this.sound = new OSRSSoundEngine();
     this.radio = new ClockSyncedOSRSRadio();
     this.ambient = new AmbientSoundscape();
+  }
+
+  private setPinnedGoal(itemId: string | null): void {
+    this.pinnedGoalId = itemId;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (itemId) {
+          localStorage.setItem('sm-old-lobby:pinned-goal:v1', itemId);
+        } else {
+          localStorage.removeItem('sm-old-lobby:pinned-goal:v1');
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    this.hud?.setPinnedGoal(itemId);
+    this.shopModal?.setPinnedGoal(itemId);
+  }
+
+  private recordRateSample(kind: 'xp' | 'gp', amount: number): void {
+    if (amount <= 0) return;
+    const now = Date.now();
+    const cutoff = now - 300_000;
+    const target = kind === 'xp' ? this.xpSamples : this.gpSamples;
+    target.push({ at: now, amount });
+    this.xpSamples = this.xpSamples.filter((s) => s.at >= cutoff);
+    this.gpSamples = this.gpSamples.filter((s) => s.at >= cutoff);
+    const windowMs = Math.max(30_000, now - Math.max(this.sessionStartedAt, cutoff));
+    const hours = windowMs / 3_600_000;
+    const xpTotal = this.xpSamples.reduce((sum, s) => sum + s.amount, 0);
+    const gpTotal = this.gpSamples.reduce((sum, s) => sum + s.amount, 0);
+    this.hud?.updateRates(xpTotal / hours, gpTotal / hours);
+  }
+
+  private async performLogout(): Promise<void> {
+    let pending: Promise<void> | null = null;
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+      pending = this.persistNowAsync();
+    } else if (this.inFlightSave) {
+      pending = this.inFlightSave.catch(() => {});
+    }
+    if (pending) {
+      let timedOut = false;
+      await Promise.race([
+        pending,
+        new Promise<void>((resolve) =>
+          setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, 1500),
+        ),
+      ]);
+      if (timedOut) {
+        this.hud.addGameMessage(
+          'Warning: account save timed out before logout; latest progress may be unsaved.',
+          'warning',
+        );
+      }
+    }
+    this.accountSessionCounter += 1;
+    this.failedSaveRevision = 0;
+    await this.repository.logout();
+    this.network?.disconnect();
+    for (const [id, entry] of this.remotePlayers.entries()) {
+      this.world.removeRemotePlayerObject(id);
+      entry.avatar.dispose();
+    }
+    this.remotePlayers.clear();
+    this.hud.updateOnlineCount(1);
+    this.hasUnsavedProgress = false;
+    this.hud.updateSaveStatus('saved');
+    this.xpSamples = [];
+    this.gpSamples = [];
+    this.hud.updateRates(0, 0);
+    const freshState = createInitialPlayerState(undefined, Date.now());
+    this.engine = new GameEngine({
+      initialState: freshState,
+      nodes: this.world.getInteractableNodes(),
+      fires: this.engine.getFires(),
+    });
+    this.localAvatar.setLoadout(freshState.loadout);
+    this.hud.updatePlayerState(this.engine.getState());
+    this.hud.updateAccountStatus('Entrar / Login', false);
+    this.creator.close();
+    this.authModal.open('login', null);
   }
 
   private hasSavedProgress(state: PlayerState): boolean {
@@ -243,6 +344,7 @@ export class OldLobbyApp {
       initialTimeMode: initialAtmo.timeMode,
       initialIsRaining: initialAtmo.isRaining,
       initialGraphicsQuality: this.world.getGraphicsQualityMode(),
+      initialPinnedGoalId: this.pinnedGoalId,
       callbacks: {
         onLightFire: (logId) => this.handleLightFireAction(logId),
         onCookItem: (itemId) => this.handleCookFromInventory(itemId),
@@ -356,6 +458,12 @@ export class OldLobbyApp {
           const user = this.repository.getCurrentUser();
           this.authModal.open(user ? 'login' : 'register', user?.username ?? null);
         },
+        onLogoutAccount: () => {
+          void this.performLogout();
+        },
+        onUnpinGoal: () => {
+          this.setPinnedGoal(null);
+        },
       },
     });
 
@@ -433,11 +541,13 @@ export class OldLobbyApp {
 
     this.shopModal = new ShopModal({
       container: this.uiRoot,
+      initialPinnedGoalId: this.pinnedGoalId,
       callbacks: {
         onSellItem: (itemId, qty) => this.handleSellItem(itemId, qty),
         onSellAll: () => this.handleSellAll(),
         onBuyItem: (shopItemId) => this.handleBuyItem(shopItemId),
         onEquipItem: (slot, itemId) => this.handleEquipFromShop(slot, itemId),
+        onTogglePinGoal: (shopItemId) => this.setPinnedGoal(shopItemId),
         onPlayUiClick: () => {
           this.sound.unlock();
           this.sound.playUiClick();
@@ -586,57 +696,7 @@ export class OldLobbyApp {
             this.creator.open(cur.loadout, cur.ownedEquipment, cur.skills);
           }
         },
-        onLogout: async () => {
-          let pending: Promise<void> | null = null;
-          if (this.saveTimer !== null) {
-            clearTimeout(this.saveTimer);
-            this.saveTimer = null;
-            pending = this.persistNowAsync();
-          } else if (this.inFlightSave) {
-            pending = this.inFlightSave.catch(() => {});
-          }
-          if (pending) {
-            let timedOut = false;
-            await Promise.race([
-              pending,
-              new Promise<void>((resolve) =>
-                setTimeout(() => {
-                  timedOut = true;
-                  resolve();
-                }, 1500),
-              ),
-            ]);
-            if (timedOut) {
-              this.hud.addGameMessage(
-                'Warning: account save timed out before logout; latest progress may be unsaved.',
-                'warning',
-              );
-            }
-          }
-          this.accountSessionCounter += 1;
-          this.failedSaveRevision = 0;
-          await this.repository.logout();
-          this.network?.disconnect();
-          for (const [id, entry] of this.remotePlayers.entries()) {
-            this.world.removeRemotePlayerObject(id);
-            entry.avatar.dispose();
-          }
-          this.remotePlayers.clear();
-          this.hud.updateOnlineCount(1);
-          this.hasUnsavedProgress = false;
-          this.hud.updateSaveStatus('saved');
-          const freshState = createInitialPlayerState(undefined, Date.now());
-          this.engine = new GameEngine({
-            initialState: freshState,
-            nodes: this.world.getInteractableNodes(),
-            fires: this.engine.getFires(),
-          });
-          this.localAvatar.setLoadout(freshState.loadout);
-          this.hud.updatePlayerState(this.engine.getState());
-          this.hud.updateAccountStatus('Entrar / Login', false);
-          this.creator.close();
-          this.authModal.open('login', null);
-        },
+        onLogout: () => this.performLogout(),
         onPlayUiClick: () => {
           this.sound.unlock();
           this.sound.playUiClick();
@@ -1069,10 +1129,21 @@ export class OldLobbyApp {
     this.shopModal.setBusy(true);
     try {
       await this.flushSaveBeforeShop();
+      const beforeCoins = this.engine.getState().coins ?? 0;
       const res = await this.repository.sellResource(itemId, quantity);
       if (res.ok && res.state) {
-        this.sound.playEquip();
+        const delta = (res.state.coins ?? 0) - beforeCoins;
+        this.sound.playCoinJingle();
         this.applyAuthoritativeShopState(res.state, res.message);
+        if (delta > 0) {
+          this.recordRateSample('gp', delta);
+          const pos = this.engine.getState().position;
+          this.world.spawnFloatingPopup(
+            { x: pos.x, y: pos.y + 2.4, z: pos.z },
+            `+${formatGp(delta)} GP`,
+            'gp',
+          );
+        }
       } else if (res.status === 401) {
         this.handleSessionDisplaced(
           res.error ?? 'Sua conta foi aberta em outro dispositivo.',
@@ -1089,10 +1160,21 @@ export class OldLobbyApp {
     this.shopModal.setBusy(true);
     try {
       await this.flushSaveBeforeShop();
+      const beforeCoins = this.engine.getState().coins ?? 0;
       const res = await this.repository.sellAllResources();
       if (res.ok && res.state) {
-        this.sound.playEquip();
+        const delta = (res.state.coins ?? 0) - beforeCoins;
+        this.sound.playCoinJingle();
         this.applyAuthoritativeShopState(res.state, res.message);
+        if (delta > 0) {
+          this.recordRateSample('gp', delta);
+          const pos = this.engine.getState().position;
+          this.world.spawnFloatingPopup(
+            { x: pos.x, y: pos.y + 2.4, z: pos.z },
+            `+${formatGp(delta)} GP`,
+            'gp',
+          );
+        }
       } else if (res.status === 401) {
         this.handleSessionDisplaced(
           res.error ?? 'Sua conta foi aberta em outro dispositivo.',
@@ -1109,10 +1191,20 @@ export class OldLobbyApp {
     this.shopModal.setBusy(true);
     try {
       await this.flushSaveBeforeShop();
+      const beforeCoins = this.engine.getState().coins ?? 0;
       const res = await this.repository.buyShopItem(shopItemId, true);
       if (res.ok && res.state) {
-        this.sound.playEquip();
+        const delta = (res.state.coins ?? 0) - beforeCoins;
+        this.sound.playCoinJingle();
         this.applyAuthoritativeShopState(res.state, res.message);
+        if (delta < 0) {
+          const pos = this.engine.getState().position;
+          this.world.spawnFloatingPopup(
+            { x: pos.x, y: pos.y + 2.4, z: pos.z },
+            `-${formatGp(Math.abs(delta))} GP`,
+            'gp',
+          );
+        }
       } else if (res.status === 401) {
         this.handleSessionDisplaced(
           res.error ?? 'Sua conta foi aberta em outro dispositivo.',
@@ -1191,11 +1283,22 @@ export class OldLobbyApp {
 
     let shouldPersist = false;
     let shouldSyncFires = false;
+    const state = this.engine.getState();
+    const playerPos = state.position;
+    const targetNode = state.activeAction.targetNodeId
+      ? this.world.getNodeById(state.activeAction.targetNodeId)
+      : undefined;
 
     for (const ev of events) {
       switch (ev.type) {
         case 'xp_gained':
           this.hud.pushXpDrop(ev.skill, ev.amount);
+          this.recordRateSample('xp', ev.amount);
+          this.world.spawnFloatingPopup(
+            { x: playerPos.x, y: playerPos.y + 2.1, z: playerPos.z },
+            `+${Math.round(ev.amount)} XP`,
+            'xp',
+          );
           shouldPersist = true;
           break;
         case 'level_up':
@@ -1209,8 +1312,13 @@ export class OldLobbyApp {
           shouldPersist = true;
           break;
         case 'item_acquired':
-          this.sound.playSkillTick(ev.skill, true);
+          this.sound.playSkillTick(ev.skill, true, targetNode?.kind);
           this.spawnSkillParticlesAtActionTarget(ev.skill);
+          this.world.spawnFloatingPopup(
+            { x: playerPos.x, y: playerPos.y + 2.55, z: playerPos.z },
+            `+1 ${getResourceDisplayName(ev.itemId)}`,
+            'item',
+          );
           shouldPersist = true;
           break;
         case 'item_consumed':
@@ -1236,7 +1344,7 @@ export class OldLobbyApp {
           shouldPersist = true;
           break;
         case 'skill_sound_tick':
-          this.sound.playSkillTick(ev.skill, false);
+          this.sound.playSkillTick(ev.skill, false, targetNode?.kind);
           this.spawnSkillParticlesAtActionTarget(ev.skill);
           break;
         case 'game_message': {

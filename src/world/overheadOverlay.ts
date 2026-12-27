@@ -26,6 +26,20 @@ interface OverheadEntry {
   emoteExpiresAt: number;
 }
 
+export type FloatingPopupTone = 'xp' | 'item' | 'gp';
+
+interface FloatingPopupEntry {
+  el: HTMLDivElement;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  createdAt: number;
+  durationMs: number;
+}
+
+const MAX_FLOATING_POPUPS = 18;
+const POPUP_DURATION_MS = 1350;
+
 const ACTION_BADGE_LABELS: Partial<Record<PlayerActionType, string>> = {
   woodcutting: 'Woodcutting',
   mining: 'Mining',
@@ -38,11 +52,12 @@ const ACTION_BADGE_LABELS: Partial<Record<PlayerActionType, string>> = {
 /**
  * Crisp high-DPI DOM overlay projecting OSRS overhead nametags (`Username (level-3)`),
  * optional status pill, bright-yellow OSRS overhead chat messages (`#ffff00`),
- * floating active-skill badges, and rising multiplayer emote badges.
+ * floating active-skill badges, rising multiplayer emote badges, and 3D popups.
  */
 export class OverheadOverlayManager {
   private readonly layerEl: HTMLDivElement;
   private readonly entries = new Map<string, OverheadEntry>();
+  private readonly popups: FloatingPopupEntry[] = [];
   private readonly projected = new THREE.Vector3();
 
   constructor(container: HTMLElement) {
@@ -183,6 +198,29 @@ export class OverheadOverlayManager {
     entry.emoteExpiresAt = Date.now() + durationMs;
   }
 
+  spawnFloatingPopup(
+    worldPos: { x: number; y: number; z: number },
+    text: string,
+    tone: FloatingPopupTone,
+  ): void {
+    while (this.popups.length >= MAX_FLOATING_POPUPS) {
+      const oldest = this.popups.shift();
+      oldest?.el.remove();
+    }
+    const el = document.createElement('div');
+    el.className = `osrs-world-popup is-${tone}`;
+    el.textContent = text;
+    this.layerEl.appendChild(el);
+    this.popups.push({
+      el,
+      worldX: worldPos.x,
+      worldY: worldPos.y,
+      worldZ: worldPos.z,
+      createdAt: Date.now(),
+      durationMs: POPUP_DURATION_MS,
+    });
+  }
+
   removePlayer(playerId: string): void {
     const entry = this.entries.get(playerId);
     if (!entry) return;
@@ -226,10 +264,37 @@ export class OverheadOverlayManager {
       entry.rootEl.style.left = `${screenX.toFixed(1)}px`;
       entry.rootEl.style.top = `${screenY.toFixed(1)}px`;
     }
+
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const popup = this.popups[i];
+      const elapsed = now - popup.createdAt;
+      if (elapsed >= popup.durationMs) {
+        popup.el.remove();
+        this.popups.splice(i, 1);
+        continue;
+      }
+      const progress = Math.max(0, Math.min(1, elapsed / popup.durationMs));
+      this.projected.set(popup.worldX, popup.worldY, popup.worldZ);
+      this.projected.project(camera);
+      if (this.projected.z < -1 || this.projected.z > 1) {
+        popup.el.style.display = 'none';
+        continue;
+      }
+      const screenX = (this.projected.x * 0.5 + 0.5) * viewportWidth;
+      const screenY = (-this.projected.y * 0.5 + 0.5) * viewportHeight - progress * 34;
+      popup.el.style.display = 'block';
+      popup.el.style.left = `${screenX.toFixed(1)}px`;
+      popup.el.style.top = `${screenY.toFixed(1)}px`;
+      popup.el.style.opacity = String(progress < 0.65 ? 1 : (1 - progress) / 0.35);
+    }
   }
 
   dispose(): void {
     this.entries.clear();
+    for (const popup of this.popups) {
+      popup.el.remove();
+    }
+    this.popups.length = 0;
     this.layerEl.remove();
   }
 }

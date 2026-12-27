@@ -677,3 +677,89 @@ describe('AuthModal (Login Required)', () => {
     modal.destroy();
   });
 });
+
+describe('PR C — Shop Goals, Live Rates & Gear Logout', () => {
+  it('toggles pinned Shop goal via Meta/Fixado buttons in ShopModal', () => {
+    const onTogglePinGoal = vi.fn();
+    const modal = new ShopModal({
+      container: document.body,
+      initialPinnedGoalId: null,
+      callbacks: {
+        onSellItem: vi.fn().mockResolvedValue(undefined),
+        onSellAll: vi.fn().mockResolvedValue(undefined),
+        onBuyItem: vi.fn().mockResolvedValue(undefined),
+        onEquipItem: vi.fn(),
+        onTogglePinGoal,
+      },
+    });
+    modal.open(createMockPlayerState(), 'buy');
+
+    const pinBtn = document.querySelector<HTMLButtonElement>(
+      'button[data-pin-goal="iron_axe"]',
+    );
+    expect(pinBtn).not.toBeNull();
+    expect(pinBtn?.textContent).toContain('Meta');
+    pinBtn?.click();
+    expect(onTogglePinGoal).toHaveBeenCalledWith('iron_axe');
+
+    modal.setPinnedGoal('iron_axe');
+    const pinnedBtn = document.querySelector<HTMLButtonElement>(
+      'button[data-pin-goal="iron_axe"]',
+    );
+    expect(pinnedBtn?.textContent).toContain('Fixado');
+    pinnedBtn?.click();
+    expect(onTogglePinGoal).toHaveBeenCalledWith(null);
+
+    modal.destroy();
+  });
+
+  it('displays live XP/h, GP/h, pinned Shop goal progress card, and unpin button in Skills tab', () => {
+    const onUnpinGoal = vi.fn();
+    const onLogoutAccount = vi.fn();
+    const hud = new GameHUD({
+      container: document.body,
+      initialPinnedGoalId: 'iron_axe',
+      callbacks: {
+        onLightFire: vi.fn(),
+        onCookItem: vi.fn(),
+        onOpenCharacterCreator: vi.fn(),
+        onLogoutAccount,
+        onUnpinGoal,
+        onSendChat: vi.fn(),
+        onRadioTogglePlay: vi.fn(),
+        onRadioToggleMute: vi.fn(),
+        onRadioSelectTrack: vi.fn(),
+        onRadioNextTrack: vi.fn(),
+        onRadioPrevTrack: vi.fn(),
+        onMusicVolumeChange: vi.fn(),
+        onSfxVolumeChange: vi.fn(),
+      },
+    });
+    hud.updatePlayerState(createMockPlayerState({ coins: 100 }));
+    hud.updateRates(12500, 2000);
+    hud.setActiveTab('skills');
+
+    expect(document.querySelector('[data-role="rate-xp"]')?.textContent).toContain(
+      '12,500 XP/h',
+    );
+    expect(document.querySelector('[data-role="rate-gp"]')?.textContent).toContain(
+      '2,000 GP/h',
+    );
+    const goalCard = document.querySelector<HTMLElement>('.osrs-goal-card');
+    expect(goalCard).not.toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-action="unpin-goal"]')?.click();
+    expect(onUnpinGoal).toHaveBeenCalledTimes(1);
+
+    // Gear tab logout / switch account button
+    hud.setActiveTab('equipment');
+    const logoutBtn = document.querySelector<HTMLButtonElement>(
+      '[data-action="logout-account"]',
+    );
+    expect(logoutBtn).not.toBeNull();
+    expect(logoutBtn?.textContent).toContain('Trocar de Conta / Sair');
+    logoutBtn?.click();
+    expect(onLogoutAccount).toHaveBeenCalledTimes(1);
+
+    hud.destroy();
+  });
+});
