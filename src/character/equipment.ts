@@ -198,10 +198,299 @@ function createGodEmblemMesh(spec: ArmorSetSpec, scale = 1): THREE.Group | null 
   return group;
 }
 
+const VAU_LEATHER_PRIMARY = '#7d4829';
+const VAU_LEATHER_DARK = '#4d2b18';
+const VAU_LEATHER_LIGHT = '#9c5d37';
+const VAU_BRASS = '#d6a34a';
+const VAU_KINGFISHER = '#2a9d8f';
+
+/**
+ * Builds a refined faceted low-poly head with expressive eyes (sclera, iris, pupil, glint),
+ * brow ridge, sculpted nose bridge, warm smile, ears, and layered 3D hair.
+ */
+function createSculptedHeadAndFace(
+  bodyType: CharacterBodyType,
+  hairColor: string,
+  skinColor: string,
+  hairTieMat: THREE.Material,
+): THREE.Group {
+  const isFemale = bodyType === 'female';
+  const headGroup = new THREE.Group();
+  headGroup.name = isFemale ? 'head_face_female' : 'head_face_male';
+
+  const skinMat = flatMat(skinColor, { roughness: 0.82, metalness: 0.04 });
+  const skinShadeColor = new THREE.Color(skinColor).multiplyScalar(0.88).getStyle();
+  const skinShadeMat = flatMat(skinShadeColor, { roughness: 0.85, metalness: 0.03 });
+  const hairMat = flatMat(hairColor, { roughness: 0.78, metalness: 0.05 });
+  const browColor = new THREE.Color(hairColor).multiplyScalar(0.72).getStyle();
+  const browMat = flatMat(browColor, { roughness: 0.82, metalness: 0.04 });
+
+  // Faceted octagonal cranium & tapered jawline (wraps innerHead cleanly with no z-fighting)
+  const cranium = new THREE.Mesh(
+    new THREE.CylinderGeometry(
+      isFemale ? 0.14 : 0.146,
+      isFemale ? 0.122 : 0.13,
+      0.215,
+      8,
+    ),
+    skinMat,
+  );
+  cranium.position.set(0, 0.03, 0);
+  cranium.scale.set(isFemale ? 0.94 : 0.98, 1, 0.98);
+  cranium.castShadow = true;
+  headGroup.add(cranium);
+
+  // Sculpted chin bevel
+  const chin = new THREE.Mesh(
+    new THREE.CylinderGeometry(
+      isFemale ? 0.112 : 0.122,
+      isFemale ? 0.072 : 0.086,
+      0.048,
+      8,
+    ),
+    skinMat,
+  );
+  chin.position.set(0, -0.084, 0.008);
+  chin.scale.set(0.92, 1, 0.92);
+  headGroup.add(chin);
+
+  // Faceted ears
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.064, 0.044), skinShadeMat);
+    ear.position.set(side * (isFemale ? 0.136 : 0.144), 0.025, -0.006);
+    ear.rotation.y = side * -0.18;
+    headGroup.add(ear);
+  }
+
+  // Expressive eyes: sclera + iris + pupil + specular glint + brow ridge
+  const scleraMat = flatMat('#f8fafc', { roughness: 0.25, metalness: 0.02 });
+  const irisMat = flatMat('#2a6f68', { roughness: 0.3, metalness: 0.08 });
+  const pupilMat = flatMat('#0f172a', { roughness: 0.2, metalness: 0.05 });
+  const glintMat = flatMat('#ffffff', {
+    roughness: 0.1,
+    emissive: '#ffffff',
+    emissiveIntensity: 0.45,
+  });
+
+  const eyeZ = isFemale ? 0.13 : 0.136;
+  for (const side of [-1, 1]) {
+    const eyeX = side * 0.054;
+    const sclera = new THREE.Mesh(
+      new THREE.BoxGeometry(0.044, 0.032, 0.012),
+      scleraMat,
+    );
+    sclera.position.set(eyeX, 0.043, eyeZ);
+    headGroup.add(sclera);
+
+    const iris = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.014), irisMat);
+    iris.position.set(eyeX - side * 0.002, 0.042, eyeZ + 0.003);
+    headGroup.add(iris);
+
+    const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.018, 0.016), pupilMat);
+    pupil.position.set(eyeX - side * 0.002, 0.042, eyeZ + 0.005);
+    headGroup.add(pupil);
+
+    const glint = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.017), glintMat);
+    glint.position.set(eyeX + 0.006, 0.05, eyeZ + 0.006);
+    headGroup.add(glint);
+
+    // Expressive brow ridge
+    const brow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.052, isFemale ? 0.012 : 0.016, 0.018),
+      browMat,
+    );
+    brow.position.set(eyeX, 0.074, eyeZ + 0.004);
+    brow.rotation.z = side * (isFemale ? -0.08 : -0.05);
+    headGroup.add(brow);
+  }
+
+  // Sculpted low-poly nose bridge
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.044, 4), skinShadeMat);
+  nose.position.set(0, 0.012, eyeZ + 0.01);
+  nose.scale.set(0.85, 1, 0.72);
+  nose.rotation.x = 0.22;
+  headGroup.add(nose);
+
+  // Warm friendly smile
+  const mouthMat = flatMat(isFemale ? '#b35c54' : '#8c513c', {
+    roughness: 0.72,
+    metalness: 0.02,
+  });
+  const smileCenter = new THREE.Mesh(
+    new THREE.BoxGeometry(0.05, 0.011, 0.014),
+    mouthMat,
+  );
+  smileCenter.position.set(0, -0.036, eyeZ);
+  headGroup.add(smileCenter);
+
+  for (const side of [-1, 1]) {
+    const corner = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.01, 0.012), mouthMat);
+    corner.position.set(side * 0.028, -0.031, eyeZ - 0.003);
+    corner.rotation.z = side * 0.35;
+    headGroup.add(corner);
+  }
+
+  // Layered 3D sculpted hair
+  const hairGroup = new THREE.Group();
+  hairGroup.name = isFemale ? 'hair_female' : 'hair_male';
+
+  if (isFemale) {
+    // Rounded faceted hair crown
+    const hairCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.146, 0.166, 0.14, 8),
+      hairMat,
+    );
+    hairCap.position.set(0, 0.115, -0.012);
+    hairCap.castShadow = true;
+    hairGroup.add(hairCap);
+
+    // Top crown volume ridge
+    const hairCrest = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.095, 0.146, 0.055, 8),
+      hairMat,
+    );
+    hairCrest.position.set(0, 0.195, -0.015);
+    hairGroup.add(hairCrest);
+
+    // Swept parted front bangs
+    const leftBang = new THREE.Mesh(
+      new THREE.BoxGeometry(0.125, 0.058, 0.068),
+      hairMat,
+    );
+    leftBang.position.set(-0.062, 0.118, 0.118);
+    leftBang.rotation.z = 0.2;
+    leftBang.rotation.y = -0.15;
+    hairGroup.add(leftBang);
+
+    const rightBang = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.052, 0.066),
+      hairMat,
+    );
+    rightBang.position.set(0.068, 0.122, 0.116);
+    rightBang.rotation.z = -0.22;
+    rightBang.rotation.y = 0.15;
+    hairGroup.add(rightBang);
+
+    // Side locks framing the face
+    for (const side of [-1, 1]) {
+      const sideLock = new THREE.Mesh(
+        new THREE.BoxGeometry(0.064, 0.24, 0.125),
+        hairMat,
+      );
+      sideLock.position.set(side * 0.132, -0.015, 0.045);
+      sideLock.rotation.z = side * 0.08;
+      sideLock.castShadow = true;
+      hairGroup.add(sideLock);
+    }
+
+    // Back hair volume + flowing segmented ponytail
+    const backHair = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.22, 0.12), hairMat);
+    backHair.position.set(0, 0.0, -0.132);
+    backHair.castShadow = true;
+    hairGroup.add(backHair);
+
+    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.016, 5, 8), hairTieMat);
+    tie.position.set(0, 0.038, -0.178);
+    tie.rotation.x = Math.PI / 2;
+    hairGroup.add(tie);
+
+    const ponyUpper = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.052, 0.072, 0.19, 6),
+      hairMat,
+    );
+    ponyUpper.position.set(0, -0.062, -0.205);
+    ponyUpper.rotation.x = 0.28;
+    ponyUpper.castShadow = true;
+    hairGroup.add(ponyUpper);
+
+    const ponyLower = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.21, 6), hairMat);
+    ponyLower.position.set(0, -0.22, -0.24);
+    ponyLower.rotation.x = Math.PI + 0.16;
+    ponyLower.castShadow = true;
+    hairGroup.add(ponyLower);
+  } else {
+    // Vau-inspired sculpted medieval adventurer hair
+    const topCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.148, 0.168, 0.105, 8),
+      hairMat,
+    );
+    topCap.position.set(0, 0.138, -0.01);
+    topCap.castShadow = true;
+    hairGroup.add(topCap);
+
+    const crownVolume = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.092, 0.146, 0.052, 8),
+      hairMat,
+    );
+    crownVolume.position.set(0, 0.202, -0.014);
+    hairGroup.add(crownVolume);
+
+    // Swept front bangs (3 layered faceted locks curving across brow)
+    const bangMain = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.056, 0.078), hairMat);
+    bangMain.position.set(-0.025, 0.125, 0.122);
+    bangMain.rotation.z = 0.16;
+    bangMain.rotation.y = -0.1;
+    bangMain.castShadow = true;
+    hairGroup.add(bangMain);
+
+    const bangRight = new THREE.Mesh(
+      new THREE.BoxGeometry(0.095, 0.052, 0.07),
+      hairMat,
+    );
+    bangRight.position.set(0.088, 0.118, 0.112);
+    bangRight.rotation.z = -0.24;
+    bangRight.rotation.y = 0.22;
+    hairGroup.add(bangRight);
+
+    const bangTuft = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.085, 4), hairMat);
+    bangTuft.position.set(0.035, 0.145, 0.145);
+    bangTuft.rotation.z = -0.78;
+    bangTuft.rotation.x = 0.25;
+    hairGroup.add(bangTuft);
+
+    // Layered side locks / temples framing ears
+    for (const side of [-1, 1]) {
+      const sideLock = new THREE.Mesh(
+        new THREE.BoxGeometry(0.052, 0.135, 0.115),
+        hairMat,
+      );
+      sideLock.position.set(side * 0.138, 0.068, -0.01);
+      sideLock.rotation.z = side * 0.06;
+      hairGroup.add(sideLock);
+    }
+
+    // Sculpted back hair volume
+    const backHair = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.14, 0.165, 8),
+      hairMat,
+    );
+    backHair.position.set(0, 0.045, -0.055);
+    backHair.scale.set(0.95, 1, 0.72);
+    backHair.castShadow = true;
+    hairGroup.add(backHair);
+
+    // Short tied Vau ponytail at the nape with brass/leather band
+    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.013, 5, 7), hairTieMat);
+    tie.position.set(0, -0.005, -0.165);
+    tie.rotation.x = Math.PI / 2 - 0.35;
+    hairGroup.add(tie);
+
+    const shortPony = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.125, 6), hairMat);
+    shortPony.position.set(0, -0.048, -0.195);
+    shortPony.rotation.x = Math.PI + 0.42;
+    shortPony.castShadow = true;
+    hairGroup.add(shortPony);
+  }
+
+  headGroup.add(hairGroup);
+  return headGroup;
+}
+
 export function createHelmMesh(
   armorTrim: ArmorTrim,
   bodyType: CharacterBodyType = 'male',
   hairColor = '#5c3317',
+  skinColor = '#e5b887',
 ): THREE.Group {
   const spec = ARMOR_SETS[armorTrim];
   const group = new THREE.Group();
@@ -218,75 +507,18 @@ export function createHelmMesh(
   const trimMat = spec.trimColor
     ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
     : darkMat;
+  const brassMat = flatMat(VAU_BRASS, { metalness: 0.72, roughness: 0.26 });
   const plumeMat = flatMat(spec.plumeColor, { metalness: 0.15, roughness: 0.65 });
 
   if (bodyType === 'female') {
-    const hairMat = flatMat(hairColor, { roughness: 0.78, metalness: 0.05 });
-    const hairGroup = new THREE.Group();
-    hairGroup.name = 'hair_female';
-
-    // Rounded hair crown
-    const hairCap = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.145, 0.165, 0.16, 8),
-      hairMat,
+    const tieMat = armorTrim === 'none' ? brassMat : trimMat;
+    const faceAndHair = createSculptedHeadAndFace(
+      'female',
+      hairColor,
+      skinColor,
+      tieMat,
     );
-    hairCap.position.set(0, 0.095, -0.015);
-    hairCap.castShadow = true;
-    hairGroup.add(hairCap);
-
-    // Side bangs framing the face
-    for (const side of [-1, 1]) {
-      const bang = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.24, 0.13), hairMat);
-      bang.position.set(side * 0.125, -0.02, 0.055);
-      bang.rotation.z = side * 0.08;
-      bang.castShadow = true;
-      hairGroup.add(bang);
-    }
-
-    // Back hair + segmented flowing ponytail
-    const backHair = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.12), hairMat);
-    backHair.position.set(0, 0.0, -0.13);
-    backHair.castShadow = true;
-    hairGroup.add(backHair);
-
-    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.016, 5, 8), trimMat);
-    tie.position.set(0, 0.04, -0.175);
-    tie.rotation.x = Math.PI / 2;
-    hairGroup.add(tie);
-
-    const ponyUpper = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.052, 0.072, 0.19, 6),
-      hairMat,
-    );
-    ponyUpper.position.set(0, -0.06, -0.2);
-    ponyUpper.rotation.x = 0.28;
-    ponyUpper.castShadow = true;
-    hairGroup.add(ponyUpper);
-
-    const ponyLower = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.21, 6), hairMat);
-    ponyLower.position.set(0, -0.22, -0.235);
-    ponyLower.rotation.x = Math.PI + 0.16;
-    ponyLower.castShadow = true;
-    hairGroup.add(ponyLower);
-
-    group.add(hairGroup);
-
-    // Expressive eyes on open face
-    const eyeMat = flatMat('#111827', { roughness: 0.35, metalness: 0.05 });
-    const glintMat = flatMat('#ffffff', {
-      roughness: 0.1,
-      emissive: '#ffffff',
-      emissiveIntensity: 0.4,
-    });
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.034, 0.018), eyeMat);
-      eye.position.set(side * 0.055, 0.045, 0.125);
-      group.add(eye);
-
-      const glint = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.02), glintMat);
-      glint.position.set(side * 0.055 + 0.008, 0.054, 0.127);
-      group.add(glint);
-    }
+    group.add(faceAndHair);
 
     if (armorTrim === 'none') {
       return group;
@@ -303,26 +535,26 @@ export function createHelmMesh(
         emissiveIntensity: isDom ? 1.15 : 0.9,
       });
       const cowl = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.168, 0.18, 0.14, 8),
+        new THREE.CylinderGeometry(0.172, 0.184, 0.14, 8),
         armorMat,
       );
-      cowl.position.set(0, 0.115, -0.02);
+      cowl.position.set(0, 0.12, -0.02);
       cowl.castShadow = true;
       group.add(cowl);
 
       const earL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.12), darkMat);
-      earL.position.set(-0.165, 0.04, 0.01);
+      earL.position.set(-0.17, 0.04, 0.01);
       group.add(earL);
 
       const earR = earL.clone();
-      earR.position.x = 0.165;
+      earR.position.x = 0.17;
       group.add(earR);
 
       const visorStrip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.055, 0.06),
+        new THREE.BoxGeometry(0.245, 0.055, 0.06),
         visorMat,
       );
-      visorStrip.position.set(0, 0.072, 0.135);
+      visorStrip.position.set(0, 0.072, 0.142);
       group.add(visorStrip);
 
       const lamp = new THREE.Mesh(
@@ -330,40 +562,40 @@ export function createHelmMesh(
         flatMat('#fef08a', { emissive: '#facc15', emissiveIntensity: 1.0 }),
       );
       lamp.rotation.x = Math.PI / 2;
-      lamp.position.set(0.12, 0.165, 0.125);
+      lamp.position.set(0.12, 0.17, 0.13);
       group.add(lamp);
 
       const antenna = new THREE.Mesh(
         new THREE.CylinderGeometry(0.008, 0.011, 0.2, 5),
         darkMat,
       );
-      antenna.position.set(-0.185, 0.22, -0.03);
+      antenna.position.set(-0.188, 0.22, -0.03);
       antenna.rotation.z = 0.12;
       group.add(antenna);
 
       return group;
     }
 
-    // Ornate Valkyrie open-face armored circlet / tiara
+    // Ornate Valkyrie open-face armored circlet / tiara with faceted diamond crest
     const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.162, 0.162, 0.045, 8),
+      new THREE.CylinderGeometry(0.168, 0.168, 0.046, 8),
       trimMat,
     );
-    band.position.set(0, 0.115, 0);
+    band.position.set(0, 0.118, 0);
     group.add(band);
 
-    const diadem = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 4), armorMat);
-    diadem.position.set(0, 0.17, 0.155);
+    const diadem = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.145, 4), armorMat);
+    diadem.position.set(0, 0.175, 0.16);
     diadem.rotation.x = 0.22;
     group.add(diadem);
 
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), plumeMat);
-    gem.position.set(0, 0.145, 0.178);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.03, 0), plumeMat);
+    gem.position.set(0, 0.148, 0.184);
     group.add(gem);
 
     for (const side of [-1, 1]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.095, 0.13), armorMat);
-      wing.position.set(side * 0.165, 0.14, -0.01);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.098, 0.135), armorMat);
+      wing.position.set(side * 0.17, 0.142, -0.01);
       wing.rotation.z = side * -0.22;
       wing.rotation.x = -0.18;
       group.add(wing);
@@ -373,7 +605,7 @@ export function createHelmMesh(
       const hornMat = flatMat('#fef3c7', { metalness: 0.2, roughness: 0.45 });
       for (const side of [-1, 1]) {
         const horn = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.2, 5), hornMat);
-        horn.position.set(side * 0.175, 0.21, 0.01);
+        horn.position.set(side * 0.18, 0.215, 0.01);
         horn.rotation.z = side * -0.68;
         horn.rotation.x = 0.12;
         group.add(horn);
@@ -384,29 +616,13 @@ export function createHelmMesh(
   }
 
   if (armorTrim === 'none') {
-    const hairMat = flatMat(hairColor, { roughness: 0.8, metalness: 0.04 });
-    const hairGroup = new THREE.Group();
-    hairGroup.name = 'hair_male';
-
-    const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.095, 0.265), hairMat);
-    topCap.position.set(0, 0.145, -0.005);
-    topCap.castShadow = true;
-    hairGroup.add(topCap);
-
-    const backHair = new THREE.Mesh(new THREE.BoxGeometry(0.255, 0.16, 0.08), hairMat);
-    backHair.position.set(0, 0.055, -0.115);
-    hairGroup.add(backHair);
-
-    group.add(hairGroup);
-
-    // Friendly open eyes on unarmored male face
-    const eyeMat = flatMat('#111827', { roughness: 0.35, metalness: 0.05 });
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.03, 0.018), eyeMat);
-      eye.position.set(side * 0.055, 0.042, 0.125);
-      group.add(eye);
-    }
-
+    const faceAndHair = createSculptedHeadAndFace(
+      'male',
+      hairColor,
+      skinColor,
+      brassMat,
+    );
+    group.add(faceAndHair);
     return group;
   }
 
@@ -473,51 +689,79 @@ export function createHelmMesh(
     return group;
   }
 
+  // Refined Aço-inspired medieval faceted full helm
+  const badgeMat = spec.trimColor ? trimMat : brassMat;
+
   // Main faceted full helm dome
   const dome = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.17, 0.185, 0.24, 8),
+    new THREE.CylinderGeometry(0.172, 0.188, 0.235, 8),
     armorMat,
   );
-  dome.position.y = 0.04;
+  dome.position.y = 0.038;
   dome.castShadow = true;
   group.add(dome);
 
-  // Crown cap
+  // Tapered faceted crown cap
   const crown = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.11, 0.17, 0.08, 8),
+    new THREE.CylinderGeometry(0.098, 0.172, 0.09, 8),
     armorMat,
   );
-  crown.position.y = 0.19;
+  crown.position.y = 0.195;
   crown.castShadow = true;
   group.add(crown);
 
-  // Visor slit
-  const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.048, 0.06),
-    flatMat('#111827', { roughness: 0.9 }),
-  );
-  visor.position.set(0, 0.03, 0.16);
+  // Dark recessed visor slit
+  const visorMat = flatMat('#0f172a', { roughness: 0.92, metalness: 0.15 });
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.046, 0.056), visorMat);
+  visor.position.set(0, 0.042, 0.162);
   group.add(visor);
 
-  // Vertical nose-guard
-  const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.15, 0.04), trimMat);
-  noseGuard.position.set(0, 0.02, 0.185);
+  // Lower faceplate breathing grille slats
+  for (const offsetX of [-0.048, 0, 0.048]) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.068, 0.024), visorMat);
+    slat.position.set(offsetX, -0.028, 0.174);
+    group.add(slat);
+  }
+
+  // Vertical nose-guard ridge
+  const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.155, 0.042), trimMat);
+  noseGuard.position.set(0, 0.022, 0.186);
   group.add(noseGuard);
 
-  // Brow trim band (highlighted on (t), (g), God, Dragon)
+  // Faceted brass/trim diamond brow badge
+  const browBadge = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), badgeMat);
+  browBadge.position.set(0, 0.1, 0.188);
+  browBadge.scale.set(0.86, 1.15, 0.45);
+  group.add(browBadge);
+
+  // Brow trim band
   const browBand = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.178, 0.178, 0.032, 8),
+    new THREE.CylinderGeometry(0.18, 0.18, 0.03, 8),
     trimMat,
   );
-  browBand.position.y = 0.095;
+  browBand.position.y = 0.098;
   group.add(browBand);
 
-  // Lower jaw guard trim
+  // Sculpted side cheek guards & small brass diamond side bosses (aletas)
+  for (const side of [-1, 1]) {
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.145, 0.12), darkMat);
+    cheek.position.set(side * 0.176, -0.005, 0.032);
+    cheek.rotation.y = side * -0.14;
+    cheek.castShadow = true;
+    group.add(cheek);
+
+    const earBoss = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), badgeMat);
+    earBoss.position.set(side * 0.198, 0.032, 0.01);
+    earBoss.scale.set(0.45, 1.0, 1.0);
+    group.add(earBoss);
+  }
+
+  // Lower jaw / gorget trim band
   const chinTrim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.188, 0.18, 0.032, 8),
+    new THREE.CylinderGeometry(0.19, 0.182, 0.034, 8),
     trimMat,
   );
-  chinTrim.position.y = -0.065;
+  chinTrim.position.y = -0.068;
   group.add(chinTrim);
 
   if (spec.hasHorns) {
@@ -542,17 +786,22 @@ export function createHelmMesh(
     dragonCrest.position.set(0, 0.25, -0.02);
     group.add(dragonCrest);
   } else {
-    // Classic OSRS Full Helm plume/crest
-    const plume = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.11, 0.22), plumeMat);
-    plume.position.set(0, 0.25, -0.02);
+    // Swept medieval crest & layered plume tail
+    const crestBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.038, 0.048, 0.21),
+      badgeMat,
+    );
+    crestBase.position.set(0, 0.235, -0.015);
+    group.add(crestBase);
+
+    const plume = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.095, 0.23), plumeMat);
+    plume.position.set(0, 0.272, -0.03);
+    plume.rotation.x = -0.14;
     group.add(plume);
 
-    const plumeTail = new THREE.Mesh(
-      new THREE.BoxGeometry(0.042, 0.12, 0.07),
-      plumeMat,
-    );
-    plumeTail.position.set(0, 0.17, -0.15);
-    plumeTail.rotation.x = 0.35;
+    const plumeTail = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.15, 5), plumeMat);
+    plumeTail.position.set(0, 0.19, -0.165);
+    plumeTail.rotation.x = Math.PI + 0.48;
     group.add(plumeTail);
   }
 
@@ -562,6 +811,7 @@ export function createHelmMesh(
 export function createTorsoArmorMesh(
   armorTrim: ArmorTrim,
   bodyType: CharacterBodyType = 'male',
+  skinColor = '#e5b887',
 ): THREE.Group {
   const spec = ARMOR_SETS[armorTrim];
   const group = new THREE.Group();
@@ -579,123 +829,324 @@ export function createTorsoArmorMesh(
   const trimMat = spec.trimColor
     ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
     : darkMat;
+  const brassMat = flatMat(VAU_BRASS, { metalness: 0.72, roughness: 0.26 });
+  const leatherMat = flatMat(VAU_LEATHER_PRIMARY, { metalness: 0.08, roughness: 0.76 });
+  const leatherDarkMat = flatMat(VAU_LEATHER_DARK, {
+    metalness: 0.06,
+    roughness: 0.82,
+  });
+  const kingfisherMat = flatMat(VAU_KINGFISHER, {
+    metalness: 0.3,
+    roughness: 0.25,
+    emissive: '#0f4c45',
+    emissiveIntensity: 0.16,
+  });
 
-  // Tapered OSRS platebody chest (hourglass cuirass for female)
+  // Tapered chest / tunic core (hourglass silhouette for female)
   const chest = new THREE.Mesh(
     isFemale
-      ? new THREE.CylinderGeometry(0.205, 0.142, 0.54, 6)
-      : new THREE.CylinderGeometry(0.24, 0.19, 0.56, 6),
+      ? new THREE.CylinderGeometry(0.205, 0.145, 0.54, 6)
+      : new THREE.CylinderGeometry(0.242, 0.192, 0.56, 6),
     armorMat,
   );
-  chest.scale.set(isFemale ? 1.06 : 1.12, 1, 0.72);
+  chest.scale.set(isFemale ? 1.06 : 1.12, 1, 0.74);
   chest.castShadow = true;
   group.add(chest);
 
-  // Sculpted pectoral breastplate ridge
+  if (armorTrim === 'none') {
+    const skinMat = flatMat(skinColor, { roughness: 0.82, metalness: 0.04 });
+
+    // Tunic neckline & subtle collar depth
+    const collarRim = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        isFemale ? 0.135 : 0.148,
+        isFemale ? 0.16 : 0.175,
+        0.055,
+        6,
+      ),
+      darkMat,
+    );
+    collarRim.position.set(0, 0.255, 0.01);
+    collarRim.scale.set(1.05, 1, 0.78);
+    group.add(collarRim);
+
+    const neckV = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.095, 4), skinMat);
+    neckV.position.set(0, 0.225, isFemale ? 0.138 : 0.155);
+    neckV.rotation.x = Math.PI;
+    neckV.scale.set(1.0, 1.0, 0.35);
+    group.add(neckV);
+
+    // Subtle medieval tunic chest fold & lower tunic hem
+    const tunicFront = new THREE.Mesh(
+      isFemale
+        ? new THREE.BoxGeometry(0.31, 0.23, 0.115)
+        : new THREE.BoxGeometry(0.37, 0.25, 0.125),
+      armorMat,
+    );
+    tunicFront.position.set(0, 0.085, isFemale ? 0.085 : 0.092);
+    tunicFront.castShadow = true;
+    group.add(tunicFront);
+
+    const tunicHem = new THREE.Mesh(
+      isFemale
+        ? new THREE.CylinderGeometry(0.155, 0.185, 0.09, 6)
+        : new THREE.CylinderGeometry(0.2, 0.225, 0.09, 6),
+      armorMat,
+    );
+    tunicHem.position.set(0, -0.285, 0);
+    tunicHem.scale.set(isFemale ? 1.06 : 1.12, 1, 0.74);
+    group.add(tunicHem);
+
+    // Diagonal leather cross-strap (Vau tiracolo / bandolier) with brass buckle
+    const strapFront = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06, isFemale ? 0.52 : 0.57, 0.028),
+      leatherMat,
+    );
+    strapFront.position.set(0, 0.02, isFemale ? 0.15 : 0.162);
+    strapFront.rotation.z = -0.58;
+    strapFront.castShadow = true;
+    group.add(strapFront);
+
+    const strapBack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06, isFemale ? 0.52 : 0.57, 0.026),
+      leatherMat,
+    );
+    strapBack.position.set(0, 0.02, isFemale ? -0.135 : -0.148);
+    strapBack.rotation.z = 0.58;
+    group.add(strapBack);
+
+    const strapBuckle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.072, 0.056, 0.036),
+      brassMat,
+    );
+    strapBuckle.position.set(isFemale ? 0.055 : 0.068, 0.11, isFemale ? 0.158 : 0.17);
+    strapBuckle.rotation.z = -0.58;
+    group.add(strapBuckle);
+
+    // Leather waist belt + central kingfisher diamond buckle + hip pouch
+    const belt = new THREE.Mesh(
+      isFemale
+        ? new THREE.BoxGeometry(0.34, 0.068, 0.25)
+        : new THREE.BoxGeometry(0.43, 0.074, 0.29),
+      leatherDarkMat,
+    );
+    belt.position.set(0, -0.24, 0);
+    group.add(belt);
+
+    const buckleFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(0.092, 0.076, 0.042),
+      brassMat,
+    );
+    buckleFrame.position.set(0, -0.24, isFemale ? 0.128 : 0.148);
+    group.add(buckleFrame);
+
+    const buckleGem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.026, 0),
+      kingfisherMat,
+    );
+    buckleGem.position.set(0, -0.24, isFemale ? 0.154 : 0.174);
+    buckleGem.scale.set(0.9, 1.05, 0.45);
+    group.add(buckleGem);
+
+    const hipPouch = new THREE.Mesh(
+      new THREE.BoxGeometry(0.085, 0.105, 0.065),
+      leatherMat,
+    );
+    hipPouch.position.set(isFemale ? -0.165 : -0.205, -0.265, 0.085);
+    hipPouch.rotation.y = -0.35;
+    hipPouch.castShadow = true;
+    group.add(hipPouch);
+
+    const pouchClasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.018, 0), brassMat);
+    pouchClasp.position.set(isFemale ? -0.175 : -0.218, -0.255, 0.118);
+    group.add(pouchClasp);
+
+    // Layered leather shoulder pauldrons (Vau adventurer silhouette)
+    const pauldronX = isFemale ? 0.242 : 0.288;
+    const pauldronRadius = isFemale ? 0.102 : 0.12;
+    for (const side of [-1, 1]) {
+      const leatherPad = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(pauldronRadius, 0),
+        leatherMat,
+      );
+      leatherPad.position.set(side * pauldronX, 0.2, 0);
+      leatherPad.scale.set(1.06, 0.85, 1.04);
+      leatherPad.castShadow = true;
+      group.add(leatherPad);
+
+      const lowerLame = new THREE.Mesh(
+        new THREE.TorusGeometry(isFemale ? 0.095 : 0.112, 0.018, 4, 6),
+        leatherDarkMat,
+      );
+      lowerLame.position.set(side * pauldronX, 0.155, 0);
+      lowerLame.rotation.x = Math.PI / 2;
+      group.add(lowerLame);
+
+      const padStud = new THREE.Mesh(new THREE.OctahedronGeometry(0.024, 0), brassMat);
+      padStud.position.set(side * (pauldronX + pauldronRadius * 0.96), 0.195, 0);
+      padStud.scale.set(0.42, 1.0, 1.0);
+      group.add(padStud);
+
+      const padGem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.015, 0),
+        kingfisherMat,
+      );
+      padGem.position.set(side * (pauldronX + pauldronRadius * 1.04), 0.195, 0);
+      padGem.scale.set(0.4, 0.9, 0.9);
+      group.add(padGem);
+    }
+
+    return group;
+  }
+
+  // Armored sets: thicker faceted pectoral breastplate + beveled V-chest ridge
+  const accentMat = spec.trimColor ? trimMat : brassMat;
+
   const breastplate = new THREE.Mesh(
     isFemale
-      ? new THREE.BoxGeometry(0.32, 0.21, 0.14)
-      : new THREE.BoxGeometry(0.38, 0.24, 0.14),
+      ? new THREE.BoxGeometry(0.33, 0.23, 0.155)
+      : new THREE.BoxGeometry(0.4, 0.26, 0.165),
     armorMat,
   );
-  breastplate.position.set(0, 0.1, isFemale ? 0.095 : 0.1);
+  breastplate.position.set(0, 0.105, isFemale ? 0.095 : 0.102);
   breastplate.castShadow = true;
   group.add(breastplate);
 
-  // Waist belt (cinched for female)
+  // Faceted pectoral bevel chevron plates
+  const bevelZ = isFemale ? 0.166 : 0.178;
+  for (const side of [-1, 1]) {
+    const chestBevel = new THREE.Mesh(
+      new THREE.BoxGeometry(isFemale ? 0.155 : 0.185, 0.03, 0.032),
+      accentMat,
+    );
+    chestBevel.position.set(side * (isFemale ? 0.072 : 0.088), 0.035, bevelZ);
+    chestBevel.rotation.z = side * 0.34;
+    group.add(chestBevel);
+  }
+
+  // Layered horizontal fauld / abdomen armor bands (Aço segmented cuirass)
+  for (const [bandY, bandScale] of [
+    [-0.068, 0.96],
+    [-0.152, 0.9],
+  ] as const) {
+    const fauldBand = new THREE.Mesh(
+      isFemale
+        ? new THREE.CylinderGeometry(0.185 * bandScale, 0.175 * bandScale, 0.062, 6)
+        : new THREE.CylinderGeometry(0.232 * bandScale, 0.22 * bandScale, 0.068, 6),
+      darkMat,
+    );
+    fauldBand.position.set(0, bandY, 0.008);
+    fauldBand.scale.set(isFemale ? 1.07 : 1.13, 1, 0.78);
+    fauldBand.castShadow = true;
+    group.add(fauldBand);
+  }
+
+  // Reinforced waist belt with faceted diamond buckle
   const belt = new THREE.Mesh(
     isFemale
-      ? new THREE.BoxGeometry(0.33, 0.065, 0.24)
-      : new THREE.BoxGeometry(0.42, 0.07, 0.28),
-    darkMat,
+      ? new THREE.BoxGeometry(0.34, 0.068, 0.25)
+      : new THREE.BoxGeometry(0.43, 0.074, 0.29),
+    leatherDarkMat,
   );
   belt.position.set(0, -0.24, 0);
   group.add(belt);
 
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.075, 0.04), trimMat);
-  buckle.position.set(0, -0.24, isFemale ? 0.125 : 0.145);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.094, 0.076, 0.044), accentMat);
+  buckle.position.set(0, -0.24, isFemale ? 0.128 : 0.148);
   group.add(buckle);
 
-  if (armorTrim !== 'none') {
-    const pauldronX = isFemale ? 0.245 : 0.29;
-    const pauldronRadius = isFemale ? 0.108 : 0.125;
+  const buckleDiamond = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.026, 0),
+    spec.emblem === 'none' ? flatMat(spec.plumeColor, { roughness: 0.35 }) : trimMat,
+  );
+  buckleDiamond.position.set(0, -0.24, isFemale ? 0.154 : 0.174);
+  buckleDiamond.scale.set(0.9, 1.05, 0.45);
+  group.add(buckleDiamond);
 
-    // Shoulder pauldrons
-    const leftPauldron = new THREE.Mesh(
+  // Layered faceted shoulder pauldrons
+  const pauldronX = isFemale ? 0.245 : 0.29;
+  const pauldronRadius = isFemale ? 0.11 : 0.128;
+
+  for (const side of [-1, 1]) {
+    const pauldron = new THREE.Mesh(
       new THREE.DodecahedronGeometry(pauldronRadius, 0),
       armorMat,
     );
-    leftPauldron.position.set(-pauldronX, 0.2, 0);
-    leftPauldron.scale.set(1.05, 0.88, 1.05);
-    leftPauldron.castShadow = true;
-    group.add(leftPauldron);
+    pauldron.position.set(side * pauldronX, 0.205, 0);
+    pauldron.scale.set(1.08, 0.9, 1.06);
+    pauldron.castShadow = true;
+    group.add(pauldron);
 
-    const rightPauldron = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(pauldronRadius, 0),
-      armorMat,
+    const pauldronLame = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        pauldronRadius * 0.92,
+        pauldronRadius * 1.02,
+        0.048,
+        6,
+      ),
+      darkMat,
     );
-    rightPauldron.position.set(pauldronX, 0.2, 0);
-    rightPauldron.scale.set(1.05, 0.88, 1.05);
-    rightPauldron.castShadow = true;
-    group.add(rightPauldron);
+    pauldronLame.position.set(side * pauldronX, 0.145, 0);
+    group.add(pauldronLame);
 
-    // Trim borders on chest & pauldrons for trimmed/god/dragon sets
-    if (spec.trimColor) {
-      const trimX = isFemale ? 0.145 : 0.18;
-      const trimW = isFemale ? 0.31 : 0.38;
-      const trimZ = isFemale ? 0.158 : 0.165;
+    const pauldronBoss = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.026, 0),
+      accentMat,
+    );
+    pauldronBoss.position.set(side * (pauldronX + pauldronRadius * 1.02), 0.2, 0);
+    pauldronBoss.scale.set(0.45, 1.05, 1.05);
+    group.add(pauldronBoss);
+  }
 
-      const leftTrim = new THREE.Mesh(
-        new THREE.BoxGeometry(0.032, 0.46, 0.03),
+  // Trim borders on chest & pauldrons for trimmed/god/dragon sets
+  if (spec.trimColor) {
+    const trimX = isFemale ? 0.15 : 0.185;
+    const trimW = isFemale ? 0.32 : 0.39;
+    const trimZ = isFemale ? 0.168 : 0.178;
+
+    const leftTrim = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.46, 0.03), trimMat);
+    leftTrim.position.set(-trimX, 0.01, trimZ);
+    group.add(leftTrim);
+
+    const rightTrim = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.46, 0.03), trimMat);
+    rightTrim.position.set(trimX, 0.01, trimZ);
+    group.add(rightTrim);
+
+    const collarTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(trimW, 0.034, 0.035),
+      trimMat,
+    );
+    collarTrim.position.set(0, 0.235, trimZ);
+    group.add(collarTrim);
+
+    const hemTrim = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.034, 0.035), trimMat);
+    hemTrim.position.set(0, -0.19, trimZ);
+    group.add(hemTrim);
+
+    for (const side of [-1, 1]) {
+      const pauldronTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(isFemale ? 0.104 : 0.12, 0.018, 4, 6),
         trimMat,
       );
-      leftTrim.position.set(-trimX, 0.01, trimZ);
-      group.add(leftTrim);
-
-      const rightTrim = new THREE.Mesh(
-        new THREE.BoxGeometry(0.032, 0.46, 0.03),
-        trimMat,
-      );
-      rightTrim.position.set(trimX, 0.01, trimZ);
-      group.add(rightTrim);
-
-      const collarTrim = new THREE.Mesh(
-        new THREE.BoxGeometry(trimW, 0.034, 0.035),
-        trimMat,
-      );
-      collarTrim.position.set(0, 0.23, trimZ);
-      group.add(collarTrim);
-
-      const hemTrim = new THREE.Mesh(
-        new THREE.BoxGeometry(trimW, 0.034, 0.035),
-        trimMat,
-      );
-      hemTrim.position.set(0, -0.19, trimZ);
-      group.add(hemTrim);
-
-      const leftPauldronTrim = new THREE.Mesh(
-        new THREE.TorusGeometry(isFemale ? 0.1 : 0.115, 0.018, 4, 6),
-        trimMat,
-      );
-      leftPauldronTrim.position.set(-pauldronX, 0.17, 0);
-      leftPauldronTrim.rotation.x = Math.PI / 2;
-      group.add(leftPauldronTrim);
-
-      const rightPauldronTrim = new THREE.Mesh(
-        new THREE.TorusGeometry(isFemale ? 0.1 : 0.115, 0.018, 4, 6),
-        trimMat,
-      );
-      rightPauldronTrim.position.set(pauldronX, 0.17, 0);
-      rightPauldronTrim.rotation.x = Math.PI / 2;
-      group.add(rightPauldronTrim);
+      pauldronTrim.position.set(side * pauldronX, 0.17, 0);
+      pauldronTrim.rotation.x = Math.PI / 2;
+      group.add(pauldronTrim);
     }
   }
 
-  // Raised God / Dragon / Terran / Dominion emblem on chest
+  // Raised God / Dragon / Terran / Dominion emblem on chest, or Aço diamond boss when none
   const chestEmblem = createGodEmblemMesh(spec, isFemale ? 0.94 : 1.05);
   if (chestEmblem) {
-    chestEmblem.position.set(0, 0.07, isFemale ? 0.175 : 0.182);
+    chestEmblem.position.set(0, 0.085, isFemale ? 0.182 : 0.192);
     group.add(chestEmblem);
+  } else {
+    const diamondBoss = new THREE.Mesh(
+      new THREE.OctahedronGeometry(isFemale ? 0.038 : 0.044, 0),
+      accentMat,
+    );
+    diamondBoss.position.set(0, 0.08, isFemale ? 0.178 : 0.19);
+    diamondBoss.scale.set(0.88, 1.15, 0.48);
+    group.add(diamondBoss);
   }
 
   if (armorTrim === 'terran_marine' || armorTrim === 'dominion_sovereign') {
@@ -960,32 +1411,95 @@ export function createShinArmorMesh(armorTrim: ArmorTrim): THREE.Group {
   const trimMat = spec.trimColor
     ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
     : darkMat;
+  const brassMat = flatMat(VAU_BRASS, { metalness: 0.72, roughness: 0.26 });
+  const leatherMat = flatMat(VAU_LEATHER_PRIMARY, { metalness: 0.08, roughness: 0.76 });
+  const leatherLightMat = flatMat(VAU_LEATHER_LIGHT, {
+    metalness: 0.08,
+    roughness: 0.74,
+  });
+  const leatherDarkMat = flatMat(VAU_LEATHER_DARK, {
+    metalness: 0.06,
+    roughness: 0.82,
+  });
+  const kingfisherMat = flatMat(VAU_KINGFISHER, {
+    metalness: 0.3,
+    roughness: 0.25,
+    emissive: '#0f4c45',
+    emissiveIntensity: 0.14,
+  });
 
+  // Tapered shin greave / leg wrap spanning knee (Y = 0) down to ankle (Y = -0.32)
   const shin = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.08, 0.07, 0.28, 6),
-    armorMat,
+    new THREE.CylinderGeometry(0.082, 0.068, 0.31, 6),
+    armorTrim === 'none' ? leatherMat : armorMat,
   );
-  shin.position.y = -0.15;
+  shin.position.y = -0.16;
   shin.castShadow = true;
   group.add(shin);
 
-  if (spec.trimColor) {
-    const cuffTrim = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.084, 0.084, 0.032, 6),
-      trimMat,
+  // Crisp faceted diamond knee-guard (Vau/Aço poleyn)
+  const kneeBezel = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.062, 0),
+    armorTrim === 'none' ? leatherDarkMat : spec.trimColor ? trimMat : brassMat,
+  );
+  kneeBezel.position.set(0, -0.022, 0.056);
+  kneeBezel.scale.set(0.92, 1.05, 0.42);
+  kneeBezel.castShadow = true;
+  group.add(kneeBezel);
+
+  const kneeCrest = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.042, 0),
+    armorTrim === 'none' ? leatherLightMat : armorMat,
+  );
+  kneeCrest.position.set(0, -0.022, 0.066);
+  kneeCrest.scale.set(0.84, 0.96, 0.48);
+  group.add(kneeCrest);
+
+  const kneeStud = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.018, 0),
+    armorTrim === 'none' ? brassMat : spec.trimColor ? trimMat : kingfisherMat,
+  );
+  kneeStud.position.set(0, -0.022, 0.082);
+  kneeStud.scale.set(0.85, 0.95, 0.45);
+  group.add(kneeStud);
+
+  if (armorTrim === 'none') {
+    // Vau strapped leather shin wraps
+    for (const strapY of [-0.155, -0.278]) {
+      const strap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.078, 0.074, 0.032, 6),
+        leatherDarkMat,
+      );
+      strap.position.y = strapY;
+      group.add(strap);
+
+      const strapBuckle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.018, 0.028, 0.028),
+        brassMat,
+      );
+      strapBuckle.position.set(0.074, strapY, 0.01);
+      group.add(strapBuckle);
+    }
+  } else {
+    // Faceted front greave ridge & layered calf/ankle bands
+    const shinRidge = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.23, 0.03), darkMat);
+    shinRidge.position.set(0, -0.175, 0.058);
+    group.add(shinRidge);
+
+    const calfBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.076, 0.034, 6),
+      darkMat,
     );
-    cuffTrim.position.y = -0.27;
-    group.add(cuffTrim);
+    calfBand.position.y = -0.14;
+    group.add(calfBand);
+
+    const ankleCuff = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.078, 0.038, 6),
+      spec.trimColor ? trimMat : brassMat,
+    );
+    ankleCuff.position.y = -0.295;
+    group.add(ankleCuff);
   }
-
-  const boot = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.11, 0.24), darkMat);
-  boot.position.set(0, -0.34, 0.04);
-  boot.castShadow = true;
-  group.add(boot);
-
-  const bootTrim = new THREE.Mesh(new THREE.BoxGeometry(0.156, 0.03, 0.16), trimMat);
-  bootTrim.position.set(0, -0.285, 0.01);
-  group.add(bootTrim);
 
   return group;
 }
@@ -998,14 +1512,61 @@ export function createUpperArmArmorMesh(armorTrim: ArmorTrim): THREE.Group {
     metalness: spec.metalness,
     roughness: spec.roughness,
   });
+  const darkMat = flatMat(spec.secondaryColor, {
+    metalness: spec.metalness,
+    roughness: spec.roughness + 0.1,
+  });
+  const trimMat = spec.trimColor
+    ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
+    : darkMat;
+  const brassMat = flatMat(VAU_BRASS, { metalness: 0.72, roughness: 0.26 });
+  const leatherMat = flatMat(VAU_LEATHER_PRIMARY, { metalness: 0.08, roughness: 0.76 });
+  const leatherDarkMat = flatMat(VAU_LEATHER_DARK, {
+    metalness: 0.06,
+    roughness: 0.82,
+  });
 
   const upper = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.074, 0.064, 0.26, 6),
+    new THREE.CylinderGeometry(0.075, 0.064, 0.255, 6),
     armorMat,
   );
-  upper.position.y = -0.13;
+  upper.position.y = -0.128;
   upper.castShadow = true;
   group.add(upper);
+
+  if (armorTrim === 'none') {
+    // Layered leather upper shoulder guard & bicep cuff (Vau sleeve silhouette)
+    const leatherGuard = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.083, 0.076, 0.072, 6),
+      leatherMat,
+    );
+    leatherGuard.position.y = -0.052;
+    leatherGuard.castShadow = true;
+    group.add(leatherGuard);
+
+    const bicepStrap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.072, 0.069, 0.032, 6),
+      leatherDarkMat,
+    );
+    bicepStrap.position.y = -0.195;
+    group.add(bicepStrap);
+  } else {
+    // Reinforced layered pauldron lame & bicep trim band
+    const upperLame = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.088, 0.08, 0.068, 6),
+      darkMat,
+    );
+    upperLame.position.y = -0.044;
+    upperLame.castShadow = true;
+    group.add(upperLame);
+
+    const bicepBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.074, 0.071, 0.032, 6),
+      spec.trimColor ? trimMat : brassMat,
+    );
+    bicepBand.position.y = -0.185;
+    group.add(bicepBand);
+  }
 
   return group;
 }
@@ -1028,29 +1589,82 @@ export function createForearmArmorMesh(
   const trimMat = spec.trimColor
     ? flatMat(spec.trimColor, { metalness: 0.72, roughness: 0.22 })
     : darkMat;
+  const brassMat = flatMat(VAU_BRASS, { metalness: 0.72, roughness: 0.26 });
+  const leatherMat = flatMat(VAU_LEATHER_PRIMARY, { metalness: 0.08, roughness: 0.76 });
+  const leatherDarkMat = flatMat(VAU_LEATHER_DARK, {
+    metalness: 0.06,
+    roughness: 0.82,
+  });
   const skinMat = flatMat(skinColor, { metalness: 0.05, roughness: 0.85 });
 
-  const forearm = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.064, 0.056, 0.24, 6),
-    armorMat,
-  );
-  forearm.position.y = -0.12;
-  forearm.castShadow = true;
-  group.add(forearm);
-
-  if (spec.trimColor) {
-    const wristTrim = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.062, 0.062, 0.03, 6),
-      trimMat,
+  if (armorTrim === 'none') {
+    // Cloth upper sleeve transitioning into a strapped leather bracer (Y = 0 to -0.255)
+    const sleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.065, 0.06, 0.105, 6),
+      armorMat,
     );
-    wristTrim.position.y = -0.22;
-    group.add(wristTrim);
-  }
+    sleeve.position.y = -0.052;
+    sleeve.castShadow = true;
+    group.add(sleeve);
 
-  const hand = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.095, 0.095), skinMat);
-  hand.position.y = -0.28;
-  hand.castShadow = true;
-  group.add(hand);
+    const bracer = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.064, 0.056, 0.145, 6),
+      leatherMat,
+    );
+    bracer.position.y = -0.172;
+    bracer.castShadow = true;
+    group.add(bracer);
+
+    const wristStrap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.061, 0.059, 0.03, 6),
+      leatherDarkMat,
+    );
+    wristStrap.position.y = -0.228;
+    group.add(wristStrap);
+
+    const bracerStud = new THREE.Mesh(new THREE.OctahedronGeometry(0.015, 0), brassMat);
+    bracerStud.position.set(0, -0.165, 0.058);
+    bracerStud.scale.set(0.85, 0.85, 0.45);
+    group.add(bracerStud);
+
+    // Subtle inner wrist skin collar joining cleanly to articulated glove_L / glove_R
+    const wristCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.045, 0.018, 6),
+      skinMat,
+    );
+    wristCollar.position.y = -0.246;
+    group.add(wristCollar);
+  } else {
+    // Faceted armored vambrace spanning elbow (Y = 0) down to wrist (Y = -0.255)
+    const forearm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.056, 0.245, 6),
+      armorMat,
+    );
+    forearm.position.y = -0.124;
+    forearm.castShadow = true;
+    group.add(forearm);
+
+    // Faceted elbow couter cap
+    const couter = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), darkMat);
+    couter.position.set(0, -0.016, -0.032);
+    couter.scale.set(0.92, 0.68, 0.72);
+    group.add(couter);
+
+    const wristTrim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.063, 0.061, 0.034, 6),
+      spec.trimColor ? trimMat : brassMat,
+    );
+    wristTrim.position.y = -0.228;
+    group.add(wristTrim);
+
+    // Recessed dark-iron inner wrist collar joining cleanly to articulated glove_L / glove_R
+    const wristInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.046, 0.016, 6),
+      darkMat,
+    );
+    wristInner.position.y = -0.247;
+    group.add(wristInner);
+  }
 
   return group;
 }
@@ -1359,30 +1973,52 @@ export function createSkillcapeMesh(capeId: SkillcapeId): SkillcapeBuildResult {
 
   const spec = SKILLCAPES[capeId];
   const primaryMat = flatMat(spec.primaryColor, {
-    metalness: 0.12,
-    roughness: 0.72,
+    metalness: 0.1,
+    roughness: 0.78,
+    side: THREE.DoubleSide,
+  });
+  const primaryShadeColor = new THREE.Color(spec.primaryColor)
+    .multiplyScalar(0.82)
+    .getStyle();
+  const primaryShadeMat = flatMat(primaryShadeColor, {
+    metalness: 0.08,
+    roughness: 0.84,
     side: THREE.DoubleSide,
   });
   const trimMat = flatMat(spec.trimColor, {
-    metalness: 0.28,
-    roughness: 0.5,
+    metalness: 0.36,
+    roughness: 0.42,
+    side: THREE.DoubleSide,
+  });
+  const goldHemMat = flatMat(VAU_BRASS, {
+    metalness: 0.65,
+    roughness: 0.3,
     side: THREE.DoubleSide,
   });
 
-  // Iconic OSRS Skillcape shoulder mantle & flared pads
-  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.16), primaryMat);
-  collar.position.set(0, 0.02, -0.04);
+  // Tailored medieval shoulder mantle & clasps
+  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.078, 0.155), primaryMat);
+  collar.position.set(0, 0.02, -0.042);
   group.add(collar);
 
-  const leftPad = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.22), trimMat);
-  leftPad.position.set(-0.27, 0.04, 0.0);
-  leftPad.rotation.z = 0.18;
-  group.add(leftPad);
+  const collarPiping = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.02, 0.162),
+    trimMat,
+  );
+  collarPiping.position.set(0, 0.056, -0.042);
+  group.add(collarPiping);
 
-  const rightPad = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.22), trimMat);
-  rightPad.position.set(0.27, 0.04, 0.0);
-  rightPad.rotation.z = -0.18;
-  group.add(rightPad);
+  for (const side of [-1, 1]) {
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.085, 0.21), trimMat);
+    pad.position.set(side * 0.265, 0.04, 0.0);
+    pad.rotation.z = side * -0.18;
+    group.add(pad);
+
+    const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.024, 0), goldHemMat);
+    clasp.position.set(side * 0.225, 0.045, 0.095);
+    clasp.scale.set(0.9, 1.05, 0.45);
+    group.add(clasp);
+  }
 
   if (spec.animatedLava) {
     // Fire Cape: 5 articulated horizontal lava bands with animated emissive flow!
@@ -1426,16 +2062,16 @@ export function createSkillcapeMesh(capeId: SkillcapeId): SkillcapeBuildResult {
     return { group, updateLava };
   }
 
-  // Standard flared Skillcape drape (trapezoidal extruded sheet)
+  // Tailored flared medieval cape drape (trapezoidal extruded sheet)
   const drapeShape = new THREE.Shape();
   drapeShape.moveTo(-0.2, 0);
   drapeShape.lineTo(0.2, 0);
-  drapeShape.lineTo(0.29, -0.88);
-  drapeShape.lineTo(-0.29, -0.88);
+  drapeShape.lineTo(0.295, -0.88);
+  drapeShape.lineTo(-0.295, -0.88);
   drapeShape.closePath();
 
   const drapeGeo = new THREE.ExtrudeGeometry(drapeShape, {
-    depth: 0.03,
+    depth: 0.028,
     bevelEnabled: false,
   });
   const drape = new THREE.Mesh(drapeGeo, primaryMat);
@@ -1444,32 +2080,67 @@ export function createSkillcapeMesh(capeId: SkillcapeId): SkillcapeBuildResult {
   drape.castShadow = true;
   group.add(drape);
 
-  // Side vertical trim stripes
-  const leftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.88, 0.036), trimMat);
-  leftStripe.position.set(-0.215, -0.45, -0.14);
+  // Subtle vertical tailored cloth pleats along the back
+  for (const pleatX of [-0.1, 0.1]) {
+    const pleat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.036, 0.84, 0.032),
+      primaryShadeMat,
+    );
+    pleat.position.set(pleatX * 1.15, -0.44, -0.142);
+    pleat.rotation.x = 0.12;
+    pleat.rotation.z = pleatX < 0 ? -0.04 : 0.04;
+    group.add(pleat);
+  }
+
+  // Crisp side vertical trim borders
+  const leftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.88, 0.035), trimMat);
+  leftStripe.position.set(-0.22, -0.45, -0.142);
   leftStripe.rotation.x = 0.12;
-  leftStripe.rotation.z = -0.1;
+  leftStripe.rotation.z = -0.105;
   group.add(leftStripe);
 
-  const rightStripe = new THREE.Mesh(
-    new THREE.BoxGeometry(0.055, 0.88, 0.036),
-    trimMat,
-  );
-  rightStripe.position.set(0.215, -0.45, -0.14);
+  const rightStripe = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.88, 0.035), trimMat);
+  rightStripe.position.set(0.22, -0.45, -0.142);
   rightStripe.rotation.x = 0.12;
-  rightStripe.rotation.z = 0.1;
+  rightStripe.rotation.z = 0.105;
   group.add(rightStripe);
 
-  // Bottom hem trim
-  const bottomTrim = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.055, 0.038), trimMat);
+  // Tailored bottom trim hem + subtle upper gold piping
+  const bottomTrim = new THREE.Mesh(new THREE.BoxGeometry(0.59, 0.05, 0.038), trimMat);
   bottomTrim.position.set(0, -0.87, -0.19);
   bottomTrim.rotation.x = 0.12;
   group.add(bottomTrim);
 
+  const bottomPiping = new THREE.Mesh(
+    new THREE.BoxGeometry(0.57, 0.018, 0.04),
+    goldHemMat,
+  );
+  bottomPiping.position.set(0, -0.835, -0.186);
+  bottomPiping.rotation.x = 0.12;
+  group.add(bottomPiping);
+
+  // Kingfisher-inspired diamond & V-chevron lower-drape accent
+  const chevronGroup = new THREE.Group();
+  chevronGroup.position.set(0, -0.66, -0.188);
+  chevronGroup.rotation.x = 0.12;
+
+  const hemDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.03, 0), goldHemMat);
+  hemDiamond.position.set(0, 0.025, 0);
+  hemDiamond.scale.set(0.85, 1.15, 0.32);
+  chevronGroup.add(hemDiamond);
+
+  for (const side of [-1, 1]) {
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.018, 0.016), goldHemMat);
+    vBar.position.set(side * 0.038, -0.025, 0);
+    vBar.rotation.z = side * 0.58;
+    chevronGroup.add(vBar);
+  }
+  group.add(chevronGroup);
+
   // Back Skill Crest
   const crest = createCapeCrestMesh(capeId);
   if (crest) {
-    crest.position.set(0, -0.44, -0.165);
+    crest.position.set(0, -0.4, -0.162);
     crest.rotation.x = 0.12;
     group.add(crest);
   }

@@ -1,10 +1,19 @@
+import * as THREE from 'three';
 import {
   AmbientSoundscape,
   ClockSyncedOSRSRadio,
   OSRS_RADIO_PLAYLIST,
   OSRSSoundEngine,
 } from './audio';
-import { OSRSCharacterAvatar, type CharacterActionType } from './character';
+import {
+  OSRSCharacterAvatar,
+  type CharacterActionType,
+  type SkillAnimationContext,
+  type SkillAnimationFrameResult,
+} from './character';
+import { preloadCoreGlbAssets } from './character/glbAssetCache';
+import { resolveSkillClipId } from './character/skillAnimationSolver';
+import { SKILL_CLIPS } from './character/skillPosesData';
 import {
   GameEngine,
   createInitialPlayerState,
@@ -14,6 +23,7 @@ import {
   type ShopSlot,
 } from './engine';
 import { formatGp } from './engine/shopCatalog';
+import { getSkillTickDurationMs } from './engine/xpTable';
 import {
   LobbyNetworkClient,
   startVersionWatcher,
@@ -36,6 +46,7 @@ import type {
   SkillId,
   SkillcapeId,
   ToolId,
+  WorldInteractableKind,
   WorldInteractableNode,
 } from './types/contracts';
 import {
@@ -93,9 +104,122 @@ const SKILL_BADGE_LABELS: Record<SkillId, string> = {
   mining: 'Mining',
 };
 
+const CLIP_DRIVEN_SKILLS = new Set<SkillId>([
+  'woodcutting',
+  'mining',
+  'fishing',
+  'firemaking',
+  'cooking',
+]);
+
+const MAX_CONTACT_OFFSET_MAGNITUDE = 0.45;
+const REMOTE_SNAP_DISTANCE_SQ = 4.0 * 4.0;
+const REMOTE_SMOOTH_TAU_SEC = 0.08;
+const COOKED_READY_WINDOW_MS = 900;
+
+function extractClipImpactTip(
+  clipId: 'talho' | 'veio',
+  eventName: 'corte' | 'pedra',
+): THREE.Vector3 {
+  const frames = SKILL_CLIPS[clipId].frames;
+  const impactFrame =
+    frames.find((fr) => fr.event === eventName) ??
+    frames[clipId === 'talho' ? 19 : 20] ??
+    frames[0]!;
+  return new THREE.Vector3(
+    impactFrame.tip[0] / 100,
+    impactFrame.tip[1] / 100,
+    impactFrame.tip[2] / 100,
+  );
+}
+
+const IMPACT_REFERENCE_TIPS: Readonly<Record<'talho' | 'veio', THREE.Vector3>> = {
+  talho: extractClipImpactTip('talho', 'corte'),
+  veio: extractClipImpactTip('veio', 'pedra'),
+};
+
+function isSkillId(actionType: CharacterActionType): actionType is SkillId {
+  return (
+    actionType === 'woodcutting' ||
+    actionType === 'fishing' ||
+    actionType === 'cooking' ||
+    actionType === 'firemaking' ||
+    actionType === 'mining'
+  );
+}
+
+function resolveHeatSourceKind(
+  actionType: CharacterActionType,
+  targetNodeId: string | null,
+  nodeKind: WorldInteractableKind | null,
+): 'cooking_range' | 'campfire' | null {
+  if (actionType !== 'cooking') {
+    return null;
+  }
+  if (
+    nodeKind === 'campfire' ||
+    (targetNodeId !== null &&
+      (targetNodeId.startsWith('fire-') || targetNodeId.startsWith('campfire:')))
+  ) {
+    return 'campfire';
+  }
+  return 'cooking_range';
+}
+
+function getAppearanceLoadoutKey(loadout: CharacterLoadout): string {
+  return [
+    loadout.username,
+    loadout.armorTrim,
+    loadout.amulet,
+    loadout.cape,
+    loadout.skinColor,
+    loadout.bodyType ?? 'male',
+    loadout.hairColor ?? '',
+  ].join('|');
+}
+
+function getRemoteActionKey(presence: RemotePlayerPresence): string {
+  const act = presence.activeAction;
+  return `${act.type}|${act.startedAt}|${act.targetNodeId ?? ''}|${act.targetItem ?? ''}`;
+}
+
+function getDefaultRemoteSkillDurationMs(
+  actionType: CharacterActionType,
+  heldTool: ToolId,
+): number {
+  if (isSkillId(actionType)) {
+    return getSkillTickDurationMs(actionType, 1, heldTool);
+  }
+  return 2400;
+}
+
+interface CachedContactResult {
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+}
+
+interface PreStepActionSnapshot {
+  actionType: CharacterActionType;
+  startedAt: number;
+  targetNodeId: string | null;
+  targetItem: string | null;
+  heldTool: ToolId;
+  nodeKind: WorldInteractableKind | null;
+  heatSourceKind: 'cooking_range' | 'campfire' | null;
+  contactPoint: THREE.Vector3 | null;
+  contactNormal: THREE.Vector3 | null;
+}
+
 interface RemotePlayerEntry {
   presence: RemotePlayerPresence;
   avatar: OSRSCharacterAvatar;
+  targetPos: THREE.Vector3;
+  targetRotationY: number;
+  lastLoadoutKey: string;
+  lastObservedActionKey: string;
+  lastObservedElapsedMs: number;
+  estimatedDurationMs: number;
+  localPhaseSec: number;
 }
 
 export class OldLobbyApp {
@@ -138,6 +262,38 @@ export class OldLobbyApp {
   private lastNetworkSyncAt = 0;
   private lastCindermawRoarAt = 0;
   private isDisposed = false;
+  private pendingAfkCatchup = false;
+  private localCookedReady = false;
+  private localCookedReadyUntilMs = 0;
+  private lastCookingStartedAt = 0;
+  private cachedContactKey: string | null = null;
+  private cachedContactQx = Number.NaN;
+  private cachedContactQz = Number.NaN;
+  private cachedContactAction: CharacterActionType = 'idle';
+  private cachedContactResult: CachedContactResult | null = null;
+  private readonly cachedContactPoint = new THREE.Vector3();
+  private readonly cachedContactNormal = new THREE.Vector3();
+  private readonly preStepContactPoint = new THREE.Vector3();
+  private readonly preStepContactNormal = new THREE.Vector3();
+  private readonly preStepSnapshot: PreStepActionSnapshot = {
+    actionType: 'idle',
+    startedAt: 0,
+    targetNodeId: null,
+    targetItem: null,
+    heldTool: 'none',
+    nodeKind: null,
+    heatSourceKind: null,
+    contactPoint: null,
+    contactNormal: null,
+  };
+  private readonly localSkillContext: SkillAnimationContext = {};
+  private readonly remoteSkillContext: SkillAnimationContext = {};
+  private readonly tempActorPos = new THREE.Vector3();
+  private readonly tempLocalContact = new THREE.Vector3();
+  private readonly tempContactOffsetLocal = new THREE.Vector3();
+  private readonly tempFallbackContactPos = new THREE.Vector3();
+  private readonly tempWaterContactPos = new THREE.Vector3();
+  private readonly tempCookingSteamPos = new THREE.Vector3();
   private readonly tabInstanceId =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
@@ -299,6 +455,8 @@ export class OldLobbyApp {
         rotationY: 0,
       };
     }
+
+    void preloadCoreGlbAssets([initialState.loadout.heldTool]);
 
     this.world = new OakbridgeLobbyWorld(this.canvasHost, {
       onHoverChange: (hit) => this.handleWorldHover(hit),
@@ -738,6 +896,8 @@ export class OldLobbyApp {
       if (document.hidden || elapsed >= 300) {
         const dtMs = Math.min(5000, Math.max(16, elapsed));
         this.lastEngineTickMs = now;
+        this.pendingAfkCatchup = true;
+        this.capturePreStepActionSnapshot();
         const events = this.engine.step(dtMs, now);
         this.processEngineEvents(events);
       }
@@ -932,28 +1092,76 @@ export class OldLobbyApp {
   }
 
   private upsertRemotePlayer(presence: RemotePlayerPresence): void {
+    const terrainY = this.world.getTerrainHeight(
+      presence.position.x,
+      presence.position.z,
+    );
+    const appearanceKey = getAppearanceLoadoutKey(presence.loadout);
+    const actionKey = getRemoteActionKey(presence);
+    const remoteActionType = presence.activeAction.type as CharacterActionType;
     const existing = this.remotePlayers.get(presence.id);
+
     if (existing) {
       existing.presence = presence;
-      existing.avatar.setLoadout(presence.loadout);
-      existing.avatar.group.position.set(
-        presence.position.x,
-        this.world.getTerrainHeight(presence.position.x, presence.position.z),
-        presence.position.z,
-      );
-      existing.avatar.group.rotation.y = presence.position.rotationY;
+      if (appearanceKey !== existing.lastLoadoutKey) {
+        existing.lastLoadoutKey = appearanceKey;
+        existing.avatar.setLoadout(presence.loadout);
+      }
+      existing.targetPos.set(presence.position.x, terrainY, presence.position.z);
+      existing.targetRotationY = presence.position.rotationY;
+
+      if (
+        existing.avatar.group.position.distanceToSquared(existing.targetPos) >
+        REMOTE_SNAP_DISTANCE_SQ
+      ) {
+        existing.avatar.group.position.copy(existing.targetPos);
+        existing.avatar.group.rotation.y = presence.position.rotationY;
+      }
+
+      if (actionKey !== existing.lastObservedActionKey) {
+        existing.lastObservedActionKey = actionKey;
+        existing.lastObservedElapsedMs = presence.activeAction.elapsedSkillMs;
+        existing.estimatedDurationMs = getDefaultRemoteSkillDurationMs(
+          remoteActionType,
+          presence.loadout.heldTool,
+        );
+        existing.localPhaseSec =
+          Math.max(0, presence.activeAction.elapsedSkillMs) / 1000;
+      } else {
+        if (
+          presence.activeAction.elapsedSkillMs < existing.lastObservedElapsedMs - 200 &&
+          existing.lastObservedElapsedMs >= 1500
+        ) {
+          existing.estimatedDurationMs = Math.max(
+            1800,
+            Math.min(5200, existing.lastObservedElapsedMs),
+          );
+          existing.localPhaseSec =
+            Math.max(0, presence.activeAction.elapsedSkillMs) / 1000;
+        }
+        existing.lastObservedElapsedMs = presence.activeAction.elapsedSkillMs;
+      }
       return;
     }
 
     const avatar = new OSRSCharacterAvatar(presence.loadout);
-    avatar.group.position.set(
-      presence.position.x,
-      this.world.getTerrainHeight(presence.position.x, presence.position.z),
-      presence.position.z,
-    );
+    avatar.group.position.set(presence.position.x, terrainY, presence.position.z);
     avatar.group.rotation.y = presence.position.rotationY;
     this.world.setRemotePlayerObject(presence.id, avatar.group);
-    this.remotePlayers.set(presence.id, { presence, avatar });
+    this.remotePlayers.set(presence.id, {
+      presence,
+      avatar,
+      targetPos: new THREE.Vector3(presence.position.x, terrainY, presence.position.z),
+      targetRotationY: presence.position.rotationY,
+      lastLoadoutKey: appearanceKey,
+      lastObservedActionKey: actionKey,
+      lastObservedElapsedMs: presence.activeAction.elapsedSkillMs,
+      estimatedDurationMs: getDefaultRemoteSkillDurationMs(
+        remoteActionType,
+        presence.loadout.heldTool,
+      ),
+      localPhaseSec: Math.max(0, presence.activeAction.elapsedSkillMs) / 1000,
+    });
   }
 
   private removeRemotePlayer(playerId: string): void {
@@ -1278,6 +1486,318 @@ export class OldLobbyApp {
     this.network?.sendEmote(emoteId);
   }
 
+  private isNearActiveFire(x: number, z: number, maxDist = 1.5): boolean {
+    const maxDistSq = maxDist * maxDist;
+    for (const fire of this.engine.getFires()) {
+      const dx = fire.x - x;
+      const dz = fire.z - z;
+      if (dx * dx + dz * dz <= maxDistSq) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private resolveCachedLocalContact(
+    targetNodeId: string | null,
+    actorPos: { x: number; y: number; z: number },
+    actionType: CharacterActionType,
+    heatSourceKind: 'cooking_range' | 'campfire' | null,
+  ): CachedContactResult | null {
+    if (!targetNodeId) {
+      return null;
+    }
+
+    const qx = Math.round(actorPos.x * 20);
+    const qz = Math.round(actorPos.z * 20);
+    if (
+      this.cachedContactKey === targetNodeId &&
+      this.cachedContactQx === qx &&
+      this.cachedContactQz === qz &&
+      this.cachedContactAction === actionType
+    ) {
+      return this.cachedContactResult;
+    }
+
+    this.cachedContactKey = targetNodeId;
+    this.cachedContactQx = qx;
+    this.cachedContactQz = qz;
+    this.cachedContactAction = actionType;
+
+    if (actionType === 'cooking' && heatSourceKind === 'campfire') {
+      const fire = this.engine.getFires().find((f) => f.id === targetNodeId);
+      const node = fire ? null : this.world.getNodeById(targetNodeId);
+      const fx = fire ? fire.x : node?.position.x;
+      const fz = fire ? fire.z : node?.position.z;
+      if (fx !== undefined && fz !== undefined) {
+        const fy = this.world.getTerrainHeight(fx, fz) + 0.477;
+        this.cachedContactPoint.set(fx, fy, fz);
+        this.cachedContactNormal.set(0, 1, 0);
+        this.cachedContactResult = {
+          point: this.cachedContactPoint,
+          normal: this.cachedContactNormal,
+        };
+        return this.cachedContactResult;
+      }
+    }
+
+    let preferredY: number | undefined;
+    if (actionType === 'woodcutting') {
+      preferredY = actorPos.y + 0.97;
+    } else if (actionType === 'mining') {
+      preferredY = actorPos.y + 0.6;
+    }
+
+    this.tempActorPos.set(actorPos.x, actorPos.y, actorPos.z);
+    const hit = this.world.resolveSkillContactPoint(
+      targetNodeId,
+      this.tempActorPos,
+      preferredY,
+    );
+    if (hit) {
+      this.cachedContactPoint.copy(hit.point);
+      this.cachedContactNormal.copy(hit.normal);
+      this.cachedContactResult = {
+        point: this.cachedContactPoint,
+        normal: this.cachedContactNormal,
+      };
+    } else {
+      this.cachedContactResult = null;
+    }
+    return this.cachedContactResult;
+  }
+
+  private capturePreStepActionSnapshot(): void {
+    const state = this.engine.getState();
+    const action = state.activeAction;
+    const actionType = action.type as CharacterActionType;
+    const targetNodeId = action.targetNodeId ?? null;
+    const targetNode = targetNodeId ? this.world.getNodeById(targetNodeId) : null;
+    const nodeKind = targetNode?.kind ?? null;
+    const heatSourceKind = resolveHeatSourceKind(actionType, targetNodeId, nodeKind);
+
+    this.preStepSnapshot.actionType = actionType;
+    this.preStepSnapshot.startedAt = action.startedAt;
+    this.preStepSnapshot.targetNodeId = targetNodeId;
+    this.preStepSnapshot.targetItem = action.targetItem ?? null;
+    this.preStepSnapshot.heldTool = state.loadout.heldTool;
+    this.preStepSnapshot.nodeKind = nodeKind;
+    this.preStepSnapshot.heatSourceKind = heatSourceKind;
+
+    if (targetNodeId && isSkillId(actionType)) {
+      const contact = this.resolveCachedLocalContact(
+        targetNodeId,
+        state.position,
+        actionType,
+        heatSourceKind,
+      );
+      if (contact) {
+        this.preStepContactPoint.copy(contact.point);
+        this.preStepContactNormal.copy(contact.normal);
+        this.preStepSnapshot.contactPoint = this.preStepContactPoint;
+        this.preStepSnapshot.contactNormal = this.preStepContactNormal;
+      } else {
+        this.preStepSnapshot.contactPoint = null;
+        this.preStepSnapshot.contactNormal = null;
+      }
+    } else {
+      this.preStepSnapshot.contactPoint = null;
+      this.preStepSnapshot.contactNormal = null;
+    }
+  }
+
+  private resolveCookingSteamPosition(state: PlayerState): THREE.Vector3 {
+    if (
+      this.preStepSnapshot.actionType === 'cooking' &&
+      this.preStepSnapshot.contactPoint
+    ) {
+      return this.tempCookingSteamPos.copy(this.preStepSnapshot.contactPoint);
+    }
+
+    const targetNodeId =
+      state.activeAction.targetNodeId ?? this.preStepSnapshot.targetNodeId;
+    if (targetNodeId) {
+      const node = this.world.getNodeById(targetNodeId);
+      const heatSourceKind = resolveHeatSourceKind(
+        'cooking',
+        targetNodeId,
+        node?.kind ?? this.preStepSnapshot.nodeKind,
+      );
+      const contact = this.resolveCachedLocalContact(
+        targetNodeId,
+        state.position,
+        'cooking',
+        heatSourceKind,
+      );
+      if (contact) {
+        return this.tempCookingSteamPos.copy(contact.point);
+      }
+    }
+
+    const forwardX = Math.sin(state.position.rotationY) * 0.85;
+    const forwardZ = Math.cos(state.position.rotationY) * 0.85;
+    return this.tempCookingSteamPos.set(
+      state.position.x + forwardX,
+      state.position.y + 0.477,
+      state.position.z + forwardZ,
+    );
+  }
+
+  private findNearestNodeForRemoteSkill(
+    skill: SkillId,
+    x: number,
+    z: number,
+    nodes: readonly WorldInteractableNode[],
+  ): WorldInteractableNode | null {
+    let best: WorldInteractableNode | null = null;
+    let bestDistSq = 4.5 * 4.5;
+
+    for (const node of nodes) {
+      let matches = false;
+      switch (skill) {
+        case 'woodcutting':
+          matches = node.kind.endsWith('_tree');
+          break;
+        case 'mining':
+          matches = node.kind.endsWith('_rock');
+          break;
+        case 'fishing':
+          matches = node.kind.startsWith('fishing_spot_');
+          break;
+        case 'cooking':
+          matches = node.kind === 'campfire' || node.kind === 'cooking_range';
+          break;
+        case 'firemaking':
+          matches = node.kind === 'campfire';
+          break;
+      }
+      if (!matches) continue;
+
+      const dx = node.position.x - x;
+      const dz = node.position.z - z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        best = node;
+      }
+    }
+
+    return best;
+  }
+
+  private handleLocalSkillMarkerEvents(
+    frameResult: SkillAnimationFrameResult,
+    actionType: CharacterActionType,
+    targetNodeId: string | null,
+    nodeKind: WorldInteractableKind | null,
+    contact: CachedContactResult | null,
+    waterSurfaceY: number,
+    state: PlayerState,
+  ): void {
+    const events = frameResult.triggeredEvents;
+    if (events.length === 0) return;
+
+    const fallbackPos = this.tempFallbackContactPos.set(
+      state.position.x,
+      state.position.y + 0.9,
+      state.position.z,
+    );
+    const surfacePos = contact?.point ?? frameResult.contactWorldPos ?? fallbackPos;
+    const surfaceNormal = contact?.normal ?? undefined;
+    const toolPos = frameResult.contactWorldPos ?? contact?.point ?? fallbackPos;
+    const waterSrc = frameResult.contactWorldPos ?? contact?.point ?? fallbackPos;
+    const waterPos = this.tempWaterContactPos.set(
+      waterSrc.x,
+      waterSurfaceY,
+      waterSrc.z,
+    );
+    const resolvedNodeKind = nodeKind ?? undefined;
+
+    for (const marker of events) {
+      switch (marker) {
+        case 'corte':
+          if (targetNodeId) {
+            this.world.triggerNodeHit(targetNodeId);
+          }
+          this.world.spawnContactEffect('wood_chips', surfacePos, {
+            normal: surfaceNormal,
+            nodeKind: resolvedNodeKind,
+            floorY: state.position.y,
+          });
+          this.sound.playSkillTick('woodcutting', false, resolvedNodeKind);
+          break;
+        case 'pedra':
+          if (targetNodeId) {
+            this.world.triggerNodeHit(targetNodeId);
+          }
+          this.world.spawnContactEffect('ore_sparks', surfacePos, {
+            normal: surfaceNormal,
+            nodeKind: resolvedNodeKind,
+            floorY: state.position.y,
+          });
+          this.sound.playSkillTick('mining', false, resolvedNodeKind);
+          break;
+        case 'ligar':
+          this.world.spawnContactEffect('cutter_sparks', surfacePos, {
+            normal: surfaceNormal,
+            nodeKind: resolvedNodeKind,
+            floorY: state.position.y,
+          });
+          if (actionType === 'woodcutting' || actionType === 'mining') {
+            this.sound.playSkillTick(actionType, false, resolvedNodeKind);
+          }
+          break;
+        case 'meio':
+          this.world.spawnContactEffect('cutter_sparks', surfacePos, {
+            normal: surfaceNormal,
+            nodeKind: resolvedNodeKind,
+            floorY: state.position.y,
+          });
+          break;
+        case 'entrada':
+        case 'imersao':
+        case 'perfurar':
+          this.world.spawnWaterRipple(waterPos);
+          this.sound.playSkillTick('fishing', false, resolvedNodeKind);
+          break;
+        case 'boia':
+          this.world.spawnWaterRipple(waterPos, {
+            minRadius: 0.05,
+            maxRadius: 0.2,
+            durationSec: 0.36,
+          });
+          this.sound.playSkillTick('fishing', false, resolvedNodeKind);
+          break;
+        case 'escorrer':
+        case 'drenar':
+        case 'retirar':
+          this.world.spawnContactEffect('water_droplets', waterPos, {
+            floorY: waterSurfaceY,
+            count: 4,
+          });
+          break;
+        case 'risco_1':
+        case 'risco_2':
+          this.world.spawnContactEffect('flint_sparks', toolPos, {
+            floorY: state.position.y,
+            count: 4,
+          });
+          this.sound.playSkillTick('firemaking', false, resolvedNodeKind);
+          break;
+        case 'pousar':
+          this.localCookedReady = false;
+          break;
+        case 'assentar':
+          this.localCookedReady = false;
+          this.world.spawnContactEffect('cooking_steam', surfacePos, {
+            floorY: surfacePos.y,
+            count: 3,
+          });
+          break;
+      }
+    }
+  }
+
   private processEngineEvents(events: EngineEvent[]): void {
     if (events.length === 0) return;
 
@@ -1285,9 +1805,12 @@ export class OldLobbyApp {
     let shouldSyncFires = false;
     const state = this.engine.getState();
     const playerPos = state.position;
-    const targetNode = state.activeAction.targetNodeId
-      ? this.world.getNodeById(state.activeAction.targetNodeId)
-      : undefined;
+    const activeTargetNodeId = state.activeAction.targetNodeId;
+    const targetNode = activeTargetNodeId
+      ? this.world.getNodeById(activeTargetNodeId)
+      : null;
+    const effectiveNodeKind =
+      targetNode?.kind ?? this.preStepSnapshot.nodeKind ?? undefined;
 
     for (const ev of events) {
       switch (ev.type) {
@@ -1312,8 +1835,13 @@ export class OldLobbyApp {
           shouldPersist = true;
           break;
         case 'item_acquired':
-          this.sound.playSkillTick(ev.skill, true, targetNode?.kind);
-          this.spawnSkillParticlesAtActionTarget(ev.skill);
+          if (
+            ev.skill === 'woodcutting' ||
+            ev.skill === 'mining' ||
+            ev.skill === 'fishing'
+          ) {
+            this.sound.playSkillTick(ev.skill, true, effectiveNodeKind);
+          }
           this.world.spawnFloatingPopup(
             { x: playerPos.x, y: playerPos.y + 2.55, z: playerPos.z },
             `+1 ${getResourceDisplayName(ev.itemId)}`,
@@ -1338,14 +1866,22 @@ export class OldLobbyApp {
         case 'fire_expired':
           shouldSyncFires = true;
           break;
-        case 'fish_cooked':
+        case 'fish_cooked': {
           this.sound.playCookingSizzle();
-          this.spawnSkillParticlesAtActionTarget('cooking');
+          const steamPos = this.resolveCookingSteamPosition(state);
+          this.world.spawnContactEffect('cooking_steam', steamPos, {
+            floorY: steamPos.y,
+            count: 5,
+          });
+          this.localCookedReady = true;
+          this.localCookedReadyUntilMs = Date.now() + COOKED_READY_WINDOW_MS;
           shouldPersist = true;
           break;
+        }
         case 'skill_sound_tick':
-          this.sound.playSkillTick(ev.skill, false, targetNode?.kind);
-          this.spawnSkillParticlesAtActionTarget(ev.skill);
+          if (!CLIP_DRIVEN_SKILLS.has(ev.skill)) {
+            this.sound.playSkillTick(ev.skill, false, effectiveNodeKind);
+          }
           break;
         case 'game_message': {
           const tone =
@@ -1369,17 +1905,6 @@ export class OldLobbyApp {
     if (shouldPersist) {
       this.scheduleSave();
     }
-  }
-
-  private spawnSkillParticlesAtActionTarget(skill: SkillId): void {
-    const state = this.engine.getState();
-    const targetId = state.activeAction.targetNodeId;
-    const node = targetId ? this.world.getNodeById(targetId) : undefined;
-    const pos = node ? node.position : state.position;
-    if (node) {
-      this.world.triggerNodeHit(node.id);
-    }
-    this.world.spawnSkillEffect(skill, pos, node?.kind);
   }
 
   private readonly tick = (frameTime: number): void => {
@@ -1417,6 +1942,7 @@ export class OldLobbyApp {
       }
     }
 
+    this.capturePreStepActionSnapshot();
     this.lastEngineTickMs = now;
     const events = this.engine.step(dtSec * 1000, now);
     this.processEngineEvents(events);
@@ -1435,14 +1961,164 @@ export class OldLobbyApp {
     this.localAvatar.group.rotation.y = state.position.rotationY;
 
     const actionType = state.activeAction.type as CharacterActionType;
-    this.localAvatar.updateAnimation(actionType, this.elapsedSec);
+    const isAfkCatchup = this.pendingAfkCatchup;
+    this.pendingAfkCatchup = false;
+
+    if (actionType !== 'cooking') {
+      this.localCookedReady = false;
+      this.lastCookingStartedAt = 0;
+    } else if (state.activeAction.startedAt !== this.lastCookingStartedAt) {
+      this.lastCookingStartedAt = state.activeAction.startedAt;
+      this.localCookedReady = false;
+    } else if (this.localCookedReady && now >= this.localCookedReadyUntilMs) {
+      this.localCookedReady = false;
+    }
+
+    const waterSurfaceY = this.world.getWaterSurfaceY();
+    const targetNodeId = state.activeAction.targetNodeId ?? null;
+    const targetNode = targetNodeId ? this.world.getNodeById(targetNodeId) : null;
+    const nodeKind = targetNode?.kind ?? null;
+    const heatSourceKind = resolveHeatSourceKind(actionType, targetNodeId, nodeKind);
+    const activeTool = state.loadout.heldTool;
+    const tickDurationMs = isSkillId(actionType)
+      ? getSkillTickDurationMs(actionType, state.skills[actionType].level, activeTool)
+      : undefined;
+    const contact =
+      targetNodeId && isSkillId(actionType)
+        ? this.resolveCachedLocalContact(
+            targetNodeId,
+            state.position,
+            actionType,
+            heatSourceKind,
+          )
+        : null;
+
+    let contactOffsetLocal: THREE.Vector3 | null = null;
+    if (contact) {
+      const clipId = resolveSkillClipId(
+        actionType,
+        activeTool,
+        nodeKind,
+        heatSourceKind,
+      );
+      if (clipId === 'talho' || clipId === 'veio') {
+        this.localAvatar.group.updateMatrixWorld(false);
+        this.tempLocalContact.copy(contact.point);
+        this.localAvatar.group.worldToLocal(this.tempLocalContact);
+        this.tempContactOffsetLocal.subVectors(
+          this.tempLocalContact,
+          IMPACT_REFERENCE_TIPS[clipId],
+        );
+        if (
+          this.tempContactOffsetLocal.lengthSq() >
+          MAX_CONTACT_OFFSET_MAGNITUDE * MAX_CONTACT_OFFSET_MAGNITUDE
+        ) {
+          this.tempContactOffsetLocal.setLength(MAX_CONTACT_OFFSET_MAGNITUDE);
+        }
+        contactOffsetLocal = this.tempContactOffsetLocal;
+      }
+    }
+
+    this.localSkillContext.nodeKind = nodeKind;
+    this.localSkillContext.heatSourceKind = heatSourceKind;
+    this.localSkillContext.startedAt = state.activeAction.startedAt;
+    this.localSkillContext.targetNodeId = targetNodeId;
+    this.localSkillContext.targetItem = state.activeAction.targetItem ?? null;
+    this.localSkillContext.elapsedSkillMs = state.activeAction.elapsedSkillMs;
+    this.localSkillContext.tickDurationMs = tickDurationMs;
+    this.localSkillContext.isAfkCatchup = isAfkCatchup;
+    this.localSkillContext.contactPointWorld = contact?.point ?? null;
+    this.localSkillContext.contactOffsetLocal = contactOffsetLocal;
+    this.localSkillContext.waterLocalY = waterSurfaceY - state.position.y;
+    this.localSkillContext.cookedReady = this.localCookedReady;
+    this.localSkillContext.isRenewingFire =
+      actionType === 'firemaking'
+        ? this.isNearActiveFire(state.position.x, state.position.z, 1.5)
+        : false;
+
+    const localFrameResult = this.localAvatar.updateAnimation(
+      actionType,
+      this.elapsedSec,
+      activeTool,
+      this.localSkillContext,
+    );
+    this.handleLocalSkillMarkerEvents(
+      localFrameResult,
+      actionType,
+      targetNodeId,
+      nodeKind,
+      contact,
+      waterSurfaceY,
+      state,
+    );
 
     this.world.syncPlayerOverhead(state, this.localStatusText || undefined);
 
-    // Update remote players
+    const interactableNodes = this.world.getInteractableNodes();
+
+    // Update remote players with smooth interpolation & independent skill phase
+    const remoteAlpha = 1 - Math.exp(-dtSec / REMOTE_SMOOTH_TAU_SEC);
     for (const entry of this.remotePlayers.values()) {
+      const curPos = entry.avatar.group.position;
+      curPos.x += (entry.targetPos.x - curPos.x) * remoteAlpha;
+      curPos.z += (entry.targetPos.z - curPos.z) * remoteAlpha;
+      curPos.y = this.world.getTerrainHeight(curPos.x, curPos.z);
+
+      const rotDiff = Math.atan2(
+        Math.sin(entry.targetRotationY - entry.avatar.group.rotation.y),
+        Math.cos(entry.targetRotationY - entry.avatar.group.rotation.y),
+      );
+      entry.avatar.group.rotation.y += rotDiff * remoteAlpha;
+
       const remoteAction = entry.presence.activeAction.type as CharacterActionType;
-      entry.avatar.updateAnimation(remoteAction, this.elapsedSec);
+      const remoteTool = entry.presence.loadout.heldTool;
+      const remoteTargetNodeId = entry.presence.activeAction.targetNodeId ?? null;
+      let remoteNode = remoteTargetNodeId
+        ? this.world.getNodeById(remoteTargetNodeId)
+        : null;
+      if (!remoteNode && isSkillId(remoteAction)) {
+        remoteNode = this.findNearestNodeForRemoteSkill(
+          remoteAction,
+          curPos.x,
+          curPos.z,
+          interactableNodes,
+        );
+      }
+      const remoteNodeKind = remoteNode?.kind ?? null;
+      const remoteHeatSourceKind = resolveHeatSourceKind(
+        remoteAction,
+        remoteTargetNodeId ?? remoteNode?.id ?? null,
+        remoteNodeKind,
+      );
+
+      if (isSkillId(remoteAction)) {
+        entry.localPhaseSec += dtSec;
+      }
+
+      this.remoteSkillContext.nodeKind = remoteNodeKind;
+      this.remoteSkillContext.heatSourceKind = remoteHeatSourceKind;
+      this.remoteSkillContext.startedAt = entry.presence.activeAction.startedAt;
+      this.remoteSkillContext.targetNodeId = remoteTargetNodeId;
+      this.remoteSkillContext.targetItem =
+        entry.presence.activeAction.targetItem ?? null;
+      this.remoteSkillContext.elapsedSkillMs = entry.localPhaseSec * 1000;
+      this.remoteSkillContext.tickDurationMs = entry.estimatedDurationMs;
+      this.remoteSkillContext.isAfkCatchup = false;
+      this.remoteSkillContext.contactPointWorld = null;
+      this.remoteSkillContext.contactOffsetLocal = null;
+      this.remoteSkillContext.waterLocalY = waterSurfaceY - curPos.y;
+      this.remoteSkillContext.cookedReady = false;
+      this.remoteSkillContext.isRenewingFire =
+        remoteAction === 'firemaking'
+          ? this.isNearActiveFire(curPos.x, curPos.z, 1.5)
+          : false;
+
+      entry.avatar.updateAnimation(
+        remoteAction,
+        this.elapsedSec,
+        remoteTool,
+        this.remoteSkillContext,
+      );
       this.world.syncPlayerOverhead(entry.presence, entry.presence.statusText);
     }
 
@@ -1479,7 +2155,7 @@ export class OldLobbyApp {
       playerX: state.position.x,
       playerZ: state.position.z,
       cameraYaw: this.world.getCameraYaw(),
-      nodes: this.world.getInteractableNodes(),
+      nodes: interactableNodes,
       remotePlayers: Array.from(this.remotePlayers.values()).map((r) => ({
         x: r.presence.position.x,
         z: r.presence.position.z,
@@ -1642,6 +2318,8 @@ export class OldLobbyApp {
   private readonly handleVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') {
       this.flushKeepaliveSave();
+    } else if (document.visibilityState === 'visible') {
+      this.pendingAfkCatchup = true;
     }
   };
 

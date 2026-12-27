@@ -14,6 +14,7 @@ import {
 } from './starcraftBuilders';
 import {
   BENCH_SEATS,
+  getTerrainHeight,
   RIVER_OAK,
   STATIC_WORLD_NODES,
   WALKABLE_WATER_BRIDGES,
@@ -22,6 +23,7 @@ import {
 export interface AnimatedEnvironmentHandles {
   root: THREE.Group;
   groundMesh: THREE.Mesh;
+  riverSurface: THREE.Mesh | null;
   update: (
     elapsedSec: number,
     deltaSec: number,
@@ -433,6 +435,7 @@ export function buildOakbridgeEnvironment(
       palette.ironDark,
     );
     grate.position.set(0, 1.28, -0.05);
+    grate.userData.interactSurface = 'grate';
     kitchen.add(grate);
 
     // Copper simmering pot
@@ -568,6 +571,7 @@ export function buildOakbridgeEnvironment(
   riverSurface.name = 'river-lum-water';
   riverSurface.position.set(riverCenterX, RIVER_OAK.waterY, 0);
   riverSurface.receiveShadow = true;
+  riverSurface.userData.interactSurface = 'water';
   root.add(riverSurface);
 
   // Oakbridge Arched Wooden Bridge
@@ -1228,7 +1232,15 @@ export function buildOakbridgeEnvironment(
     });
   };
 
-  return { root, groundMesh, update, triggerNodeHit, setGraphicsQuality, dispose };
+  return {
+    root,
+    groundMesh,
+    riverSurface,
+    update,
+    triggerNodeHit,
+    setGraphicsQuality,
+    dispose,
+  };
 }
 
 function buildTieredTree(
@@ -1289,6 +1301,7 @@ function buildTieredTree(
   trunk.position.y = trunkHeight * 0.5;
   trunk.castShadow = true;
   trunk.receiveShadow = true;
+  trunk.userData.interactSurface = 'trunk';
   if (isWillow) {
     trunk.rotation.z = 0.14;
   }
@@ -1390,6 +1403,7 @@ function buildTieredRock(
   boulder.scale.set(1.15, isCrystal ? 0.65 : 0.82, 1.05);
   boulder.castShadow = true;
   boulder.receiveShadow = true;
+  boulder.userData.interactSurface = 'rock';
   group.add(boulder);
 
   const sideRock = new THREE.Mesh(
@@ -1398,6 +1412,7 @@ function buildTieredRock(
   );
   sideRock.position.set(0.74, 0.34, 0.38);
   sideRock.castShadow = true;
+  sideRock.userData.interactSurface = 'rock';
   group.add(sideRock);
 
   const veins: THREE.Mesh[] = [];
@@ -1422,6 +1437,7 @@ function buildTieredRock(
       spire.position.set(sx, sy, sz);
       spire.rotation.set(rotX, sx + sz, rotZ);
       spire.castShadow = true;
+      spire.userData.interactSurface = 'vein';
       group.add(spire);
       veins.push(spire);
     }
@@ -1458,6 +1474,7 @@ function buildTieredRock(
     chunk.position.set(vx, vy, vz);
     chunk.scale.set(1.1, 0.75, 0.95);
     chunk.castShadow = true;
+    chunk.userData.interactSurface = 'vein';
     group.add(chunk);
   }
 
@@ -1653,12 +1670,13 @@ export class CampfireManager {
     for (const fire of fires) {
       const existing = this.visuals.get(fire.id);
       if (existing) {
+        const terrainY = getTerrainHeight(fire.x, fire.z);
         existing.fire = fire;
-        existing.group.position.set(fire.x, 0, fire.z);
+        existing.group.position.set(fire.x, terrainY, fire.z);
         if (!existing.light) {
           existing.light = this.acquireLight(fire);
         } else {
-          existing.light.position.set(fire.x, CAMPFIRE_LIGHT_HEIGHT, fire.z);
+          existing.light.position.set(fire.x, terrainY + CAMPFIRE_LIGHT_HEIGHT, fire.z);
         }
         continue;
       }
@@ -1702,7 +1720,8 @@ export class CampfireManager {
   private acquireLight(fire: WorldFire): THREE.PointLight | null {
     const light = this.freeLights.pop() ?? null;
     if (light) {
-      light.position.set(fire.x, CAMPFIRE_LIGHT_HEIGHT, fire.z);
+      const terrainY = getTerrainHeight(fire.x, fire.z);
+      light.position.set(fire.x, terrainY + CAMPFIRE_LIGHT_HEIGHT, fire.z);
       light.intensity = CAMPFIRE_LIGHT_BASE_INTENSITY;
     }
     return light;
@@ -1754,7 +1773,7 @@ export class CampfireManager {
   private createCampfireVisual(fire: WorldFire): CampfireVisual {
     const group = new THREE.Group();
     group.name = `campfire-${fire.id}`;
-    group.position.set(fire.x, 0, fire.z);
+    group.position.set(fire.x, getTerrainHeight(fire.x, fire.z), fire.z);
 
     // Crossed Yew logs
     for (let i = 0; i < 3; i++) {
