@@ -1,3 +1,4 @@
+import { buildGideon } from './gideon';
 import * as THREE from 'three';
 import type { WorldFire, WorldInteractableNode } from '../types/contracts';
 import { createGlowSprite } from './glowTexture';
@@ -5,7 +6,6 @@ import { tagInteractable, type WorldMaterialPalette } from './materials';
 import {
   buildHoveringProbe,
   buildHoveringScv,
-  buildMarSaraCantinaBooth,
   buildProtossPylon,
   buildTerranBunkerOutpost,
   buildTerranSupplyDepot,
@@ -30,7 +30,6 @@ export interface AnimatedEnvironmentHandles {
     daylight?: number,
     sunPos?: THREE.Vector3,
   ) => void;
-  triggerNodeHit: (nodeId: string) => void;
   setGraphicsQuality: (tier: 'high' | 'low') => void;
   dispose: () => void;
 }
@@ -45,17 +44,9 @@ interface CampfireVisual {
   embers: Array<{ mesh: THREE.Mesh; phase: number; speed: number }>;
 }
 
-interface NodeHitState {
-  group: THREE.Object3D;
-  baseX: number;
-  baseZ: number;
-  baseScaleY: number;
-  shakeTimer: number;
-}
-
 /**
  * Builds the non-pixelated 3D Oakbridge + Lofi Lobby Hybrid environment:
- * Castle Courtyard, Kitchen Cooking Range, Lofi Plaza Benches & Mar Sara Cantina Booth,
+ * Castle Courtyard, Kitchen Cooking Range, Lofi Plaza Benches,
  * River Oak + Wooden Bridge + Fishing Pier + Fishing Spots, Yew Grove, Mineral Crystal Outcrop,
  * and StarCraft II Koprulu landmarks (Pylon, Vespene Geyser, Terran Bunker + Marine Guard,
  * Supply Depot, hovering Probe & SCV).
@@ -74,7 +65,6 @@ export function buildOakbridgeEnvironment(
   const sc2Handles: StarCraftLandmarkHandle[] = [];
   const runiteVeins: THREE.Mesh[] = [];
   const torchHalos: THREE.Sprite[] = [];
-  const nodeHitStates = new Map<string, NodeHitState>();
   let fountainJet: THREE.Mesh | null = null;
   let riverSurface: THREE.Mesh | null = null;
   let rangeEmberLight: THREE.PointLight | null = null;
@@ -468,7 +458,7 @@ export function buildOakbridgeEnvironment(
   root.add(castleGroup);
 
   // -------------------------------------------------------------------------
-  // 4. Lofi Social Hangout Plaza — Benches, Warm Lanterns & Town Radio Booth
+  // 4. Lofi Social Hangout Plaza — Benches, Warm Lanterns
   // -------------------------------------------------------------------------
   const plazaGroup = new THREE.Group();
   plazaGroup.name = 'lofi-social-plaza';
@@ -547,15 +537,6 @@ export function buildOakbridgeEnvironment(
     lantern.add(light);
 
     plazaGroup.add(lantern);
-  }
-
-  // Mar Sara Cantina Jukebox Bar (Town Radio Booth)
-  const radioNode = STATIC_WORLD_NODES.find((n) => n.kind === 'radio_booth');
-  if (radioNode) {
-    const cantina = buildMarSaraCantinaBooth(palette, radioNode.position);
-    tagInteractable(cantina.group, radioNode.id);
-    plazaGroup.add(cantina.group);
-    sc2Handles.push(cantina);
   }
 
   root.add(plazaGroup);
@@ -734,6 +715,7 @@ export function buildOakbridgeEnvironment(
     'normal_tree',
     'oak_tree',
     'willow_tree',
+    'maple_tree',
     'yew_tree',
     'magic_tree',
     'redwood_tree',
@@ -745,25 +727,24 @@ export function buildOakbridgeEnvironment(
     tagInteractable(tree.group, node.id);
     root.add(tree.group);
     swayCanopies.push({ group: tree.canopy, phase: i * 1.4 });
-    nodeHitStates.set(node.id, {
-      group: tree.group,
-      baseX: tree.group.position.x,
-      baseZ: tree.group.position.z,
-      baseScaleY: tree.group.scale.y,
-      shakeTimer: 0,
-    });
   }
 
   // -------------------------------------------------------------------------
-  // 7. Tiered Mining Outcrop — Ores & SC2 Mineral Crystal Formations
+  // 7. Tiered Mining Outcrop — Ores & Industrial Mineral Crystal Formations
   // -------------------------------------------------------------------------
   const rockKinds = new Set([
     'copper_rock',
+    'tin_rock',
     'iron_rock',
     'coal_rock',
+    'gold_rock',
     'mithril_rock',
     'adamantite_rock',
     'runite_rock',
+    'blue_mineral_rock',
+    'rich_mineral_shard_rock',
+    'terrazine_vent',
+    'khaydarin_crystal_rock',
     'rich_mineral_rock',
   ]);
   const rockNodes = STATIC_WORLD_NODES.filter((n) => rockKinds.has(n.kind));
@@ -773,17 +754,10 @@ export function buildOakbridgeEnvironment(
     tagInteractable(rock.group, node.id);
     root.add(rock.group);
     runiteVeins.push(...rock.veins);
-    nodeHitStates.set(node.id, {
-      group: rock.group,
-      baseX: rock.group.position.x,
-      baseZ: rock.group.position.z,
-      baseScaleY: rock.group.scale.y,
-      shakeTimer: 0,
-    });
   }
 
   // -------------------------------------------------------------------------
-  // 7b. Gideon — Human Merchant NPC & Oakbridge Market Stall
+  // 7b. Gideon — Human Merchant NPC & Oakbridge Market Stall + Free Barber Mirror
   // -------------------------------------------------------------------------
   const merchantNode = STATIC_WORLD_NODES.find((n) => n.kind === 'merchant_npc');
   if (merchantNode) {
@@ -793,8 +767,15 @@ export function buildOakbridgeEnvironment(
     sc2Handles.push(stall);
   }
 
+  const barberNode = STATIC_WORLD_NODES.find((n) => n.kind === 'barber_mirror');
+  if (barberNode) {
+    const mirror = buildBarberMirror(palette, barberNode.position);
+    tagInteractable(mirror, barberNode.id);
+    root.add(mirror);
+  }
+
   // -------------------------------------------------------------------------
-  // 8. StarCraft II Koprulu Landmarks & Hovering Units
+  // 8. StarCraft II Koprulu Landmarks & Collectible Vespene Geyser
   // -------------------------------------------------------------------------
   const landmarkBuilders: Record<
     string,
@@ -807,7 +788,7 @@ export function buildOakbridgeEnvironment(
   };
 
   for (const node of STATIC_WORLD_NODES) {
-    if (node.kind !== 'scenic_landmark') continue;
+    if (node.kind !== 'scenic_landmark' && node.kind !== 'vespene_geyser') continue;
     const builder = landmarkBuilders[node.id];
     if (!builder) continue;
     const handle = builder(node.position);
@@ -1093,13 +1074,6 @@ export function buildOakbridgeEnvironment(
   arcaneMotes.visible = totalMotes > 0;
   root.add(arcaneMotes);
 
-  const triggerNodeHit = (nodeId: string): void => {
-    const entry = nodeHitStates.get(nodeId);
-    if (entry) {
-      entry.shakeTimer = 0.22;
-    }
-  };
-
   const setGraphicsQuality = (tier: 'high' | 'low'): void => {
     grassMesh.count = tier === 'low' ? Math.floor(placedGrass * 0.5) : placedGrass;
     arcaneMotes.visible = totalMotes > 0 && tier === 'high';
@@ -1110,14 +1084,14 @@ export function buildOakbridgeEnvironment(
   // -------------------------------------------------------------------------
   const update = (
     elapsedSec: number,
-    deltaSec: number,
+    _deltaSec: number,
     daylight = 0.5,
     sunPos?: THREE.Vector3,
   ): void => {
     // Gentle wind sway on Yew tree canopies
     for (const item of swayCanopies) {
-      item.group.rotation.z = Math.sin(elapsedSec * 1.15 + item.phase) * 0.035;
-      item.group.rotation.x = Math.cos(elapsedSec * 0.85 + item.phase) * 0.025;
+      item.group.rotation.z = Math.sin(elapsedSec * 1.15 + item.phase) * 0.006;
+      item.group.rotation.x = Math.cos(elapsedSec * 0.85 + item.phase) * 0.004;
     }
 
     // Castle banners waving
@@ -1176,23 +1150,6 @@ export function buildOakbridgeEnvironment(
       moteMat.opacity = 0.45 + nightBoost * 0.35;
     }
 
-    // Resource node hit shake (damped spring returning to exact base transform)
-    for (const hit of nodeHitStates.values()) {
-      if (hit.shakeTimer <= 0) continue;
-      hit.shakeTimer = Math.max(0, hit.shakeTimer - deltaSec);
-      if (hit.shakeTimer === 0) {
-        hit.group.position.x = hit.baseX;
-        hit.group.position.z = hit.baseZ;
-        hit.group.scale.y = hit.baseScaleY;
-      } else {
-        const t = hit.shakeTimer / 0.22;
-        const wobble = Math.sin(t * Math.PI * 6) * 0.085 * t;
-        hit.group.position.x = hit.baseX + wobble;
-        hit.group.position.z = hit.baseZ - wobble * 0.6;
-        hit.group.scale.y = hit.baseScaleY * (1 - 0.045 * t);
-      }
-    }
-
     // Fishing spot expanding ripples & rising bubbles
     for (const r of rippleRings) {
       const cycle = (((elapsedSec * 0.75 + r.phase) % 1) + 1) % 1;
@@ -1206,7 +1163,7 @@ export function buildOakbridgeEnvironment(
       b.mesh.scale.setScalar(0.4 + s * 0.85);
     }
 
-    // StarCraft II Koprulu landmarks & Mar Sara Cantina animations
+    // StarCraft II Koprulu landmarks
     for (const handle of sc2Handles) {
       handle.update(elapsedSec);
     }
@@ -1226,6 +1183,10 @@ export function buildOakbridgeEnvironment(
     moteGeo.dispose();
     moteMat.dispose();
     root.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.name.startsWith('gideon_')) {
+        child.geometry.dispose();
+        child.material.dispose();
+      }
       if (child instanceof THREE.Sprite) {
         child.material.dispose();
       }
@@ -1237,7 +1198,6 @@ export function buildOakbridgeEnvironment(
     groundMesh,
     riverSurface,
     update,
-    triggerNodeHit,
     setGraphicsQuality,
     dispose,
   };
@@ -1256,6 +1216,7 @@ function buildTieredTree(
   const isNormal = node.kind === 'normal_tree';
   const isOak = node.kind === 'oak_tree';
   const isWillow = node.kind === 'willow_tree';
+  const isMaple = node.kind === 'maple_tree';
   const isMagic = node.kind === 'magic_tree';
   const isRedwood = node.kind === 'redwood_tree';
 
@@ -1271,28 +1232,58 @@ function buildTieredTree(
             ? palette.redwoodBark
             : palette.yewBark;
 
+  const mapleDark = isMaple
+    ? new THREE.MeshStandardMaterial({
+        color: 0xc2410c,
+        flatShading: true,
+        roughness: 0.86,
+      })
+    : null;
+  const mapleLight = isMaple
+    ? new THREE.MeshStandardMaterial({
+        color: 0xfb923c,
+        flatShading: true,
+        roughness: 0.84,
+      })
+    : null;
+
   const leafDark = isNormal
     ? palette.normalLeaves
     : isOak
       ? palette.oakLeaves
       : isWillow
         ? palette.willowLeaves
-        : isMagic
-          ? palette.magicLeaves
-          : isRedwood
-            ? palette.redwoodLeaves
-            : palette.yewLeavesDark;
+        : isMaple && mapleDark
+          ? mapleDark
+          : isMagic
+            ? palette.magicLeaves
+            : isRedwood
+              ? palette.redwoodLeaves
+              : palette.yewLeavesDark;
 
   const leafLight = isNormal
     ? palette.grassLight
-    : isMagic
-      ? palette.magicSparkle
-      : isRedwood
-        ? palette.bannerGold
-        : palette.yewLeavesLight;
+    : isMaple && mapleLight
+      ? mapleLight
+      : isMagic
+        ? palette.magicSparkle
+        : isRedwood
+          ? palette.bannerGold
+          : palette.yewLeavesLight;
 
   const trunkScale = isRedwood ? 1.45 : isNormal ? 0.72 : isOak ? 1.1 : 1.0;
   const trunkHeight = isRedwood ? 4.4 : isNormal ? 2.1 : isWillow ? 2.5 : 2.75;
+
+  if (isRedwood) {
+    // Walkable timber platform around monumental redwood base
+    const platform = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.6, 2.75, 0.1, 10),
+      palette.oakBark,
+    );
+    platform.position.y = 0.05;
+    platform.receiveShadow = true;
+    group.add(platform);
+  }
 
   const trunk = new THREE.Mesh(
     new THREE.CylinderGeometry(0.4 * trunkScale, 0.68 * trunkScale, trunkHeight, 7),
@@ -1383,6 +1374,33 @@ function buildTieredTree(
   return { group, canopy };
 }
 
+function buildBarberMirror(
+  palette: WorldMaterialPalette,
+  pos: { x: number; y: number; z: number },
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'barber-mirror-1';
+  group.position.set(pos.x, pos.y, pos.z);
+  const frameMat = palette.oakBark;
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xbae6fd,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.22,
+    flatShading: true,
+    roughness: 0.18,
+    metalness: 0.75,
+  });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.16, 0.5), frameMat);
+  base.position.y = 0.08;
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.68, 0.12), frameMat);
+  frame.position.y = 1.0;
+  frame.castShadow = true;
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.44, 0.14), glassMat);
+  glass.position.y = 1.02;
+  group.add(base, frame, glass);
+  return group;
+}
+
 function buildTieredRock(
   palette: WorldMaterialPalette,
   node: WorldInteractableNode,
@@ -1393,7 +1411,12 @@ function buildTieredRock(
   group.position.set(node.position.x, 0, node.position.z);
   group.rotation.y = seed * 1.5;
 
-  const isCrystal = node.kind === 'runite_rock' || node.kind === 'rich_mineral_rock';
+  const isCrystal =
+    node.kind === 'runite_rock' ||
+    node.kind === 'rich_mineral_rock' ||
+    node.kind === 'blue_mineral_rock' ||
+    node.kind === 'rich_mineral_shard_rock' ||
+    node.kind === 'khaydarin_crystal_rock';
 
   const boulder = new THREE.Mesh(
     new THREE.DodecahedronGeometry(isCrystal ? 1.18 : 1.0, 0),
@@ -1418,8 +1441,9 @@ function buildTieredRock(
   const veins: THREE.Mesh[] = [];
 
   if (isCrystal) {
-    const crystalMat =
-      node.kind === 'rich_mineral_rock' ? palette.mineralGold : palette.mineralBlue;
+    const isAmber =
+      node.kind === 'rich_mineral_rock' || node.kind === 'rich_mineral_shard_rock';
+    const crystalMat = isAmber ? palette.mineralGold : palette.mineralBlue;
     const spireSpecs: Array<[number, number, number, number, number, number, number]> =
       [
         [0, 1.38, 0, 0.34, 2.05, 0.08, -0.06],
@@ -1441,27 +1465,49 @@ function buildTieredRock(
       group.add(spire);
       veins.push(spire);
     }
-    const crystalGlow = createGlowSprite(
-      node.kind === 'rich_mineral_rock' ? 0xfacc15 : 0x38bdf8,
-      2.9,
-      0.34,
-    );
+    if (node.kind === 'khaydarin_crystal_rock') {
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(0.46, 0.06, 6, 10),
+        palette.bannerGold,
+      );
+      band.position.set(0, 1.35, 0);
+      band.rotation.x = Math.PI / 2;
+      group.add(band);
+    }
+    const crystalGlow = createGlowSprite(isAmber ? 0xfacc15 : 0x38bdf8, 2.9, 0.34);
     crystalGlow.position.set(0, 1.55, 0);
     group.add(crystalGlow);
     return { group, veins };
   }
 
-  // OSRS ore boulder with distinct colored mineral chunks
+  // OSRS ore boulder & Terrazine fissure with distinct colored mineral chunks
   const veinMat =
     node.kind === 'copper_rock'
       ? palette.copperVein
-      : node.kind === 'iron_rock'
-        ? palette.ironVein
-        : node.kind === 'coal_rock'
-          ? palette.coalVein
-          : node.kind === 'mithril_rock'
-            ? palette.mithrilVein
-            : palette.adamantiteVein;
+      : node.kind === 'tin_rock'
+        ? new THREE.MeshStandardMaterial({
+            color: 0xcbd5e1,
+            flatShading: true,
+            roughness: 0.42,
+            metalness: 0.45,
+          })
+        : node.kind === 'iron_rock'
+          ? palette.ironVein
+          : node.kind === 'coal_rock'
+            ? palette.coalVein
+            : node.kind === 'gold_rock'
+              ? palette.mineralGold
+              : node.kind === 'mithril_rock'
+                ? palette.mithrilVein
+                : node.kind === 'terrazine_vent'
+                  ? new THREE.MeshStandardMaterial({
+                      color: 0xa855f7,
+                      emissive: 0x6b21a8,
+                      emissiveIntensity: 0.45,
+                      flatShading: true,
+                      roughness: 0.35,
+                    })
+                  : palette.adamantiteVein;
 
   const veinOffsets: Array<[number, number, number, number]> = [
     [0.05, 1.12, 0.22, 0.36],
@@ -1534,42 +1580,8 @@ function buildMerchantStallAndNpc(
     group.add(stack);
   }
 
-  // Gideon — Human NPC behind the counter
-  const npc = new THREE.Group();
-  npc.name = 'npc-gideon-human';
+  const npc = buildGideon();
   npc.position.set(0, 0, -0.25);
-
-  const torso = new THREE.Mesh(
-    new THREE.BoxGeometry(0.52, 0.68, 0.32),
-    palette.merchantTunic,
-  );
-  torso.position.y = 1.12;
-  torso.castShadow = true;
-  npc.add(torso);
-
-  const apron = new THREE.Mesh(
-    new THREE.BoxGeometry(0.4, 0.54, 0.06),
-    palette.merchantAwningCream,
-  );
-  apron.position.set(0, 1.05, 0.17);
-  npc.add(apron);
-
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xe5b887,
-    roughness: 0.8,
-    flatShading: true,
-  });
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.3), skinMat);
-  head.position.y = 1.66;
-  head.castShadow = true;
-  npc.add(head);
-
-  const hat = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.22, 0.24, 0.18, 6),
-    palette.merchantAwningAmber,
-  );
-  hat.position.y = 1.88;
-  npc.add(hat);
 
   // Floating spinning golden emblem above stall
   const coinSign = new THREE.Mesh(
@@ -1584,9 +1596,9 @@ function buildMerchantStallAndNpc(
   return {
     group,
     update: (elapsedSec: number) => {
-      npc.position.y = Math.sin(elapsedSec * 2.1) * 0.025;
-      coinSign.rotation.y = elapsedSec * 1.9;
-      coinSign.position.y = 2.95 + Math.sin(elapsedSec * 2.8) * 0.09;
+      npc.rotation.y = Math.sin(elapsedSec * 0.72) * 0.05;
+      coinSign.rotation.y = elapsedSec * 0.55;
+      coinSign.position.y = 2.95 + Math.sin(elapsedSec * 1.2) * 0.018;
     },
   };
 }

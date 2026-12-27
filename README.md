@@ -60,6 +60,7 @@ flowchart LR
 | [ADR 002](docs/adr/002-clock-synced-lofi-radio.md)                       | Clock-synced lo-fi radio                                      |
 | [ADR 003](docs/adr/003-infinite-noted-items-and-db-ready-persistence.md) | Infinite noted items & database-ready persistence port        |
 | [ADR 004](docs/adr/004-pooled-campfire-lights-and-shader-prewarm.md)     | Pooled campfire lights & shader pre-warming                   |
+| [ADR 005](docs/adr/005-economy-progression-and-session-authority.md)     | Economy progression, migration & 35-min session authority     |
 
 ---
 

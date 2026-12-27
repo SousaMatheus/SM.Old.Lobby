@@ -261,6 +261,7 @@ export function getToolIconDataUrl(tool: ToolId): string {
       );
 
     case 'fly_fishing_rod':
+    case 'fishing_rod':
       return toSvgDataUrl(
         wrapSvg(`
           <line x1="14" y1="52" x2="48" y2="12" stroke="${spec.primaryColor}" stroke-width="4" stroke-linecap="round"/>
@@ -270,12 +271,25 @@ export function getToolIconDataUrl(tool: ToolId): string {
       );
 
     case 'harpoon':
+    case 'dragon_harpoon':
       return toSvgDataUrl(
         wrapSvg(`
           <line x1="12" y1="54" x2="46" y2="18" stroke="${spec.handleColor}" stroke-width="4.5" stroke-linecap="round"/>
           <polygon points="54,10 47,26 42,21 38,17" fill="${spec.primaryColor}" stroke="#334155" stroke-width="1.6" stroke-linejoin="round"/>
           <line x1="42" y1="21" x2="34" y2="22" stroke="${spec.primaryColor}" stroke-width="2.6" stroke-linecap="round"/>
           <line x1="45" y1="24" x2="44" y2="32" stroke="${spec.primaryColor}" stroke-width="2.6" stroke-linecap="round"/>
+        `),
+      );
+
+    case 'gas_siphon':
+    case 'zerg_drone_talons':
+    case 'protoss_probe_beam':
+      return toSvgDataUrl(
+        wrapSvg(`
+          <rect x="14" y="24" width="24" height="16" rx="4" fill="${spec.handleColor}" stroke="#0f172a" stroke-width="2"/>
+          <rect x="34" y="27" width="12" height="10" rx="2" fill="${spec.primaryColor}" stroke="#0f172a" stroke-width="1.6"/>
+          <line x1="46" y1="32" x2="58" y2="32" stroke="${spec.accentColor}" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="26" cy="32" r="4" fill="${spec.accentColor}"/>
         `),
       );
 
@@ -342,6 +356,8 @@ function renderResourceIllustrationSvg(itemId: ResourceItemId): string {
       return renderLogsSvg('#6f4e2a', '#d0a76d');
     case 'willow_logs':
       return renderLogsSvg('#58654b', '#c9d1a6');
+    case 'maple_logs':
+      return renderLogsSvg('#9a3412', '#fb923c');
     case 'yew_logs':
       return renderLogsSvg('#4a3420', '#c29b61');
     case 'magic_logs':
@@ -350,16 +366,30 @@ function renderResourceIllustrationSvg(itemId: ResourceItemId): string {
       return renderLogsSvg('#7f1d1d', '#fbbf24', '#f59e0b');
     case 'copper_ore':
       return renderOreSvg('#6b7280', '#d97706', '#b45309');
+    case 'tin_ore':
+      return renderOreSvg('#64748b', '#cbd5e1', '#94a3b8');
     case 'iron_ore':
       return renderOreSvg('#57534e', '#9a3412', '#7c2d12');
     case 'coal_ore':
       return renderOreSvg('#1f2937', '#374151', '#111827');
+    case 'gold_ore':
+      return renderOreSvg('#57534e', '#facc15', '#eab308');
     case 'mithril_ore':
       return renderOreSvg('#334155', '#4f46e5', '#6366f1');
     case 'adamantite_ore':
       return renderOreSvg('#334155', '#15803d', '#22c55e');
     case 'runite_ore':
       return renderOreSvg('#334155', '#2dd4bf', '#38bdf8');
+    case 'blue_mineral_shard':
+      return renderOreSvg('#0369a1', '#38bdf8', '#7dd3fc');
+    case 'vespene_canister':
+      return renderOreSvg('#065f46', '#10b981', '#34d399');
+    case 'rich_mineral_shard':
+      return renderOreSvg('#92400e', '#f59e0b', '#fbbf24');
+    case 'terrazine_canister':
+      return renderOreSvg('#581c87', '#a855f7', '#d8b4fe');
+    case 'khaydarin_crystal':
+      return renderOreSvg('#155e75', '#22d3ee', '#facc15');
     case 'rich_mineral_ore':
       return renderOreSvg('#44403c', '#facc15', '#fb923c');
     case 'raw_shrimps':

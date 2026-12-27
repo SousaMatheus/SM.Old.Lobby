@@ -5,6 +5,14 @@ import type {
   ToolId,
   WorldInteractableKind,
 } from '../types/contracts';
+import { sanitizeCharacterAppearance } from './appearanceCatalog';
+import {
+  createAppearanceBeardMesh,
+  createAppearanceBootsOverlay,
+  createAppearanceBottomOverlay,
+  createAppearanceHairMesh,
+  createAppearanceTopOverlay,
+} from './appearanceMeshes';
 import {
   DEFAULT_CHARACTER_LOADOUT,
   resolveToolForAction,
@@ -155,6 +163,9 @@ const _kneePoleR = new THREE.Vector3();
 const _kneePoleL = new THREE.Vector3();
 const _bootQuatL = new THREE.Quaternion();
 const _bootQuatR = new THREE.Quaternion();
+const _strikeRotation = new THREE.Quaternion();
+const _strikeEuler = new THREE.Euler();
+const _gripDelta = new THREE.Vector3();
 const _wristTargetQuat = new THREE.Quaternion();
 const _beamStart = new THREE.Vector3();
 const _beamEnd = new THREE.Vector3();
@@ -170,7 +181,7 @@ const _foodQuat = new THREE.Quaternion();
 const _gratePos = new THREE.Vector3();
 const _turnerFoodPos = new THREE.Vector3();
 
-function disposeObject3D(root: THREE.Object3D): void {
+export function disposeObject3D(root: THREE.Object3D): void {
   const disposedGeometries = new Set<THREE.BufferGeometry>();
   const disposedMaterials = new Set<THREE.Material>();
 
@@ -349,6 +360,9 @@ export class OSRSCharacterAvatar {
   private readonly lastKneeNormalL = new THREE.Vector3(0, 0, 1);
   private readonly contactWorldPosBuffer = new THREE.Vector3();
 
+  private readonly entryLeft = new THREE.Vector3();
+  private readonly entryHandle = new THREE.Vector3();
+  private readonly entryRotation = new THREE.Quaternion();
   private readonly entryHipsPos = new THREE.Vector3(0, REST_HIPS_Y, 0);
   private readonly entryTorsoQuat = new THREE.Quaternion();
   private readonly entryHeadQuat = new THREE.Quaternion();
@@ -368,6 +382,8 @@ export class OSRSCharacterAvatar {
     };
 
     this.group = new THREE.Group();
+    // Frente +Z. As poses foram desenhadas com a direita em +X.
+    this.group.scale.x = -1;
     this.group.name = `osrs_avatar_${this.loadout.username}`;
 
     // Articulated OSRS Rig Hierarchy (total height ~1.72 units)
@@ -999,6 +1015,38 @@ export class OSRSCharacterAvatar {
     this.shieldAnchor.add(createKiteshieldMesh(armorTrim));
     this.shieldAnchor.visible = armorTrim !== 'none';
 
+    // Free character appearance customization (hidden under closed helms/plate armor; restored when unequipped)
+    if (this.loadout.appearance && armorTrim === 'none') {
+      const app = sanitizeCharacterAppearance(this.loadout.appearance, bodyType);
+      this.headMeshSlot.add(
+        createAppearanceHairMesh(app.hairStyle, hairColor, bodyType),
+      );
+      if (bodyType === 'male' && app.beardStyle !== 'none') {
+        this.headMeshSlot.add(createAppearanceBeardMesh(app.beardStyle, hairColor));
+      }
+      this.torsoMeshSlot.add(
+        createAppearanceTopOverlay(app.topStyle, app.topColor, bodyType),
+      );
+      if (app.bottomStyle === 'skirt' || app.bottomStyle === 'long_skirt') {
+        this.plateskirtMeshSlot.add(
+          createAppearanceBottomOverlay(app.bottomStyle, app.bottomColor, 'pelvis'),
+        );
+      } else {
+        this.leftThighMeshSlot.add(
+          createAppearanceBottomOverlay(app.bottomStyle, app.bottomColor, 'thigh'),
+        );
+        this.rightThighMeshSlot.add(
+          createAppearanceBottomOverlay(app.bottomStyle, app.bottomColor, 'thigh'),
+        );
+      }
+      this.leftShinMeshSlot.add(
+        createAppearanceBootsOverlay(app.bootsStyle, app.bootsColor),
+      );
+      this.rightShinMeshSlot.add(
+        createAppearanceBootsOverlay(app.bootsStyle, app.bootsColor),
+      );
+    }
+
     // Amulet
     this.neckAnchor.add(createAmuletMesh(amulet));
 
@@ -1013,6 +1061,15 @@ export class OSRSCharacterAvatar {
   }
 
   private exitSkillClip(): void {
+    if (this.activeSkillClipId === 'talho' || this.activeSkillClipId === 'veio') {
+      this.rightForearmPivot.updateWorldMatrix(true, false);
+      this.actionToolSlot.updateWorldMatrix(true, false);
+      const local = this.rightForearmPivot.matrixWorld
+        .clone()
+        .invert()
+        .multiply(this.actionToolSlot.matrixWorld);
+      this.toolAnchor.quaternion.setFromRotationMatrix(local);
+    }
     this.activeSkillClipId = null;
     this.skillClock.reset();
     this.fallbackSkillElapsedMs = 0;
@@ -1100,9 +1157,15 @@ export class OSRSCharacterAvatar {
     let leftShinRx = 0;
     let rightShinRx = 0;
     let capeRx = 0;
-    const toolRx = 0.35;
+    const longHandle =
+      targetTool.endsWith('_axe') ||
+      targetTool.endsWith('_pickaxe') ||
+      targetTool === 'harpoon' ||
+      targetTool === 'fly_fishing_rod' ||
+      targetTool === 'terran_cutter';
+    const toolRx = longHandle ? 0.98 : 0.55;
     const toolRy = 0;
-    const toolRz = 0;
+    const toolRz = longHandle ? -0.29 : -0.12;
 
     switch (actionType) {
       case 'idle': {
@@ -1246,10 +1309,9 @@ export class OSRSCharacterAvatar {
       skirtTargetRx,
     );
     this.capePivot.rotation.set(damp(this.capePivot.rotation.x, capeRx), 0, 0);
-    this.toolAnchor.rotation.set(
-      damp(this.toolAnchor.rotation.x, toolRx),
-      damp(this.toolAnchor.rotation.y, toolRy),
-      damp(this.toolAnchor.rotation.z, toolRz),
+    this.toolAnchor.quaternion.slerp(
+      _strikeRotation.setFromEuler(_strikeEuler.set(toolRx, toolRy, toolRz)),
+      blendAlpha,
     );
 
     return {
@@ -1270,7 +1332,18 @@ export class OSRSCharacterAvatar {
     skillContext?: SkillAnimationContext,
   ): SkillAnimationFrameResult {
     // Capture entry pose when switching into a new skill clip
-    if (this.activeSkillClipId !== clipId) {
+    if (
+      this.activeSkillClipId !== clipId ||
+      (skillContext?.startedAt != null &&
+        this.skillClock.startedAt !== skillContext.startedAt) ||
+      this.skillClock.targetNodeId !== (skillContext?.targetNodeId ?? undefined)
+    ) {
+      const start = this.activeSkillClipId ? this.actionToolSlot : this.toolAnchor;
+      start.updateWorldMatrix(true, false);
+      const local = this.group.matrixWorld.clone().invert().multiply(start.matrixWorld);
+      local.decompose(this.entryHandle, this.entryRotation, new THREE.Vector3());
+      this.leftWristPivot.getWorldPosition(this.entryLeft);
+      this.group.worldToLocal(this.entryLeft);
       this.entryHipsPos.copy(this.hipsPivot.position);
       this.entryTorsoQuat.copy(this.torsoPivot.quaternion);
       this.entryHeadQuat.copy(this.headPivot.quaternion);
@@ -1308,7 +1381,29 @@ export class OSRSCharacterAvatar {
       isAfkCatchup: skillContext?.isAfkCatchup,
     });
 
-    const pose = evaluateSkillClipPose(clipId, clockResult.phase, this.poseBuffer);
+    const strike = clipId === 'talho' ? 19 : clipId === 'veio' ? 20 : 0;
+    const f = clockResult.phase * 32;
+    // Prepara mais cedo, acelera no último terço e preserva os marcadores.
+    const u = Math.max(0, Math.min(1, (f - strike + 9) / 9));
+    const phase = strike
+      ? (f - 1.48 * Math.sin(Math.PI * u) ** 2) / 32
+      : clockResult.phase;
+    const pose = evaluateSkillClipPose(clipId, phase, this.poseBuffer);
+    if (strike) {
+      const wind = Math.max(0, 1 - Math.abs(f - strike + 6) / 6);
+      const load = Math.max(0, 1 - Math.abs(f - strike) / 5);
+      pose.hip.y -= 0.042 * load ** 2;
+      pose.hip.z += 0.046 * load - 0.028 * wind;
+      pose.chestQuat.multiply(
+        _strikeRotation.setFromEuler(
+          _strikeEuler.set(
+            0.105 * load - 0.075 * wind,
+            (clipId === 'talho' ? 0.17 : 0.07) * wind,
+            0,
+          ),
+        ),
+      );
+    }
     const frameFloat = pose.frameFloat;
     const entryW = clockResult.entryWeight;
 
@@ -1363,6 +1458,10 @@ export class OSRSCharacterAvatar {
       _objQuat.copy(pose.objectQuat);
     }
 
+    if (strike && entryW < 1) {
+      _objPos.lerp(this.entryHandle, 1 - entryW);
+      _objQuat.slerp(this.entryRotation, 1 - entryW);
+    }
     this.actionToolSlot.position.copy(_objPos);
     this.actionToolSlot.quaternion.copy(_objQuat);
 
@@ -1409,6 +1508,31 @@ export class OSRSCharacterAvatar {
       .set(shoulderX, SHOULDER_LOCAL_Y, 0)
       .applyQuaternion(torsoActorQuat)
       .add(_torsoActorPos);
+    _shoulderPosL
+      .set(-shoulderX, SHOULDER_LOCAL_Y, 0)
+      .applyQuaternion(torsoActorQuat)
+      .add(_torsoActorPos);
+    if (strike) {
+      // A mão de apoio se aproxima enquanto a dominante mantém a pega.
+      const joining = entryW < 1;
+      if (joining) _handTargetL.lerp(this.entryLeft, 1 - entryW);
+      const reach = UPPER_ARM_LEN + FOREARM_LEN - 0.002;
+      for (let i = 0; i < 12; i++) {
+        const right = i % 2 === 1;
+        if (joining && !right) continue;
+        _gripDelta.subVectors(
+          right ? _shoulderPosR : _shoulderPosL,
+          right ? _handTargetR : _handTargetL,
+        );
+        const d = _gripDelta.length();
+        if (d <= reach) continue;
+        _gripDelta.multiplyScalar((d - reach) / d);
+        _objPos.add(_gripDelta);
+        _handTargetR.add(_gripDelta);
+        _handTargetL.addScaledVector(_gripDelta, entryW);
+      }
+      this.actionToolSlot.position.copy(_objPos);
+    }
     getPreferredElbowDir(clipId, 'R', _poleDirR);
     solveTwoBoneIK(
       {
@@ -1428,10 +1552,6 @@ export class OSRSCharacterAvatar {
     this.rightForearmPivot.quaternion.copy(this.ikArmR.lowerLocalQuat);
 
     // Left arm IK
-    _shoulderPosL
-      .set(-shoulderX, SHOULDER_LOCAL_Y, 0)
-      .applyQuaternion(torsoActorQuat)
-      .add(_torsoActorPos);
     getPreferredElbowDir(clipId, 'L', _poleDirL);
     solveTwoBoneIK(
       {

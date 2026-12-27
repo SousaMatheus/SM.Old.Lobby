@@ -259,10 +259,12 @@ export class OSRSCameraController {
         event.preventDefault();
         const dx = t.clientX - this.lastPointerX;
         const dy = t.clientY - this.lastPointerY;
-        this.yaw -= dx * 0.0075;
+        const horizontal = this.domElement.clientWidth > this.domElement.clientHeight;
+        const sensitivity = horizontal ? 0.74 : 1;
+        this.yaw -= dx * 0.0075 * sensitivity;
         this.pitch = Math.max(
           this.minPitch,
-          Math.min(this.maxPitch, this.pitch + dy * 0.006),
+          Math.min(this.maxPitch, this.pitch + dy * 0.006 * sensitivity),
         );
       }
       this.lastPointerX = t.clientX;

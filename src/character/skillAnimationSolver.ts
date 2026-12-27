@@ -28,9 +28,18 @@ export function resolveSkillClipId(
 ): SkillClipId | null {
   switch (actionType) {
     case 'woodcutting':
-      return toolId === 'terran_cutter' ? 'cutter_lenha' : 'talho';
+      return toolId === 'terran_cutter' ||
+        toolId === 'zerg_drone_talons' ||
+        toolId === 'protoss_probe_beam'
+        ? 'cutter_lenha'
+        : 'talho';
     case 'mining':
-      return toolId === 'terran_cutter' ? 'cutter_pedra' : 'veio';
+      return toolId === 'terran_cutter' ||
+        toolId === 'zerg_drone_talons' ||
+        toolId === 'protoss_probe_beam' ||
+        toolId === 'gas_siphon'
+        ? 'cutter_pedra'
+        : 'veio';
     case 'fishing': {
       if (nodeKind === 'fishing_spot_net') return 'rede';
       if (nodeKind === 'fishing_spot_fly') return 'mosca';
@@ -39,9 +48,9 @@ export function resolveSkillClipId(
       if (nodeKind === 'fishing_spot_shark') return 'arpao_tubarao';
       if (nodeKind === 'fishing_spot_angler') return 'arpao_abissal';
       if (toolId === 'small_net') return 'rede';
-      if (toolId === 'fly_fishing_rod') return 'mosca';
+      if (toolId === 'fly_fishing_rod' || toolId === 'fishing_rod') return 'mosca';
       if (toolId === 'lobster_pot') return 'covo';
-      if (toolId === 'harpoon') return 'arpao_espada';
+      if (toolId === 'harpoon' || toolId === 'dragon_harpoon') return 'arpao_espada';
       return 'rede';
     }
     case 'firemaking':

@@ -109,7 +109,7 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
   {
     id: 'merchant-gideon',
     kind: 'merchant_npc',
-    label: 'Gideon (Merchant)',
+    label: 'Gideon · Guardião do Vau',
     position: { x: -6.2, y: 0, z: -6.8 },
     infinite: true,
     examineText:
@@ -127,7 +127,7 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
       'The Oakbridge Castle kitchen range. Ideal for cooking raw fish into fine meals.',
   },
 
-  // Lofi Social Hangout Plaza — Benches & Town Radio Booth
+  // Lofi Social Hangout Plaza — Benches
   {
     id: 'plaza-bench-north',
     kind: 'bench',
@@ -152,16 +152,6 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     infinite: true,
     examineText: 'A weathered oak bench near the castle fountain.',
   },
-  {
-    id: 'lofi-radio-booth',
-    kind: 'radio_booth',
-    label: 'Town Radio Booth',
-    position: { x: 4.8, y: 0, z: -4.8 },
-    infinite: true,
-    examineText:
-      'A medieval-lofi town radio booth broadcasting clock-synced classic medieval melodies.',
-  },
-
   // River Oak — Tiered Fishing Spots (ripples & bubbles only — zero fish animals!)
   {
     id: 'fishing-net-1',
@@ -249,6 +239,15 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     examineText: 'A graceful weeping willow by the riverbank (Lv 30 Woodcutting).',
   },
   {
+    id: 'maple-tree-1',
+    kind: 'maple_tree',
+    label: 'Maple tree (Lv 45)',
+    position: { x: 1.8, y: 0, z: 14.5 },
+    infinite: true,
+    examineText:
+      'A warm autumn maple tree with crimson-amber foliage (Lv 45 Woodcutting).',
+  },
+  {
     id: 'yew-tree-1',
     kind: 'yew_tree',
     label: 'Yew tree (Lv 60)',
@@ -291,7 +290,7 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
       'A colossal crimson Koprulu ancient redwood with golden crown (Lv 90 Woodcutting).',
   },
 
-  // Mining Outcrop — All 7 Tiered Ore & SC2 Mineral Crystal Kinds
+  // Mining Outcrop — 8 Classic Ores + 5 Industrial Equivalents + Legacy Rich Gold Mineral
   {
     id: 'copper-rock-1',
     kind: 'copper_rock',
@@ -299,6 +298,14 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     position: { x: -4.2, y: 0, z: -13.2 },
     infinite: true,
     examineText: 'Warm orange copper veins ready for starter Mining (Lv 1).',
+  },
+  {
+    id: 'tin-rock-1',
+    kind: 'tin_rock',
+    label: 'Tin rocks (Lv 1)',
+    position: { x: -7.5, y: 0, z: -13.2 },
+    infinite: true,
+    examineText: 'Silvery tin veins ready for starter Mining (Lv 1).',
   },
   {
     id: 'iron-rock-1',
@@ -315,6 +322,14 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     position: { x: -5.8, y: 0, z: -19.5 },
     infinite: true,
     examineText: 'Dense matte-black fuel ore (Lv 30 Mining).',
+  },
+  {
+    id: 'gold-rock-1',
+    kind: 'gold_rock',
+    label: 'Gold rocks (Lv 40)',
+    position: { x: 2.2, y: 0, z: -13.5 },
+    infinite: true,
+    examineText: 'Lustrous golden ore veins (Lv 40 Mining).',
   },
   {
     id: 'mithril-rock-1',
@@ -338,7 +353,39 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     label: 'Runite rocks (Lv 85)',
     position: { x: 3.2, y: 0, z: -18.2 },
     infinite: true,
-    examineText: 'Luminous cyan Blue Mineral crystal veins (Lv 85 Mining).',
+    examineText: 'Luminous cyan Runite ore veins (Lv 85 Mining).',
+  },
+  {
+    id: 'blue-mineral-1',
+    kind: 'blue_mineral_rock',
+    label: 'Blue Mineral Crystal (Lv 1)',
+    position: { x: 5.5, y: 0, z: -12.0 },
+    infinite: true,
+    examineText: 'Crisp azure crystal formation equivalent to Copper (Lv 1 Mining).',
+  },
+  {
+    id: 'rich-mineral-shard-1',
+    kind: 'rich_mineral_shard_rock',
+    label: 'Rich Mineral Vein (Lv 55)',
+    position: { x: 4.0, y: 0, z: -24.2 },
+    infinite: true,
+    examineText: 'Dense amber crystal formation equivalent to Mithril (Lv 55 Mining).',
+  },
+  {
+    id: 'terrazine-vent-1',
+    kind: 'terrazine_vent',
+    label: 'Terrazine Fissure (Lv 70)',
+    position: { x: 25.0, y: 0, z: -23.5 },
+    infinite: true,
+    examineText: 'Violet psionic vapor fissure requiring a Gas Siphon (Lv 70 Mining).',
+  },
+  {
+    id: 'khaydarin-crystal-1',
+    kind: 'khaydarin_crystal_rock',
+    label: 'Khaydarin Monolith (Lv 85)',
+    position: { x: 24.5, y: 0, z: -12.5 },
+    infinite: true,
+    examineText: 'Cyan monolith banded with gold, equivalent to Runite (Lv 85 Mining).',
   },
   {
     id: 'rich-mineral-1',
@@ -347,7 +394,7 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
     position: { x: 7.4, y: 0, z: -20.6 },
     infinite: true,
     examineText:
-      'Radiant golden Koprulu mineral crystal spires — highest yield ore (Lv 92 Mining).',
+      'Radiant golden Koprulu mineral crystal spires — legacy high-yield ore (Lv 92 Mining).',
   },
   {
     id: 'rich-mineral-2',
@@ -359,7 +406,17 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
       'An eastern Rich Gold Mineral cluster across River Oak (Lv 92 Mining).',
   },
 
-  // StarCraft II Koprulu Landmarks (scenic examine nodes)
+  // Free Appearance Mirror (Barber / Make-Over)
+  {
+    id: 'barber-mirror-1',
+    kind: 'barber_mirror',
+    label: 'Espelho de Aparência',
+    position: { x: -9.5, y: 0, z: -5.5 },
+    infinite: true,
+    examineText: 'Personalize cabelo, barba, pele, roupas e botas sem custo.',
+  },
+
+  // StarCraft II Koprulu Landmarks & Vespene Geyser (collectible at Lv 40 with Gas Siphon)
   {
     id: 'protoss-pylon',
     kind: 'scenic_landmark',
@@ -371,12 +428,12 @@ export const STATIC_WORLD_NODES: readonly WorldInteractableNode[] = [
   },
   {
     id: 'vespene-geyser',
-    kind: 'scenic_landmark',
-    label: 'Vespene Geyser',
+    kind: 'vespene_geyser',
+    label: 'Vespene Geyser (Lv 40)',
     position: { x: 10.8, y: 0, z: -24.2 },
     infinite: true,
     examineText:
-      'A bubbling emerald Vespene vent drifting up from basalt fissures north of the mineral field.',
+      'A bubbling emerald Vespene vent north of the mineral field. Requires a Gas Siphon (Lv 40 Mining).',
   },
   {
     id: 'terran-bunker-outpost',
@@ -416,13 +473,13 @@ export const STATIC_BOX_OBSTACLES: readonly BoxObstacle[] = [
   { id: 'castle-kitchen-wall', minX: -18.5, maxX: -12.0, minZ: 10.6, maxZ: 12.6 },
   // Cindermaw Embercrag volcanic crag & lava chasm (unwalkable pit; players walk up to overlook rail)
   { id: 'cindermaw-crag-lair', minX: -32, maxX: -11.5, minZ: -32, maxZ: -14.8 },
-  // Mar Sara Cantina / Town Radio Booth solid base
-  { id: 'radio-booth-base', minX: 3.4, maxX: 6.2, minZ: -6.2, maxZ: -3.4 },
 ];
 
 export const STATIC_CIRCLE_OBSTACLES: readonly CircleObstacle[] = [
   // Merchant Gideon Stall
   { id: 'merchant-gideon', x: -6.2, z: -6.8, radius: 1.45 },
+  // Free Appearance Mirror
+  { id: 'barber-mirror-1', x: -9.5, z: -5.5, radius: 0.8 },
   // Castle Twin Front Towers
   { id: 'castle-tower-north', x: -17.6, z: -7.5, radius: 2.7 },
   { id: 'castle-tower-south', x: -17.6, z: 7.5, radius: 2.7 },
@@ -434,6 +491,7 @@ export const STATIC_CIRCLE_OBSTACLES: readonly CircleObstacle[] = [
   { id: 'normal-trunk-1', x: -7.6, z: 11.8, radius: 0.9 },
   { id: 'oak-trunk-1', x: -9.8, z: 16.2, radius: 1.05 },
   { id: 'willow-trunk-1', x: 10.2, z: 14.4, radius: 1.0 },
+  { id: 'maple-trunk-1', x: 1.8, z: 14.5, radius: 1.05 },
   { id: 'yew-trunk-1', x: -3.2, z: 17.2, radius: 1.1 },
   { id: 'yew-trunk-2', x: 4.2, z: 19.4, radius: 1.1 },
   { id: 'magic-trunk-1', x: 9.2, z: 22.8, radius: 1.15 },
@@ -441,11 +499,17 @@ export const STATIC_CIRCLE_OBSTACLES: readonly CircleObstacle[] = [
   { id: 'redwood-trunk-1', x: 26.8, z: -7.5, radius: 1.35 },
   // Tiered Mining rocks / Mineral Crystal formations
   { id: 'copper-body-1', x: -4.2, z: -13.2, radius: 1.1 },
+  { id: 'tin-body-1', x: -7.5, z: -13.2, radius: 1.05 },
   { id: 'iron-body-1', x: -1.4, z: -16.2, radius: 1.1 },
   { id: 'coal-body-1', x: -5.8, z: -19.5, radius: 1.15 },
+  { id: 'gold-body-1', x: 2.2, z: -13.5, radius: 1.1 },
   { id: 'mithril-body-1', x: -1.2, z: -22.2, radius: 1.15 },
   { id: 'adamantite-body-1', x: 9.8, z: -16.4, radius: 1.2 },
   { id: 'runite-body-1', x: 3.2, z: -18.2, radius: 1.3 },
+  { id: 'blue-mineral-body-1', x: 5.5, z: -12.0, radius: 1.1 },
+  { id: 'rich-mineral-shard-body-1', x: 4.0, z: -24.2, radius: 1.15 },
+  { id: 'terrazine-vent-body-1', x: 25.0, z: -23.5, radius: 1.25 },
+  { id: 'khaydarin-crystal-body-1', x: 24.5, z: -12.5, radius: 1.2 },
   { id: 'rich-mineral-body-1', x: 7.4, z: -20.6, radius: 1.3 },
   { id: 'rich-mineral-body-2', x: 26.5, z: -17.2, radius: 1.3 },
   // StarCraft II Koprulu landmarks

@@ -167,23 +167,27 @@ describe('CharacterCreatorModal', () => {
       ?.click();
 
     expect(onLoadoutChange).toHaveBeenCalled();
-    expect(modal.getLoadout()).toEqual({
+    expect(modal.getLoadout()).toMatchObject({
       username: 'LumbySkiller',
       armorTrim: 'saradomin',
       amulet: 'amulet_of_fury',
       cape: 'fire_cape',
       heldTool: 'dragon_axe',
+      bodyType: 'male',
     });
 
     document.querySelector<HTMLButtonElement>('[data-action="confirm"]')?.click();
     expect(modal.isOpen()).toBe(false);
-    expect(onConfirm).toHaveBeenCalledWith({
-      username: 'LumbySkiller',
-      armorTrim: 'saradomin',
-      amulet: 'amulet_of_fury',
-      cape: 'fire_cape',
-      heldTool: 'dragon_axe',
-    });
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        username: 'LumbySkiller',
+        armorTrim: 'saradomin',
+        amulet: 'amulet_of_fury',
+        cape: 'fire_cape',
+        heldTool: 'dragon_axe',
+        bodyType: 'male',
+      }),
+    );
 
     modal.destroy();
   });

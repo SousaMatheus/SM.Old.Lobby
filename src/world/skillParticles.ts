@@ -278,29 +278,29 @@ export class SkillParticleSystem {
         palette =
           (nodeKind ? TIER_PARTICLE_COLORS[nodeKind] : undefined) ??
           PARTICLE_COLORS.woodcutting;
-        geo = nodeKind === 'magic_tree' ? this.sparkGeo : this.chipGeo;
-        defaultCount = 6;
-        gravity = 6.8;
-        baseMaxAge = 0.5;
-        startScale = 0.95;
+        geo = this.chipGeo;
+        defaultCount = 2;
+        gravity = 4;
+        baseMaxAge = 0.11;
+        startScale = 0.34;
         break;
       case 'ore_sparks':
         palette =
           (nodeKind ? TIER_PARTICLE_COLORS[nodeKind] : undefined) ??
           PARTICLE_COLORS.mining;
-        geo = this.crystalShardGeo;
-        defaultCount = 8;
-        gravity = 6.8;
-        baseMaxAge = 0.48;
-        startScale = 0.9;
+        geo = this.sparkGeo;
+        defaultCount = 3;
+        gravity = 4;
+        baseMaxAge = 0.12;
+        startScale = 0.32;
         break;
       case 'cutter_sparks':
         palette = CUTTER_SPARK_COLORS;
         geo = this.sparkGeo;
-        defaultCount = 8;
-        gravity = 5.4;
-        baseMaxAge = 0.4;
-        startScale = 0.85;
+        defaultCount = 2;
+        gravity = 4;
+        baseMaxAge = 0.1;
+        startScale = 0.3;
         break;
       case 'water_droplets':
         palette = PARTICLE_COLORS.fishing;
@@ -382,15 +382,19 @@ export class SkillParticleSystem {
         vz = Math.sin(angle) * horizSpeed;
       }
 
+      const impact =
+        kind === 'wood_chips' || kind === 'ore_sparks' || kind === 'cutter_sparks';
+      mesh.scale.setScalar(startScale);
+      const attenuation = impact ? 0.18 : 1;
       this.items.push({
         mesh,
-        vx,
-        vy,
-        vz,
+        vx: vx * attenuation,
+        vy: vy * attenuation,
+        vz: vz * attenuation,
         gravity,
         floorY,
         age: 0,
-        maxAge: baseMaxAge + Math.random() * 0.2,
+        maxAge: baseMaxAge + Math.random() * (impact ? 0.04 : 0.2),
         startScale,
       });
     }

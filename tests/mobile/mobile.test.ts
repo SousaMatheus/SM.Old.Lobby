@@ -196,6 +196,7 @@ describe('Mobile Touch Camera Controls (OSRSCameraController)', () => {
 describe('Mobile Responsive GameHUD (390×844 & 375×667)', () => {
   function createHud() {
     const callbacks = {
+      onLogoutAccount: vi.fn(),
       onLightFire: vi.fn(),
       onCookItem: vi.fn(),
       onOpenCharacterCreator: vi.fn(),
@@ -217,6 +218,27 @@ describe('Mobile Responsive GameHUD (390×844 & 375×667)', () => {
     hud.updatePlayerState(createMobileMockPlayerState());
     return { hud, callbacks };
   }
+
+  it('shows confirmed balances inside the bag and exposes sign out', () => {
+    const { hud, callbacks } = createHud();
+    hud.setActiveTab('inventory');
+    hud.updateAccountStatus('Conta: Ana', true);
+    for (const coins of [0, 62, 154000001, 1, 0]) {
+      hud.updatePlayerState(createMobileMockPlayerState({ coins }));
+      expect(document.querySelector('[data-role="bag-gp"]')?.textContent).toBe(
+        coins.toLocaleString('pt-BR') + ' GP',
+      );
+    }
+    const button = document.querySelector<HTMLButtonElement>(
+      '[data-action="exit-session"]',
+    )!;
+    expect(button.hidden).toBe(false);
+    button.click();
+    expect(callbacks.onLogoutAccount).toHaveBeenCalledOnce();
+    hud.updateAccountStatus('Entrar', false);
+    expect(button.hidden).toBe(true);
+    hud.destroy();
+  });
 
   it('defaults side panel to collapsed on mobile (390×844) and expands when a tab is tapped', () => {
     const { hud } = createHud();
@@ -288,8 +310,16 @@ describe('Mobile ShopModal & CharacterCreatorModal (390×844)', () => {
     });
     modal.open(createMobileMockPlayerState(), 'sell');
     expect(modal.isOpen()).toBe(true);
+    expect(document.querySelector('[data-preview="logs"]')).not.toBeNull();
 
     document.querySelector<HTMLButtonElement>('[data-shop-tab="buy"]')?.click();
+    const currentRows = document.querySelectorAll('[data-shop-item]');
+    expect(currentRows.length).toBeGreaterThan(0);
+    currentRows.forEach((row) =>
+      expect(row.querySelector<HTMLButtonElement>('[data-preview]')?.disabled).toBe(
+        false,
+      ),
+    );
     const filterButtons = Array.from(
       document.querySelectorAll<HTMLButtonElement>('.osrs-shop-filters button'),
     );
@@ -386,7 +416,7 @@ describe('Mobile HTML & CSS Layout Contracts', () => {
 
     // Custom SVG favicon must exist and be linked in index.html
     expect(existsSync(resolve(rootDir, 'public/favicon.svg'))).toBe(true);
-    expect(html).toContain('href="/favicon.svg"');
+    expect(html).toContain('href="./favicon.svg"');
 
     // Mobile chatbox must stack header & body vertically
     const chatDrawerMatch = mobileCss.match(

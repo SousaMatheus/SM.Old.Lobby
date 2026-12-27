@@ -1,4 +1,9 @@
 import {
+  HAIR_COLORS,
+  SKIN_COLORS,
+  sanitizeCharacterAppearance,
+} from '../src/character/appearanceCatalog';
+import {
   CURRENT_ECONOMY_VERSION,
   type AmuletId,
   type ArmorTrim,
@@ -46,6 +51,7 @@ const VALID_ARMOR_TRIMS: ReadonlySet<string> = new Set<ArmorTrim>([
   'bronze',
   'iron',
   'steel',
+  'black',
   'mithril',
   'adamant',
   'rune',
@@ -55,6 +61,15 @@ const VALID_ARMOR_TRIMS: ReadonlySet<string> = new Set<ArmorTrim>([
   'zamorak',
   'saradomin',
   'dragon',
+  'forja_elite_i',
+  'espora_elite_i',
+  'prisma_elite_i',
+  'forja_elite_ii',
+  'espora_elite_ii',
+  'prisma_elite_ii',
+  'forja_legacy',
+  'espora_legacy',
+  'prisma_legacy',
   'terran_marine',
   'dominion_sovereign',
 ]);
@@ -66,6 +81,9 @@ const VALID_AMULETS: ReadonlySet<string> = new Set<AmuletId>([
   'amulet_of_glory',
   'amulet_of_fury',
   'amulet_of_torture',
+  'forja_seal',
+  'espora_seal',
+  'prisma_seal',
 ]);
 
 const VALID_CAPES: ReadonlySet<string> = new Set<SkillcapeId>([
@@ -77,6 +95,12 @@ const VALID_CAPES: ReadonlySet<string> = new Set<SkillcapeId>([
   'mining_cape',
   'obsidian_cape',
   'fire_cape',
+  'forja_mantle',
+  'espora_mantle',
+  'prisma_mantle',
+  'forja_wings',
+  'espora_wings',
+  'prisma_wings',
   'max_cape',
 ]);
 
@@ -96,11 +120,16 @@ const VALID_TOOLS: ReadonlySet<string> = new Set<ToolId>([
   'adamant_pickaxe',
   'rune_pickaxe',
   'dragon_pickaxe',
+  'gas_siphon',
   'terran_cutter',
+  'zerg_drone_talons',
+  'protoss_probe_beam',
   'small_net',
   'fly_fishing_rod',
   'lobster_pot',
   'harpoon',
+  'dragon_harpoon',
+  'fishing_rod',
   'tinderbox',
 ]);
 
@@ -199,26 +228,48 @@ function sanitizeLoadout(
     ? requestedTool
     : 'bronze_axe';
 
+  const bodyType: CharacterBodyType =
+    typeof candidate.bodyType === 'string' && VALID_BODY_TYPES.has(candidate.bodyType)
+      ? (candidate.bodyType as CharacterBodyType)
+      : 'male';
+
+  const allowedSkinColors = new Set([
+    ...SKIN_COLORS.map((hex) => `#${hex.toLowerCase()}`),
+    '#d9b18c',
+    '#c68642',
+  ]);
+  const allowedHairColors = new Set([
+    ...HAIR_COLORS.map((hex) => `#${hex.toLowerCase()}`),
+    '#5c3317',
+    '#1c1a17',
+    '#b8893c',
+    '#a83b24',
+    '#c2c2c2',
+    '#2a4475',
+    '#eab308',
+    '#b91c1c',
+    '#1f2937',
+    '#7c2d12',
+    '#e5e7eb',
+    '#3b82f6',
+  ]);
+  const normalizedSkin =
+    typeof candidate.skinColor === 'string' ? candidate.skinColor.toLowerCase() : '';
+  const normalizedHair =
+    typeof candidate.hairColor === 'string' ? candidate.hairColor.toLowerCase() : '';
+
   return {
     username,
     armorTrim,
     amulet,
     cape,
     heldTool,
-    skinColor:
-      typeof candidate.skinColor === 'string' &&
-      /^#[0-9a-fA-F]{6}$/.test(candidate.skinColor)
-        ? candidate.skinColor
-        : '#d9b18c',
-    bodyType:
-      typeof candidate.bodyType === 'string' && VALID_BODY_TYPES.has(candidate.bodyType)
-        ? (candidate.bodyType as CharacterBodyType)
-        : 'male',
-    hairColor:
-      typeof candidate.hairColor === 'string' &&
-      /^#[0-9a-fA-F]{6}$/.test(candidate.hairColor)
-        ? candidate.hairColor
-        : '#5c3317',
+    skinColor: allowedSkinColors.has(normalizedSkin) ? normalizedSkin : '#d9b18c',
+    bodyType,
+    hairColor: allowedHairColors.has(normalizedHair) ? normalizedHair : '#5c3317',
+    ...(candidate.appearance
+      ? { appearance: sanitizeCharacterAppearance(candidate.appearance, bodyType) }
+      : {}),
   };
 }
 
@@ -345,6 +396,7 @@ const LOG_IDS: readonly ResourceItemId[] = [
   'logs',
   'oak_logs',
   'willow_logs',
+  'maple_logs',
   'yew_logs',
   'magic_logs',
   'redwood_logs',
@@ -607,6 +659,41 @@ export function validatePlayerStateTransition(
       ? next.loadout.username.trim()
       : 'Skiller');
 
+  // Server-authoritative active playtimeMs (never trust client value; cap delta per save to 60s to exclude offline/idle gaps)
+  const prevPlaytimeMs =
+    typeof previousState?.playtimeMs === 'number' &&
+    Number.isFinite(previousState.playtimeMs) &&
+    previousState.playtimeMs >= 0
+      ? Math.floor(previousState.playtimeMs)
+      : 0;
+  const elapsedSincePrevMs = previousState
+    ? Math.max(0, effectiveNowMs - (previousState.updatedAt || effectiveNowMs))
+    : 0;
+  const playtimeDeltaMs = Math.min(Math.floor(elapsedSincePrevMs), 60_000);
+  const nextPlaytimeMs = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    prevPlaytimeMs + playtimeDeltaMs,
+  );
+
+  const validEndgameIds = new Set(['forja_legacy', 'espora_legacy', 'prisma_legacy']);
+  const announcedSet = new Set<string>(
+    Array.isArray(previousState?.announcedEndgameItems)
+      ? previousState.announcedEndgameItems.filter((id) => validEndgameIds.has(id))
+      : [],
+  );
+  if (Array.isArray(next.announcedEndgameItems)) {
+    for (const id of next.announcedEndgameItems) {
+      if (
+        typeof id === 'string' &&
+        validEndgameIds.has(id) &&
+        authoritativeOwned.armors.includes(id as ArmorTrim)
+      ) {
+        announcedSet.add(id);
+      }
+    }
+  }
+  const mergedAnnounced = Array.from(announcedSet);
+
   const sanitized: PlayerState = {
     id: userId,
     combatLevel:
@@ -628,6 +715,8 @@ export function validatePlayerStateTransition(
     activeAction: sanitizeActiveAction(next.activeAction, effectiveNowMs),
     updatedAt: effectiveNowMs,
     progressionBudgetMs: nextBudgetMs,
+    playtimeMs: nextPlaytimeMs,
+    ...(mergedAnnounced.length > 0 ? { announcedEndgameItems: mergedAnnounced } : {}),
   };
 
   return { ok: true, state: sanitized };
@@ -737,7 +826,12 @@ export function executeBuyTransaction(
     return { ok: false, error: 'Você já possui este item.', status: 409 };
   }
 
-  const req = meetsEquipmentRequirements(spec.slot, spec.itemId, state.skills);
+  const req = meetsEquipmentRequirements(
+    spec.slot,
+    spec.itemId,
+    state.skills,
+    state.playtimeMs ?? 0,
+  );
   if (!req.ok) {
     return {
       ok: false,

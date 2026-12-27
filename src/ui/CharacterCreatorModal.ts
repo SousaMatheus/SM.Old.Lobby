@@ -1,3 +1,23 @@
+import * as THREE from 'three';
+import {
+  BEARD_STYLES,
+  BEARD_STYLE_LABELS,
+  BOOTS_STYLES,
+  BOOTS_STYLE_LABELS,
+  BOTTOM_STYLES,
+  BOTTOM_STYLE_LABELS,
+  DYE_COLORS,
+  FEMALE_HAIR_STYLES,
+  HAIR_COLORS,
+  HAIR_STYLE_LABELS,
+  MALE_HAIR_STYLES,
+  SKIN_COLORS,
+  TOP_STYLES,
+  TOP_STYLE_LABELS,
+  createDefaultAppearance,
+  sanitizeCharacterAppearance,
+} from '../character/appearanceCatalog';
+import { OSRSCharacterAvatar } from '../character/OSRSCharacterAvatar';
 import {
   createStarterOwnedEquipment,
   isEquipmentOwned,
@@ -7,13 +27,19 @@ import {
 import type {
   AmuletId,
   ArmorTrim,
+  BeardStyleId,
+  BootsStyleId,
+  BottomStyleId,
+  CharacterAppearance,
   CharacterBodyType,
   CharacterLoadout,
+  HairStyleId,
   OwnedEquipment,
   SkillId,
   SkillProgress,
   SkillcapeId,
   ToolId,
+  TopStyleId,
 } from '../types/contracts';
 import {
   HAIR_COLOR_OPTIONS,
@@ -39,17 +65,25 @@ export interface CharacterCreatorOptions {
 
 const BODY_TYPE_OPTIONS: readonly CharacterBodyType[] = ['male', 'female'];
 
-const HAIR_HEX_OPTIONS: readonly string[] = HAIR_COLOR_OPTIONS.map((item) => item.hex);
+const HAIR_HEX_OPTIONS: readonly string[] = Array.from(
+  new Set([
+    ...HAIR_COLORS.map((hex) => `#${hex}`),
+    ...HAIR_COLOR_OPTIONS.map((item) => item.hex.toLowerCase()),
+  ]),
+);
 
 const HAIR_LABEL_BY_HEX: Record<string, string> = Object.fromEntries(
-  HAIR_COLOR_OPTIONS.map((item) => [item.hex, item.label]),
+  HAIR_COLOR_OPTIONS.map((item) => [item.hex.toLowerCase(), item.label]),
 );
+
+const SKIN_HEX_OPTIONS: readonly string[] = SKIN_COLORS.map((hex) => `#${hex}`);
 
 const ARMOR_OPTIONS: readonly ArmorTrim[] = [
   'none',
   'bronze',
   'iron',
   'steel',
+  'black',
   'mithril',
   'adamant',
   'rune',
@@ -59,6 +93,15 @@ const ARMOR_OPTIONS: readonly ArmorTrim[] = [
   'zamorak',
   'saradomin',
   'dragon',
+  'forja_elite_i',
+  'espora_elite_i',
+  'prisma_elite_i',
+  'forja_elite_ii',
+  'espora_elite_ii',
+  'prisma_elite_ii',
+  'forja_legacy',
+  'espora_legacy',
+  'prisma_legacy',
   'terran_marine',
   'dominion_sovereign',
 ];
@@ -70,6 +113,9 @@ const AMULET_OPTIONS: readonly AmuletId[] = [
   'amulet_of_glory',
   'amulet_of_fury',
   'amulet_of_torture',
+  'forja_seal',
+  'espora_seal',
+  'prisma_seal',
 ];
 
 const CAPE_OPTIONS: readonly SkillcapeId[] = [
@@ -81,6 +127,12 @@ const CAPE_OPTIONS: readonly SkillcapeId[] = [
   'fishing_cape',
   'mining_cape',
   'fire_cape',
+  'forja_mantle',
+  'espora_mantle',
+  'prisma_mantle',
+  'forja_wings',
+  'espora_wings',
+  'prisma_wings',
   'max_cape',
 ];
 
@@ -99,17 +151,23 @@ const TOOL_OPTIONS: readonly ToolId[] = [
   'adamant_pickaxe',
   'rune_pickaxe',
   'dragon_pickaxe',
+  'gas_siphon',
   'terran_cutter',
+  'zerg_drone_talons',
+  'protoss_probe_beam',
   'small_net',
   'fly_fishing_rod',
   'lobster_pot',
   'harpoon',
+  'dragon_harpoon',
+  'fishing_rod',
   'tinderbox',
 ];
 
 /**
- * Classic early-2000s medieval MMORPG Character & Equipment Creator Modal.
- * New accounts start unarmored with basic gathering tools; unlocked gear is bought from Gideon.
+ * Classic early-2000s medieval MMORPG Character & Free Appearance Creator Modal.
+ * Includes full 11M/9F hair, 9M beard, 12 hair colors, 8 skin tones, 11x16 tops,
+ * 10x16 bottoms, 3x16 boots, interactive 3D preview, Reset, Cancel, and Confirm.
  */
 export class CharacterCreatorModal {
   private readonly container: HTMLElement;
@@ -118,17 +176,28 @@ export class CharacterCreatorModal {
   private readonly onPlayUiSound?: (type: 'click' | 'equip') => void;
 
   private loadout: CharacterLoadout;
+  private initialSnapshot: CharacterLoadout;
+  private savedMaleBeard: BeardStyleId = 'none';
   private ownedEquipment: OwnedEquipment;
   private skills?: Record<SkillId, SkillProgress>;
   private isReturningPlayer: boolean;
   private overlayEl: HTMLDivElement | null = null;
   private previewBadgeEl: HTMLElement | null = null;
   private previewSummaryEl: HTMLElement | null = null;
+  private preview3dHostEl: HTMLElement | null = null;
+  private previewRenderer: THREE.WebGLRenderer | null = null;
+  private previewScene: THREE.Scene | null = null;
+  private previewCamera: THREE.PerspectiveCamera | null = null;
+  private previewAvatar: OSRSCharacterAvatar | null = null;
+  private previewYaw = 0.25;
+  private previewRaf = 0;
   private openState = false;
 
   public constructor(options: CharacterCreatorOptions) {
     this.container = options.container;
-    this.loadout = { ...options.initialLoadout };
+    this.loadout = this.withEnsuredAppearance(options.initialLoadout);
+    this.initialSnapshot = structuredClone(this.loadout);
+    this.savedMaleBeard = this.loadout.appearance?.beardStyle ?? 'none';
     this.ownedEquipment = options.ownedEquipment ?? createStarterOwnedEquipment();
     this.skills = options.skills;
     this.isReturningPlayer = Boolean(options.isReturningPlayer);
@@ -138,13 +207,26 @@ export class CharacterCreatorModal {
     this.mount();
   }
 
+  private withEnsuredAppearance(raw: CharacterLoadout): CharacterLoadout {
+    const bodyType: CharacterBodyType = raw.bodyType === 'female' ? 'female' : 'male';
+    return {
+      ...raw,
+      bodyType,
+      appearance: sanitizeCharacterAppearance(raw.appearance, bodyType),
+    };
+  }
+
   public open(
     loadout?: CharacterLoadout,
     ownedEquipment?: OwnedEquipment,
     skills?: Record<SkillId, SkillProgress>,
   ): void {
     if (loadout) {
-      this.loadout = { ...loadout };
+      this.loadout = this.withEnsuredAppearance(loadout);
+    }
+    this.initialSnapshot = structuredClone(this.loadout);
+    if (this.loadout.bodyType === 'male' && this.loadout.appearance) {
+      this.savedMaleBeard = this.loadout.appearance.beardStyle;
     }
     if (ownedEquipment) {
       this.ownedEquipment = ownedEquipment;
@@ -152,12 +234,14 @@ export class CharacterCreatorModal {
     if (skills) {
       this.skills = skills;
     }
+    this.rebuildHairChips();
     this.syncControls();
     this.openState = true;
     if (this.overlayEl) {
       this.overlayEl.hidden = false;
       this.overlayEl.classList.add('osrs-modal-open');
     }
+    this.start3dPreview();
     this.updatePreview();
   }
 
@@ -171,6 +255,7 @@ export class CharacterCreatorModal {
   }
 
   public close(): void {
+    this.stop3dPreview();
     this.openState = false;
     if (this.overlayEl) {
       this.overlayEl.hidden = true;
@@ -183,16 +268,18 @@ export class CharacterCreatorModal {
   }
 
   public getLoadout(): CharacterLoadout {
-    return { ...this.loadout };
+    return structuredClone(this.loadout);
   }
 
   public setLoadout(loadout: CharacterLoadout): void {
-    this.loadout = { ...loadout };
+    this.loadout = this.withEnsuredAppearance(loadout);
+    this.rebuildHairChips();
     this.syncControls();
     this.updatePreview();
   }
 
   public destroy(): void {
+    this.stop3dPreview();
     if (this.overlayEl && this.overlayEl.parentElement) {
       this.overlayEl.parentElement.removeChild(this.overlayEl);
     }
@@ -214,8 +301,8 @@ export class CharacterCreatorModal {
             <h1 class="osrs-creator-title" style="color:#ff981f;">SM.Old.Lobby — Character Creator</h1>
             <p class="osrs-creator-subtitle">${
               this.isReturningPlayer
-                ? 'Welcome back! Customize your classic medieval loadout or enter Oakbridge.'
-                : 'Choose your Adventurer name and classic medieval gear before entering Oakbridge.'
+                ? 'Welcome back! Customize your classic medieval loadout or appearance for free.'
+                : 'Choose your Adventurer name, free appearance, and starter gear before entering Oakbridge.'
             }</p>
           </div>
           <div class="osrs-combat-badge" data-testid="creator-combat-level">
@@ -244,8 +331,41 @@ export class CharacterCreatorModal {
             </div>
 
             <div class="osrs-field">
-              <span class="osrs-field-label" style="color:#ff981f;">Cor do Cabelo</span>
+              <span class="osrs-field-label" style="color:#ff981f;">Tom de Pele (8)</span>
+              <div class="osrs-chip-grid" data-group="skinColor"></div>
+            </div>
+
+            <div class="osrs-field">
+              <span class="osrs-field-label" style="color:#ff981f;">Penteado</span>
+              <div class="osrs-chip-grid" data-group="hairStyle"></div>
+            </div>
+
+            <div class="osrs-field">
+              <span class="osrs-field-label" style="color:#ff981f;">Cor do Cabelo (12)</span>
               <div class="osrs-chip-grid" data-group="hairColor"></div>
+            </div>
+
+            <div class="osrs-field" data-section="beard">
+              <span class="osrs-field-label" style="color:#ff981f;">Barba (9)</span>
+              <div class="osrs-chip-grid" data-group="beardStyle"></div>
+            </div>
+
+            <div class="osrs-field">
+              <span class="osrs-field-label" style="color:#ff981f;">Parte Superior (11)</span>
+              <div class="osrs-chip-grid" data-group="topStyle"></div>
+              <div class="osrs-chip-grid" data-group="topColor"></div>
+            </div>
+
+            <div class="osrs-field">
+              <span class="osrs-field-label" style="color:#ff981f;">Parte Inferior (10)</span>
+              <div class="osrs-chip-grid" data-group="bottomStyle"></div>
+              <div class="osrs-chip-grid" data-group="bottomColor"></div>
+            </div>
+
+            <div class="osrs-field">
+              <span class="osrs-field-label" style="color:#ff981f;">Botas (3)</span>
+              <div class="osrs-chip-grid" data-group="bootsStyle"></div>
+              <div class="osrs-chip-grid" data-group="bootsColor"></div>
             </div>
 
             <div class="osrs-field">
@@ -271,6 +391,12 @@ export class CharacterCreatorModal {
 
           <aside class="osrs-creator-preview">
             <div class="osrs-preview-card">
+              <div class="osrs-preview-3d" data-role="preview-3d" style="width:100%;height:210px;position:relative;"></div>
+              <div class="osrs-preview-controls" style="display:flex;gap:6px;justify-content:center;margin:6px 0;">
+                <button type="button" class="osrs-btn osrs-btn-small" data-action="rotate-left">↶</button>
+                <button type="button" class="osrs-btn osrs-btn-small" data-action="flip-view">Frente/Costas</button>
+                <button type="button" class="osrs-btn osrs-btn-small" data-action="rotate-right">↷</button>
+              </div>
               <div class="osrs-preview-figure" data-role="preview-badge"></div>
               <div class="osrs-preview-summary" data-role="preview-summary"></div>
             </div>
@@ -278,10 +404,14 @@ export class CharacterCreatorModal {
         </div>
 
         <footer class="osrs-creator-footer">
-          <span class="osrs-creator-note">All 5 skills start at Level 1 • Combat Level locked at 3</span>
-          <button type="button" class="osrs-btn osrs-btn-primary" data-action="confirm">
-            Enter Oakbridge Lobby
-          </button>
+          <span class="osrs-creator-note">All 5 skills start at Level 1 • Combat Level locked at 3 • Aparência 100% gratuita</span>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="osrs-btn osrs-btn-small" data-action="reset">Restaurar</button>
+            <button type="button" class="osrs-btn osrs-btn-small" data-action="cancel">Cancelar</button>
+            <button type="button" class="osrs-btn osrs-btn-primary" data-action="confirm">
+              Enter Oakbridge Lobby
+            </button>
+          </div>
         </footer>
       </div>
     `;
@@ -289,6 +419,7 @@ export class CharacterCreatorModal {
     this.overlayEl = overlay;
     this.previewBadgeEl = overlay.querySelector('[data-role="preview-badge"]');
     this.previewSummaryEl = overlay.querySelector('[data-role="preview-summary"]');
+    this.preview3dHostEl = overlay.querySelector('[data-role="preview-3d"]');
 
     this.buildOptionChips<CharacterBodyType>(
       overlay.querySelector('[data-group="bodyType"]'),
@@ -297,11 +428,64 @@ export class CharacterCreatorModal {
       (value) => (value === 'female' ? '♀ Feminino' : '♂ Masculino'),
     );
     this.buildOptionChips<string>(
+      overlay.querySelector('[data-group="skinColor"]'),
+      'skinColor',
+      SKIN_HEX_OPTIONS,
+      () => '',
+      (hex) => hex,
+    );
+    this.rebuildHairChips();
+    this.buildOptionChips<string>(
       overlay.querySelector('[data-group="hairColor"]'),
       'hairColor',
       HAIR_HEX_OPTIONS,
-      (hex) => HAIR_LABEL_BY_HEX[hex] ?? hex,
+      (hex) => HAIR_LABEL_BY_HEX[hex] ?? '',
       (hex) => hex,
+    );
+    this.buildAppearanceChips<BeardStyleId>(
+      overlay.querySelector('[data-group="beardStyle"]'),
+      'beardStyle',
+      BEARD_STYLES,
+      (v) => BEARD_STYLE_LABELS[v],
+    );
+    this.buildAppearanceChips<TopStyleId>(
+      overlay.querySelector('[data-group="topStyle"]'),
+      'topStyle',
+      TOP_STYLES,
+      (v) => TOP_STYLE_LABELS[v],
+    );
+    this.buildAppearanceChips<string>(
+      overlay.querySelector('[data-group="topColor"]'),
+      'topColor',
+      DYE_COLORS,
+      () => '',
+      (hex) => `#${hex}`,
+    );
+    this.buildAppearanceChips<BottomStyleId>(
+      overlay.querySelector('[data-group="bottomStyle"]'),
+      'bottomStyle',
+      BOTTOM_STYLES,
+      (v) => BOTTOM_STYLE_LABELS[v],
+    );
+    this.buildAppearanceChips<string>(
+      overlay.querySelector('[data-group="bottomColor"]'),
+      'bottomColor',
+      DYE_COLORS,
+      () => '',
+      (hex) => `#${hex}`,
+    );
+    this.buildAppearanceChips<BootsStyleId>(
+      overlay.querySelector('[data-group="bootsStyle"]'),
+      'bootsStyle',
+      BOOTS_STYLES,
+      (v) => BOOTS_STYLE_LABELS[v],
+    );
+    this.buildAppearanceChips<string>(
+      overlay.querySelector('[data-group="bootsColor"]'),
+      'bootsColor',
+      DYE_COLORS,
+      () => '',
+      (hex) => `#${hex}`,
     );
     this.buildOptionChips<ArmorTrim>(
       overlay.querySelector('[data-group="armorTrim"]'),
@@ -328,6 +512,39 @@ export class CharacterCreatorModal {
       getToolLabel,
     );
 
+    overlay
+      .querySelector('[data-action="rotate-left"]')
+      ?.addEventListener('click', () => {
+        this.previewYaw -= Math.PI / 6;
+      });
+    overlay
+      .querySelector('[data-action="rotate-right"]')
+      ?.addEventListener('click', () => {
+        this.previewYaw += Math.PI / 6;
+      });
+    overlay
+      .querySelector('[data-action="flip-view"]')
+      ?.addEventListener('click', () => {
+        this.previewYaw += Math.PI;
+      });
+    overlay.querySelector('[data-action="reset"]')?.addEventListener('click', () => {
+      const bodyType = this.loadout.bodyType ?? 'male';
+      this.loadout = {
+        ...this.loadout,
+        skinColor: '#cb8658',
+        hairColor: '#4c3027',
+        appearance: createDefaultAppearance(bodyType),
+      };
+      this.syncControls();
+      this.updatePreview();
+      this.onLoadoutChange(this.getLoadout());
+    });
+    overlay.querySelector('[data-action="cancel"]')?.addEventListener('click', () => {
+      this.loadout = structuredClone(this.initialSnapshot);
+      this.onLoadoutChange(this.getLoadout());
+      this.close();
+    });
+
     const usernameInput = overlay.querySelector<HTMLInputElement>(
       '[data-field="username"]',
     );
@@ -337,7 +554,7 @@ export class CharacterCreatorModal {
         const cleaned = usernameInput.value.replace(/\s+/g, ' ').slice(0, 16);
         this.loadout = { ...this.loadout, username: cleaned };
         this.updatePreview();
-        this.onLoadoutChange({ ...this.loadout });
+        this.onLoadoutChange(this.getLoadout());
       });
     }
 
@@ -353,7 +570,7 @@ export class CharacterCreatorModal {
         }
         this.onPlayUiSound?.('click');
         this.close();
-        this.onConfirm({ ...this.loadout });
+        this.onConfirm(this.getLoadout());
       });
     }
 
@@ -362,9 +579,80 @@ export class CharacterCreatorModal {
     this.updatePreview();
   }
 
+  private rebuildHairChips(): void {
+    if (!this.overlayEl) return;
+    const isFemale = (this.loadout.bodyType ?? 'male') === 'female';
+    const styles: readonly HairStyleId[] = isFemale
+      ? FEMALE_HAIR_STYLES
+      : MALE_HAIR_STYLES;
+    this.buildAppearanceChips<HairStyleId>(
+      this.overlayEl.querySelector('[data-group="hairStyle"]'),
+      'hairStyle',
+      styles,
+      (v) => HAIR_STYLE_LABELS[v],
+    );
+    const beardSection = this.overlayEl.querySelector<HTMLElement>(
+      '[data-section="beard"]',
+    );
+    if (beardSection) {
+      beardSection.hidden = isFemale;
+    }
+  }
+
+  private buildAppearanceChips<T extends string>(
+    groupEl: HTMLElement | null,
+    field: keyof CharacterAppearance,
+    options: readonly T[],
+    getLabel: (value: T) => string,
+    getSwatchColor?: (value: T) => string,
+  ): void {
+    if (!groupEl) return;
+    groupEl.innerHTML = '';
+    for (const option of options) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'osrs-chip';
+      btn.dataset.appearanceField = field;
+      btn.dataset.value = option;
+      if (getSwatchColor) {
+        const swatch = document.createElement('span');
+        swatch.className = 'osrs-hair-swatch';
+        swatch.style.background = getSwatchColor(option);
+        swatch.setAttribute('aria-hidden', 'true');
+        btn.appendChild(swatch);
+        const label = getLabel(option);
+        if (label) btn.appendChild(document.createTextNode(label));
+        else btn.setAttribute('aria-label', `${field} ${option}`);
+      } else {
+        btn.textContent = getLabel(option);
+      }
+      btn.addEventListener('click', () => {
+        const bodyType = this.loadout.bodyType ?? 'male';
+        const current = sanitizeCharacterAppearance(this.loadout.appearance, bodyType);
+        const nextApp: CharacterAppearance = { ...current, [field]: option };
+        if (field === 'beardStyle' && bodyType === 'male') {
+          this.savedMaleBeard = option as BeardStyleId;
+        }
+        this.loadout = { ...this.loadout, appearance: nextApp };
+        this.syncControls();
+        this.updatePreview();
+        this.onPlayUiSound?.('equip');
+        this.onLoadoutChange(this.getLoadout());
+      });
+      groupEl.appendChild(btn);
+    }
+  }
+
   private buildOptionChips<T extends string>(
     groupEl: HTMLElement | null,
-    field: 'bodyType' | 'hairColor' | 'armorTrim' | 'amulet' | 'cape' | 'heldTool',
+    field:
+      | 'bodyType'
+      | 'skinColor'
+      | 'hairColor'
+      | 'armorTrim'
+      | 'amulet'
+      | 'cape'
+      | 'heldTool',
     options: readonly T[],
     getLabel: (value: T) => string,
     getSwatchColor?: (value: T) => string,
@@ -383,20 +671,46 @@ export class CharacterCreatorModal {
         swatch.style.background = getSwatchColor(option);
         swatch.setAttribute('aria-hidden', 'true');
         btn.appendChild(swatch);
-        btn.appendChild(document.createTextNode(getLabel(option)));
+        const label = getLabel(option);
+        if (label) btn.appendChild(document.createTextNode(label));
+        else btn.setAttribute('aria-label', `${field} ${option}`);
       } else {
         btn.textContent = getLabel(option);
       }
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
-        this.loadout = {
-          ...this.loadout,
-          [field]: option,
-        };
+        if (field === 'bodyType') {
+          const nextBody = option as CharacterBodyType;
+          const prevApp = sanitizeCharacterAppearance(
+            this.loadout.appearance,
+            this.loadout.bodyType ?? 'male',
+          );
+          if ((this.loadout.bodyType ?? 'male') === 'male') {
+            this.savedMaleBeard = prevApp.beardStyle;
+          }
+          const nextApp = sanitizeCharacterAppearance(
+            {
+              ...prevApp,
+              beardStyle: nextBody === 'female' ? 'none' : this.savedMaleBeard,
+            },
+            nextBody,
+          );
+          this.loadout = {
+            ...this.loadout,
+            bodyType: nextBody,
+            appearance: nextApp,
+          };
+          this.rebuildHairChips();
+        } else {
+          this.loadout = {
+            ...this.loadout,
+            [field]: option,
+          };
+        }
         this.syncControls();
         this.updatePreview();
         this.onPlayUiSound?.('equip');
-        this.onLoadoutChange({ ...this.loadout });
+        this.onLoadoutChange(this.getLoadout());
       });
       groupEl.appendChild(btn);
     }
@@ -419,10 +733,23 @@ export class CharacterCreatorModal {
       heldTool: 'tool',
     };
 
+    const bodyType = this.loadout.bodyType ?? 'male';
+    const app = sanitizeCharacterAppearance(this.loadout.appearance, bodyType);
+
     const chips = this.overlayEl.querySelectorAll<HTMLButtonElement>('.osrs-chip');
     chips.forEach((chip) => {
+      const appField = chip.dataset.appearanceField as
+        keyof CharacterAppearance | undefined;
+      if (appField) {
+        const isSelected = app[appField] === chip.dataset.value;
+        chip.classList.toggle('is-selected', isSelected);
+        chip.setAttribute('aria-pressed', String(isSelected));
+        return;
+      }
+
       const field = chip.dataset.field as
         | 'bodyType'
+        | 'skinColor'
         | 'hairColor'
         | 'armorTrim'
         | 'amulet'
@@ -433,10 +760,12 @@ export class CharacterCreatorModal {
       if (!field || value === undefined) return;
       const currentVal =
         field === 'bodyType'
-          ? (this.loadout.bodyType ?? 'male')
+          ? bodyType
           : field === 'hairColor'
-            ? (this.loadout.hairColor ?? '#5c3317')
-            : this.loadout[field];
+            ? (this.loadout.hairColor ?? '#5c3317').toLowerCase()
+            : field === 'skinColor'
+              ? (this.loadout.skinColor ?? '#d9b18c').toLowerCase()
+              : this.loadout[field];
 
       const shopSlot = slotByField[field];
       let locked = false;
@@ -473,7 +802,95 @@ export class CharacterCreatorModal {
     });
   }
 
+  private start3dPreview(): void {
+    this.stop3dPreview();
+    if (!this.preview3dHostEl) return;
+    try {
+      const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+      renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
+      const w = Math.max(180, this.preview3dHostEl.clientWidth || 220);
+      const h = Math.max(180, this.preview3dHostEl.clientHeight || 210);
+      renderer.setSize(w, h, false);
+      const scene = new THREE.Scene();
+      const key = new THREE.DirectionalLight(0xffeed4, 2.2);
+      key.position.set(2.5, 4, 3.5);
+      const rim = new THREE.DirectionalLight(0x93c5fd, 1.4);
+      rim.position.set(-2.5, 2.5, -2.5);
+      scene.add(key, rim, new THREE.HemisphereLight(0xfff7ed, 0x3f3f46, 1.3));
+      const cam = new THREE.PerspectiveCamera(34, w / h, 0.1, 40);
+      cam.position.set(0, 1.05, 3.3);
+      cam.lookAt(0, 0.9, 0);
+
+      const avatar = new OSRSCharacterAvatar(this.loadout);
+      scene.add(avatar.group);
+
+      const canvas = renderer.domElement;
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      let lastX = 0;
+      canvas.onpointerdown = (e) => {
+        canvas.setPointerCapture?.(e.pointerId);
+        lastX = e.clientX;
+      };
+      canvas.onpointermove = (e) => {
+        if (canvas.hasPointerCapture?.(e.pointerId)) {
+          this.previewYaw += (e.clientX - lastX) * 0.015;
+          lastX = e.clientX;
+        }
+      };
+
+      this.preview3dHostEl.replaceChildren(canvas);
+      this.previewRenderer = renderer;
+      this.previewScene = scene;
+      this.previewCamera = cam;
+      this.previewAvatar = avatar;
+      if (this.previewBadgeEl) this.previewBadgeEl.hidden = true;
+
+      let t = 0;
+      const tick = () => {
+        if (
+          !this.openState ||
+          !this.previewRenderer ||
+          !this.previewScene ||
+          !this.previewCamera ||
+          !this.previewAvatar
+        ) {
+          return;
+        }
+        t += 0.016;
+        this.previewAvatar.group.rotation.y = this.previewYaw;
+        this.previewAvatar.updateAnimation('idle', t);
+        this.previewRenderer.render(this.previewScene, this.previewCamera);
+        this.previewRaf = requestAnimationFrame(tick);
+      };
+      this.previewRaf = requestAnimationFrame(tick);
+    } catch {
+      // Fallback to crisp 2D SVG preview when WebGL is unavailable (e.g. jsdom)
+      if (this.preview3dHostEl) this.preview3dHostEl.hidden = true;
+      if (this.previewBadgeEl) this.previewBadgeEl.hidden = false;
+    }
+  }
+
+  private stop3dPreview(): void {
+    cancelAnimationFrame(this.previewRaf);
+    this.previewRaf = 0;
+    this.previewAvatar?.dispose();
+    this.previewAvatar = null;
+    this.previewRenderer?.dispose();
+    this.previewRenderer?.forceContextLoss();
+    this.previewRenderer = null;
+    this.previewScene = null;
+    this.previewCamera = null;
+    if (this.preview3dHostEl) {
+      this.preview3dHostEl.replaceChildren();
+    }
+  }
+
   private updatePreview(): void {
+    if (this.previewAvatar) {
+      this.previewAvatar.setLoadout(this.loadout);
+    }
+
     const palette = getArmorPalette(this.loadout.armorTrim);
     const displayName = this.loadout.username.trim() || 'Adventurer';
     const isFemale = (this.loadout.bodyType ?? 'male') === 'female';

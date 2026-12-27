@@ -1,5 +1,6 @@
 export {
   CloudflarePlayerRepository,
+  SessionIdleExpiredError,
   SessionRevokedError,
   StateConflictError,
   type AuthResult,

@@ -32,14 +32,33 @@ export interface CreateGithubUserInput {
   nowMs: number;
 }
 
+export const SESSION_IDLE_LIMIT_MS = 35 * 60_000;
+
 export interface SessionJoinRow {
   token_hash: string;
   user_id: string;
   username: string;
   expires_at: number;
+  created_at?: number;
+  last_activity_at?: number | null;
   github_login?: string | null;
   avatar_url?: string | null;
 }
+
+export type SessionValidationResult =
+  | {
+      status: 'valid';
+      session: SessionJoinRow;
+      lastActivityAt: number;
+      idleExpiresAt: number;
+    }
+  | {
+      status: 'idle_expired';
+      session: SessionJoinRow;
+    }
+  | {
+      status: 'invalid';
+    };
 
 export interface PlayerStateRow {
   user_id: string;
@@ -127,12 +146,21 @@ export async function createSession(
   expiresAt: number,
   createdAt: number,
 ): Promise<void> {
-  await db
-    .prepare(
-      'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)',
-    )
-    .bind(tokenHash, userId, expiresAt, createdAt)
-    .run();
+  try {
+    await db
+      .prepare(
+        'INSERT INTO sessions (token_hash, user_id, expires_at, created_at, last_activity_at) VALUES (?1, ?2, ?3, ?4, ?5)',
+      )
+      .bind(tokenHash, userId, expiresAt, createdAt, createdAt)
+      .run();
+  } catch {
+    await db
+      .prepare(
+        'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)',
+      )
+      .bind(tokenHash, userId, expiresAt, createdAt)
+      .run();
+  }
 }
 
 export async function findValidSession(
@@ -140,15 +168,72 @@ export async function findValidSession(
   tokenHash: string,
   nowMs: number,
 ): Promise<SessionJoinRow | null> {
-  return db
-    .prepare(
-      `SELECT s.token_hash, s.user_id, u.username, u.github_login, u.avatar_url, s.expires_at
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ?1 AND s.expires_at > ?2`,
-    )
-    .bind(tokenHash, nowMs)
-    .first<SessionJoinRow>();
+  try {
+    return await db
+      .prepare(
+        `SELECT s.token_hash, s.user_id, u.username, u.github_login, u.avatar_url, s.expires_at, s.created_at, s.last_activity_at
+         FROM sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?1 AND s.expires_at > ?2`,
+      )
+      .bind(tokenHash, nowMs)
+      .first<SessionJoinRow>();
+  } catch {
+    return db
+      .prepare(
+        `SELECT s.token_hash, s.user_id, u.username, u.github_login, u.avatar_url, s.expires_at, s.created_at
+         FROM sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?1 AND s.expires_at > ?2`,
+      )
+      .bind(tokenHash, nowMs)
+      .first<SessionJoinRow>();
+  }
+}
+
+export async function validateSessionStatus(
+  db: D1DatabaseLike,
+  tokenHash: string,
+  nowMs: number,
+  idleLimitMs = SESSION_IDLE_LIMIT_MS,
+): Promise<SessionValidationResult> {
+  const session = await findValidSession(db, tokenHash, nowMs);
+  if (!session) {
+    return { status: 'invalid' };
+  }
+  // Single deterministic transition for pre-migration sessions: fall back to created_at once.
+  const baseline =
+    typeof session.last_activity_at === 'number' &&
+    Number.isFinite(session.last_activity_at)
+      ? session.last_activity_at
+      : typeof session.created_at === 'number' && Number.isFinite(session.created_at)
+        ? session.created_at
+        : nowMs;
+  if (nowMs - baseline >= idleLimitMs) {
+    return { status: 'idle_expired', session };
+  }
+  const idleExpiresAt = Math.min(session.expires_at, baseline + idleLimitMs);
+  return {
+    status: 'valid',
+    session,
+    lastActivityAt: baseline,
+    idleExpiresAt,
+  };
+}
+
+export async function touchSessionActivity(
+  db: D1DatabaseLike,
+  tokenHash: string,
+  nowMs: number,
+): Promise<void> {
+  try {
+    await db
+      .prepare('UPDATE sessions SET last_activity_at = ?2 WHERE token_hash = ?1')
+      .bind(tokenHash, nowMs)
+      .run();
+  } catch {
+    // Legacy schema before 0004 migration or lightweight mock DB
+  }
 }
 
 export async function deleteSession(

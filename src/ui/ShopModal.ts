@@ -1,3 +1,4 @@
+import { ItemPreview } from './ItemPreview';
 import {
   RESOURCE_SELL_PRICES,
   SHOP_ITEMS,
@@ -17,7 +18,7 @@ import type {
 } from '../types/contracts';
 import { RESOURCE_ORDER, getResourceDisplayName, renderNotedItemSvg } from './icons';
 
-export type ShopTabId = 'sell' | 'buy';
+export type ShopTabId = 'sell' | 'buy' | 'collection';
 export type ShopCategoryFilter = 'all' | ShopSlot;
 
 export interface ShopModalCallbacks {
@@ -57,6 +58,7 @@ export class ShopModal {
   private pinnedGoalId: string | null = null;
   private busy = false;
   private openState = false;
+  private readonly preview = new ItemPreview();
 
   public constructor(options: ShopModalOptions) {
     this.container = options.container;
@@ -82,6 +84,7 @@ export class ShopModal {
   }
 
   public close(): void {
+    this.preview.close();
     this.openState = false;
     if (this.overlayEl) {
       this.overlayEl.hidden = true;
@@ -118,6 +121,7 @@ export class ShopModal {
   }
 
   public destroy(): void {
+    this.preview.close();
     if (this.overlayEl && this.overlayEl.parentElement) {
       this.overlayEl.parentElement.removeChild(this.overlayEl);
     }
@@ -136,7 +140,7 @@ export class ShopModal {
       <div class="osrs-shop-panel">
         <header class="osrs-shop-header">
           <div>
-            <h2 class="osrs-shop-title">🪙 Gideon — Mercador de Oakbridge</h2>
+            <h2 class="osrs-shop-title">Gideon · Guardião do Vau</h2>
             <p class="osrs-shop-sub">Venda seus recursos Noted por GP e compre ferramentas, armaduras, amuletos e capas.</p>
           </div>
           <div class="osrs-shop-header-right">
@@ -148,6 +152,7 @@ export class ShopModal {
         <nav class="osrs-shop-tabs" role="tablist">
           <button type="button" class="osrs-shop-tab is-active" role="tab" data-shop-tab="sell">💰 Vender Recursos</button>
           <button type="button" class="osrs-shop-tab" role="tab" data-shop-tab="buy">🛡️ Comprar Equipamentos</button>
+          <button type="button" class="osrs-shop-tab" role="tab" data-shop-tab="collection">📖 Coleção 3D</button>
         </nav>
 
         <div class="osrs-shop-status" data-role="shop-status" hidden></div>
@@ -206,8 +211,10 @@ export class ShopModal {
 
     if (this.activeTab === 'sell') {
       this.renderSellTab(this.bodyEl, this.state);
-    } else {
+    } else if (this.activeTab === 'buy') {
       this.renderBuyTab(this.bodyEl, this.state);
+    } else {
+      this.renderCollectionTab(this.bodyEl, this.state);
     }
   }
 
@@ -235,7 +242,7 @@ export class ShopModal {
     const summary = document.createElement('div');
     summary.className = 'osrs-shop-sell-summary';
     summary.innerHTML = `
-      <span>Valor total da mochila: <strong>${totalValue.toLocaleString('en-US')} GP</strong></span>
+      <span>Valor total da mochila: <strong>${totalValue.toLocaleString('pt-BR')} GP</strong></span>
       <button type="button" class="osrs-btn osrs-btn-primary" data-action="sell-all" ${this.busy ? 'disabled' : ''}>
         Vender Tudo (+${formatGp(totalValue)} GP)
       </button>
@@ -259,14 +266,15 @@ export class ShopModal {
         <div class="osrs-shop-row-info">
           <span class="osrs-shop-item-icon">${renderNotedItemSvg(stack.itemId, 32)}</span>
           <div>
-            <strong>${getResourceDisplayName(stack.itemId)} <span class="osrs-shop-qty">x${stack.quantity.toLocaleString('en-US')}</span></strong>
-            <div class="osrs-shop-meta">${unitPrice.toLocaleString('en-US')} GP un. • Total: ${subtotal.toLocaleString('en-US')} GP</div>
+            <strong>${getResourceDisplayName(stack.itemId)} <span class="osrs-shop-qty">x${stack.quantity.toLocaleString('pt-BR')}</span></strong>
+            <div class="osrs-shop-meta">${unitPrice.toLocaleString('pt-BR')} GP un. • Total: ${subtotal.toLocaleString('pt-BR')} GP</div>
           </div>
         </div>
         <div class="osrs-shop-actions">
           <button type="button" class="osrs-btn osrs-btn-small" data-qty="1" ${this.busy ? 'disabled' : ''}>1</button>
           <button type="button" class="osrs-btn osrs-btn-small" data-qty="10" ${this.busy || stack.quantity < 10 ? 'disabled' : ''}>10</button>
           <button type="button" class="osrs-btn osrs-btn-small" data-qty="100" ${this.busy || stack.quantity < 100 ? 'disabled' : ''}>100</button>
+          <button type="button" class="osrs-btn osrs-btn-small" data-qty="custom" ${this.busy ? 'disabled' : ''}>X</button>
           <button type="button" class="osrs-btn osrs-btn-small osrs-btn-accent" data-qty="all" ${this.busy ? 'disabled' : ''}>Tudo</button>
         </div>
       `;
@@ -274,12 +282,131 @@ export class ShopModal {
       row.querySelectorAll<HTMLButtonElement>('[data-qty]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const raw = btn.dataset.qty;
-          const qty: number | 'all' = raw === 'all' ? 'all' : Number(raw || 1);
           this.callbacks.onPlayUiClick?.();
+          if (raw === 'custom') {
+            const answer = window.prompt(
+              `Quantidade de ${getResourceDisplayName(stack.itemId)} para vender (1–${stack.quantity}):`,
+              String(Math.min(10, stack.quantity)),
+            );
+            if (answer === null) return;
+            const parsed = Number(answer.trim());
+            if (!Number.isInteger(parsed) || parsed < 1 || parsed > stack.quantity) {
+              this.setStatus(
+                `Informe um número inteiro entre 1 e ${stack.quantity.toLocaleString('pt-BR')}.`,
+                'error',
+              );
+              return;
+            }
+            void this.callbacks.onSellItem(stack.itemId, parsed);
+            return;
+          }
+          const qty: number | 'all' = raw === 'all' ? 'all' : Number(raw || 1);
           void this.callbacks.onSellItem(stack.itemId, qty);
         });
       });
 
+      row.querySelector('.osrs-shop-actions')?.prepend(
+        this.preview.button(
+          stack.itemId,
+          getResourceDisplayName(stack.itemId),
+          undefined,
+          undefined,
+          {
+            category: 'Recurso',
+            price: unitPrice,
+            description: `Em estoque: ${stack.quantity.toLocaleString('pt-BR')} un.`,
+          },
+        ),
+      );
+      list.appendChild(row);
+    }
+
+    container.appendChild(list);
+  }
+
+  private renderCollectionTab(container: HTMLElement, state: PlayerState): void {
+    container.innerHTML = '';
+    const intro = document.createElement('div');
+    intro.className = 'osrs-shop-sell-summary';
+    intro.innerHTML =
+      '<span>Vitrine completa (somente inspeção 3D — nenhuma compra ou venda é realizada aqui).</span>';
+    container.appendChild(intro);
+
+    const list = document.createElement('div');
+    list.className = 'osrs-shop-list';
+
+    const starterTools: ReadonlyArray<{ id: ToolId; name: string }> = [
+      { id: 'bronze_axe', name: 'Bronze Axe (Inicial)' },
+      { id: 'bronze_pickaxe', name: 'Bronze Pickaxe (Inicial)' },
+      { id: 'small_net', name: 'Small Fishing Net (Inicial)' },
+      { id: 'tinderbox', name: 'Tinderbox (Inicial)' },
+    ];
+    for (const tool of starterTools) {
+      const row = document.createElement('div');
+      row.className = 'osrs-shop-row is-owned';
+      row.innerHTML = `
+        <div class="osrs-shop-row-info">
+          <div>
+            <strong>${tool.name} <span class="osrs-shop-badge is-owned">Inicial</span></strong>
+            <div class="osrs-shop-meta">Ferramenta inicial • 0 GP</div>
+          </div>
+        </div>
+        <div class="osrs-shop-actions"></div>
+      `;
+      row.querySelector('.osrs-shop-actions')?.appendChild(
+        this.preview.button(
+          tool.id,
+          tool.name,
+          {
+            id: `starter_${tool.id}`,
+            slot: 'tool',
+            itemId: tool.id,
+            name: tool.name,
+            price: 0,
+            estimatedHours: '0h',
+            description: 'Ferramenta permanente do kit inicial.',
+            order: 0,
+          },
+          state.loadout,
+          {
+            category: 'Ferramenta inicial',
+            price: 0,
+            description: 'Ferramenta permanente do kit inicial.',
+          },
+        ),
+      );
+      list.appendChild(row);
+    }
+
+    for (const itemId of RESOURCE_ORDER) {
+      const unitPrice = RESOURCE_SELL_PRICES[itemId] ?? 0;
+      const qty = state.inventory[itemId]?.quantity ?? 0;
+      const row = document.createElement('div');
+      row.className = 'osrs-shop-row';
+      row.dataset.collectionItem = itemId;
+      row.innerHTML = `
+        <div class="osrs-shop-row-info">
+          <span class="osrs-shop-item-icon">${renderNotedItemSvg(itemId, 32)}</span>
+          <div>
+            <strong>${getResourceDisplayName(itemId)} <span class="osrs-shop-qty">x${qty.toLocaleString('pt-BR')}</span></strong>
+            <div class="osrs-shop-meta">Recurso • ${unitPrice.toLocaleString('pt-BR')} GP un.</div>
+          </div>
+        </div>
+        <div class="osrs-shop-actions"></div>
+      `;
+      row.querySelector('.osrs-shop-actions')?.appendChild(
+        this.preview.button(
+          itemId,
+          getResourceDisplayName(itemId),
+          undefined,
+          undefined,
+          {
+            category: 'Recurso',
+            price: unitPrice,
+            description: `Em estoque: ${qty.toLocaleString('pt-BR')} un.`,
+          },
+        ),
+      );
       list.appendChild(row);
     }
 
@@ -415,6 +542,16 @@ export class ShopModal {
         });
       }
       actionsEl.appendChild(btn);
+      actionsEl.appendChild(
+        this.preview.button(item.itemId, item.name, item, state.loadout, {
+          category: slotText,
+          price: item.price,
+          currentCoins: state.coins ?? 0,
+          requirementText: req.ok ? undefined : req.reason,
+          estimatedHours: item.estimatedHours,
+          description: item.description,
+        }),
+      );
     }
 
     return row;

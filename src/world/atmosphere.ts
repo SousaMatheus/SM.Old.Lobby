@@ -228,7 +228,7 @@ const _cB = new THREE.Color();
 
 export function sampleAtmosphereLook(
   phase: number,
-  isRaining = false,
+  isRaining: number | boolean = false,
   target: AtmosphereLook = createEmptyLook(),
 ): AtmosphereLook {
   const wrapped = ((phase % 1) + 1) % 1;
@@ -265,16 +265,16 @@ export function sampleAtmosphereLook(
   target.starOpacity = lerp(a.starOpacity, b.starOpacity, t);
   target.moonOpacity = lerp(a.moonOpacity, b.moonOpacity, t);
 
-  if (isRaining) {
-    // Cozy cool slate-blue drizzle tint
+  const wet = Math.max(0, Math.min(1, Number(isRaining)));
+  if (wet > 0) {
     _cA.setHex(0x64748b);
-    target.skyTop.lerp(_cA, 0.35);
-    target.skyHorizon.lerp(_cA, 0.3);
-    target.fogColor.lerp(_cA, 0.35);
-    target.fogNear *= 0.78;
-    target.fogFar *= 0.78;
-    target.sunIntensity *= 0.7;
-    target.starOpacity *= 0.25;
+    target.skyTop.lerp(_cA, 0.35 * wet);
+    target.skyHorizon.lerp(_cA, 0.3 * wet);
+    target.fogColor.lerp(_cA, 0.35 * wet);
+    target.fogNear *= 1 - 0.22 * wet;
+    target.fogFar *= 1 - 0.22 * wet;
+    target.sunIntensity *= 1 - 0.3 * wet;
+    target.starOpacity *= 1 - 0.75 * wet;
   }
 
   return target;
@@ -342,6 +342,7 @@ export class AtmosphereController {
   private readonly rainPositions: Float32Array;
 
   private readonly look = createEmptyLook();
+  private readonly desired = createEmptyLook();
   private timeMode: TimeOfDayMode;
   private isRaining: boolean;
   private autoEpochMs: number;
@@ -546,7 +547,6 @@ export class AtmosphereController {
       this.autoEpochMs = Date.now() - AUTO_START_PHASE * DEFAULT_CYCLE_MS;
     }
     saveAtmospherePrefs({ timeMode: this.timeMode, isRaining: this.isRaining });
-    this.applyLook(0);
   }
 
   public cycleTimeMode(): TimeOfDayMode {
@@ -562,9 +562,10 @@ export class AtmosphereController {
 
   public update(elapsedSec: number, deltaSec: number): void {
     const targetRain = this.isRaining ? 1 : 0;
-    this.rainAmount += (targetRain - this.rainAmount) * Math.min(1, deltaSec * 2.5);
+    this.rainAmount +=
+      (targetRain - this.rainAmount) * -Math.expm1(-Math.min(deltaSec, 0.1) / 1.65);
 
-    this.applyLook(elapsedSec);
+    this.applyLook(elapsedSec, -Math.expm1(-Math.min(deltaSec, 0.1) / 1.35));
 
     // Animate fireflies gently bobbing over the meadow
     const ffAttr = this.fireflies.geometry.attributes.position as THREE.BufferAttribute;
@@ -630,10 +631,26 @@ export class AtmosphereController {
     this.scene.remove(this.root);
   }
 
-  private applyLook(elapsedSec: number): void {
+  private applyLook(elapsedSec: number, alpha = 1): void {
     const autoPhase = ((Date.now() - this.autoEpochMs) / DEFAULT_CYCLE_MS) % 1;
     this.currentPhase = phaseForTimeMode(this.timeMode, autoPhase);
-    sampleAtmosphereLook(this.currentPhase, this.rainAmount > 0.2, this.look);
+    const next = sampleAtmosphereLook(this.currentPhase, this.rainAmount, this.desired);
+    const look = this.look;
+    look.skyTop.lerp(next.skyTop, alpha);
+    look.skyHorizon.lerp(next.skyHorizon, alpha);
+    look.fogColor.lerp(next.fogColor, alpha);
+    look.hemiSky.lerp(next.hemiSky, alpha);
+    look.hemiGround.lerp(next.hemiGround, alpha);
+    look.sunColor.lerp(next.sunColor, alpha);
+    look.sunPos.lerp(next.sunPos, alpha);
+    look.fogNear = lerp(look.fogNear, next.fogNear, alpha);
+    look.fogFar = lerp(look.fogFar, next.fogFar, alpha);
+    look.hemiIntensity = lerp(look.hemiIntensity, next.hemiIntensity, alpha);
+    look.sunIntensity = lerp(look.sunIntensity, next.sunIntensity, alpha);
+    look.exposure = lerp(look.exposure, next.exposure, alpha);
+    look.daylight = lerp(look.daylight, next.daylight, alpha);
+    look.starOpacity = lerp(look.starOpacity, next.starOpacity, alpha);
+    look.moonOpacity = lerp(look.moonOpacity, next.moonOpacity, alpha);
 
     this.scene.background = this.look.fogColor;
     if (this.scene.fog instanceof THREE.Fog) {
