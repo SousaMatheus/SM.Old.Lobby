@@ -122,15 +122,26 @@ function findNearestWalkableCell(
   cols: number,
   rows: number,
   grid: Uint8Array,
+  targetX: number,
+  targetZ: number,
+  bounds: WorldBounds,
+  cellSize: number,
   maxRadius = 16,
 ): { col: number; row: number } | null {
   if (grid[startRow * cols + startCol] === 1) {
     return { col: startCol, row: startRow };
   }
+  let bestCol = -1;
+  let bestRow = -1;
+  let bestDistSq = Infinity;
+  let foundRadius = -1;
+
   for (let r = 1; r <= maxRadius; r++) {
-    let bestCol = -1;
-    let bestRow = -1;
-    let bestDistSq = Infinity;
+    // Once a walkable cell is found at ring r0, check up to r0 + 1 so Euclidean
+    // distance across diagonally adjacent cells is strictly optimal.
+    if (foundRadius !== -1 && r > foundRadius + 1) {
+      break;
+    }
     for (let dr = -r; dr <= r; dr++) {
       for (let dc = -r; dc <= r; dc++) {
         if (Math.abs(dc) !== r && Math.abs(dr) !== r) continue;
@@ -138,20 +149,143 @@ function findNearestWalkableCell(
         const row = startRow + dr;
         if (c < 0 || c >= cols || row < 0 || row >= rows) continue;
         if (grid[row * cols + c] === 1) {
-          const dSq = dc * dc + dr * dr;
+          const cx = bounds.minX + (c + 0.5) * cellSize;
+          const cz = bounds.minZ + (row + 0.5) * cellSize;
+          const dx = cx - targetX;
+          const dz = cz - targetZ;
+          const dSq = dx * dx + dz * dz;
           if (dSq < bestDistSq) {
             bestDistSq = dSq;
             bestCol = c;
             bestRow = row;
+            if (foundRadius === -1) {
+              foundRadius = r;
+            }
           }
         }
       }
     }
-    if (bestCol !== -1) {
-      return { col: bestCol, row: bestRow };
+  }
+  return bestCol !== -1 ? { col: bestCol, row: bestRow } : null;
+}
+
+function binarySearchBoundary(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  walkableFn: (x: number, z: number) => boolean,
+  anchorX: number,
+  anchorZ: number,
+): PathPoint {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) {
+    return { x: ax, z: az };
+  }
+  let lo = 0;
+  let hi = 1;
+  for (let iter = 0; iter < 14; iter++) {
+    const mid = (lo + hi) * 0.5;
+    const mx = ax + dx * mid;
+    const mz = az + dz * mid;
+    if (walkableFn(mx, mz) && hasLineOfSight(anchorX, anchorZ, mx, mz, walkableFn)) {
+      lo = mid;
+    } else {
+      hi = mid;
     }
   }
-  return null;
+  // Small pullback so the final coordinate sits comfortably inside walkable space
+  const pullback = Math.min(lo, 0.01 / dist);
+  const finalT = Math.max(0, lo - pullback);
+  const fx = ax + dx * finalT;
+  const fz = az + dz * finalT;
+  if (walkableFn(fx, fz) && hasLineOfSight(anchorX, anchorZ, fx, fz, walkableFn)) {
+    return { x: fx, z: fz };
+  }
+  return { x: ax + dx * lo, z: az + dz * lo };
+}
+
+/**
+ * Refines an unwalkable goal's snapped walkable cell center toward the exact
+ * walkable boundary (bank edge, tree/rock perimeter, etc.) while strictly
+ * preserving both isWalkable and line-of-sight walkability from (fromX, fromZ).
+ */
+function refineUnwalkableGoal(
+  fromX: number,
+  fromZ: number,
+  goalX: number,
+  goalZ: number,
+  walkableFn: (x: number, z: number) => boolean,
+): PathPoint {
+  const direct = binarySearchBoundary(
+    fromX,
+    fromZ,
+    goalX,
+    goalZ,
+    walkableFn,
+    fromX,
+    fromZ,
+  );
+
+  // Axis-aligned bank slides (align Z then approach X, and align X then approach Z)
+  const zAligned = binarySearchBoundary(
+    fromX,
+    fromZ,
+    fromX,
+    goalZ,
+    walkableFn,
+    fromX,
+    fromZ,
+  );
+  const slideZThenX = binarySearchBoundary(
+    zAligned.x,
+    zAligned.z,
+    goalX,
+    zAligned.z,
+    walkableFn,
+    fromX,
+    fromZ,
+  );
+
+  const xAligned = binarySearchBoundary(
+    fromX,
+    fromZ,
+    goalX,
+    fromZ,
+    walkableFn,
+    fromX,
+    fromZ,
+  );
+  const slideXThenZ = binarySearchBoundary(
+    xAligned.x,
+    xAligned.z,
+    xAligned.x,
+    goalZ,
+    walkableFn,
+    fromX,
+    fromZ,
+  );
+
+  let best: PathPoint = { x: fromX, z: fromZ };
+  let bestDistSq = (fromX - goalX) ** 2 + (fromZ - goalZ) ** 2;
+
+  for (const cand of [direct, slideZThenX, slideXThenZ]) {
+    if (
+      !walkableFn(cand.x, cand.z) ||
+      !hasLineOfSight(fromX, fromZ, cand.x, cand.z, walkableFn)
+    ) {
+      continue;
+    }
+    const dSq = (cand.x - goalX) ** 2 + (cand.z - goalZ) ** 2;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      best = cand;
+    }
+  }
+
+  return best;
 }
 
 /**
@@ -201,6 +335,10 @@ export function findPath(
     cols,
     rows,
     grid,
+    startX,
+    startZ,
+    bounds,
+    cellSize,
   );
   const goalCell = findNearestWalkableCell(
     toCol(goalX),
@@ -208,6 +346,10 @@ export function findPath(
     cols,
     rows,
     grid,
+    goalX,
+    goalZ,
+    bounds,
+    cellSize,
   );
 
   if (!startCell || !goalCell) {
@@ -221,7 +363,11 @@ export function findPath(
     const cx = bounds.minX + (goalCell.col + 0.5) * cellSize;
     const cz = bounds.minZ + (goalCell.row + 0.5) * cellSize;
     if (!walkableFn(goalX, goalZ)) {
-      return [{ x: cx, z: cz }];
+      const refined = refineUnwalkableGoal(cx, cz, goalX, goalZ, walkableFn);
+      if (hasLineOfSight(startX, startZ, refined.x, refined.z, walkableFn)) {
+        return [refined];
+      }
+      return [{ x: cx, z: cz }, refined];
     }
     if (hasLineOfSight(startX, startZ, goalX, goalZ, walkableFn)) {
       return [{ x: goalX, z: goalZ }];
@@ -302,10 +448,19 @@ export function findPath(
 
   // If the exact goal is walkable, append it after the final cell center so
   // smoothing can skip the cell center only when line-of-sight is clear.
-  if (raw.length > 0 && walkableFn(goalX, goalZ)) {
+  // If the goal is unwalkable (e.g. fishing spot in river or tree/rock center),
+  // refine toward the closest walkable boundary point with valid line-of-sight.
+  if (raw.length > 0) {
     const last = raw[raw.length - 1]!;
-    if (Math.hypot(goalX - last.x, goalZ - last.z) > 1e-4) {
-      raw.push({ x: goalX, z: goalZ });
+    if (walkableFn(goalX, goalZ)) {
+      if (Math.hypot(goalX - last.x, goalZ - last.z) > 1e-4) {
+        raw.push({ x: goalX, z: goalZ });
+      }
+    } else {
+      const refined = refineUnwalkableGoal(last.x, last.z, goalX, goalZ, walkableFn);
+      if (Math.hypot(refined.x - last.x, refined.z - last.z) > 1e-4) {
+        raw.push(refined);
+      }
     }
   }
 

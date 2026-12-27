@@ -12,7 +12,12 @@ import {
   type AtmosphereState,
   type TimeOfDayMode,
 } from './atmosphere';
-import { SkillParticleSystem } from './skillParticles';
+import {
+  SkillParticleSystem,
+  type ContactParticleKind,
+  type SpawnContactOptions,
+  type SpawnWaterRippleOptions,
+} from './skillParticles';
 import { buildCindermawLairAndDragon, type CindermawRig } from './cindermawBuilder';
 import {
   buildOakbridgeEnvironment,
@@ -33,6 +38,7 @@ import {
   getTerrainHeight,
   isWalkable,
   PLAYER_SPAWN_POSITION,
+  RIVER_OAK,
   STATIC_WORLD_NODES,
   type BenchSeatTransform,
 } from './worldLayout';
@@ -125,6 +131,7 @@ export class OakbridgeLobbyWorld {
   private localPlayerObject: THREE.Object3D | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
+  private readonly contactRaycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly clickMarkers: ClickMarkerEffect[] = [];
@@ -368,6 +375,118 @@ export class OakbridgeLobbyWorld {
     return getTerrainHeight(x, z);
   }
 
+  getWaterSurfaceY(): number {
+    return this.environment.riverSurface?.position.y ?? RIVER_OAK.waterY;
+  }
+
+  /**
+   * Resolves the exact 3D surface contact point and outward world-space normal on an
+   * interactable node (tree trunk, mining rock/vein, cooking range grate) from `actorPos`.
+   */
+  resolveSkillContactPoint(
+    nodeId: string,
+    actorPos: THREE.Vector3,
+    preferredHeightY?: number,
+  ): { point: THREE.Vector3; normal: THREE.Vector3 } | null {
+    const nodeGroup = this.findNodeGroup(nodeId);
+
+    // Cooking range: use the left-front grate working spot (avoiding the simmering pot at +0.35, 1.52, -0.05)
+    if (nodeId === 'oakbridge-cooking-range') {
+      const localSpot = new THREE.Vector3(-0.4, 1.33, -0.49);
+      if (nodeGroup) {
+        nodeGroup.updateWorldMatrix(true, false);
+        localSpot.applyMatrix4(nodeGroup.matrixWorld);
+      } else {
+        const rangeNode = STATIC_WORLD_NODES.find((n) => n.id === nodeId);
+        if (!rangeNode) return null;
+        localSpot.set(
+          rangeNode.position.x - 0.4,
+          rangeNode.position.y + 1.33,
+          rangeNode.position.z - 0.49,
+        );
+      }
+      return {
+        point: localSpot,
+        normal: new THREE.Vector3(0, 1, 0),
+      };
+    }
+
+    if (!nodeGroup) {
+      return null;
+    }
+
+    nodeGroup.updateWorldMatrix(true, true);
+
+    const surfaceMeshes: THREE.Mesh[] = [];
+    nodeGroup.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        const surf = child.userData.interactSurface;
+        if (
+          surf === 'trunk' ||
+          surf === 'vein' ||
+          surf === 'rock' ||
+          surf === 'grate'
+        ) {
+          surfaceMeshes.push(child);
+        }
+      }
+    });
+
+    if (surfaceMeshes.length === 0) {
+      return null;
+    }
+
+    const bounds = new THREE.Box3();
+    for (const mesh of surfaceMeshes) {
+      bounds.expandByObject(mesh);
+    }
+    const targetCenter = bounds.getCenter(new THREE.Vector3());
+
+    const originY = preferredHeightY ?? actorPos.y + 1.0;
+    const origin = new THREE.Vector3(actorPos.x, originY, actorPos.z);
+
+    // Primary horizontal ray at strike height, followed by center/oblique fallback rays
+    const targets: THREE.Vector3[] = [
+      new THREE.Vector3(targetCenter.x, originY, targetCenter.z),
+      targetCenter.clone(),
+      new THREE.Vector3(targetCenter.x, targetCenter.y + 0.25, targetCenter.z),
+      new THREE.Vector3(
+        targetCenter.x,
+        Math.max(bounds.min.y + 0.15, targetCenter.y - 0.25),
+        targetCenter.z,
+      ),
+    ];
+
+    const rayDir = new THREE.Vector3();
+    for (const target of targets) {
+      rayDir.subVectors(target, origin);
+      if (rayDir.lengthSq() < 1e-6) continue;
+      rayDir.normalize();
+
+      this.contactRaycaster.set(origin, rayDir);
+      const hits = this.contactRaycaster.intersectObjects(surfaceMeshes, false);
+      if (hits.length > 0) {
+        const hit = hits[0]!;
+        const point = hit.point.clone();
+        const normal = new THREE.Vector3();
+        if (hit.face) {
+          const normalMatrix = new THREE.Matrix3().getNormalMatrix(
+            hit.object.matrixWorld,
+          );
+          normal.copy(hit.face.normal).applyMatrix3(normalMatrix).normalize();
+          if (normal.dot(rayDir) > 0) {
+            normal.negate();
+          }
+        } else {
+          normal.copy(rayDir).negate();
+        }
+        return { point, normal };
+      }
+    }
+
+    return null;
+  }
+
   getBenchSeatTransform(nodeId: string): BenchSeatTransform | null {
     return getBenchSeatTransform(nodeId);
   }
@@ -583,6 +702,18 @@ export class OakbridgeLobbyWorld {
     this.skillParticles.spawn(skill, position, nodeKind);
   }
 
+  spawnContactEffect(
+    kind: ContactParticleKind,
+    worldPos: THREE.Vector3,
+    options?: SpawnContactOptions,
+  ): void {
+    this.skillParticles.spawnAtContact(kind, worldPos, options);
+  }
+
+  spawnWaterRipple(worldPos: THREE.Vector3, options?: SpawnWaterRippleOptions): void {
+    this.skillParticles.spawnWaterRipple(worldPos, options);
+  }
+
   spawnLevelUpBurst(position: { x: number; y?: number; z: number }): void {
     this.skillParticles.spawnLevelUpBurst(position);
   }
@@ -625,6 +756,20 @@ export class OakbridgeLobbyWorld {
     disposeMaterialPalette(this.palette);
     this.renderer.dispose();
     this.renderer.domElement.remove();
+  }
+
+  private findNodeGroup(nodeId: string): THREE.Object3D | null {
+    const queue: THREE.Object3D[] = [this.environment.root, this.campfires.firesGroup];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      if (curr.userData.nodeId === nodeId) {
+        return curr;
+      }
+      for (const child of curr.children) {
+        queue.push(child);
+      }
+    }
+    return null;
   }
 
   private findNodeIdUpwards(object: THREE.Object3D | null): string | null {

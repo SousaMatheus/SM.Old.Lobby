@@ -30,7 +30,13 @@ export {
 
 export { createToolMesh } from './tools';
 
-export { OSRSCharacterAvatar } from './OSRSCharacterAvatar';
+export {
+  OSRSCharacterAvatar,
+  type SkillAnimationContext,
+  type SkillAnimationFrameResult,
+} from './OSRSCharacterAvatar';
+
+export type { SkillClipId } from './skillPosesData';
 
 export {
   getAmuletIconDataUrl,
