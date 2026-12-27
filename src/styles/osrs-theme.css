@@ -2470,13 +2470,26 @@ body {
 
   .is-mobile-chat-open .osrs-chatbox {
     display: flex;
+    flex-direction: column;
     left: 8px;
     right: 8px;
     bottom: 112px;
     width: auto;
     max-width: none;
     max-height: 44dvh;
+    overflow: hidden;
     z-index: 44;
+  }
+
+  .is-mobile-chat-open .osrs-chatbox .osrs-chat-body {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .is-mobile-chat-open .osrs-chatbox .osrs-chat-log {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
 
   .is-mobile-chat-open .osrs-emote-bar {

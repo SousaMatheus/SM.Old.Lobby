@@ -387,6 +387,13 @@ describe('Mobile HTML & CSS Layout Contracts', () => {
     // Custom SVG favicon must exist and be linked in index.html
     expect(existsSync(resolve(rootDir, 'public/favicon.svg'))).toBe(true);
     expect(html).toContain('href="/favicon.svg"');
+
+    // Mobile chatbox must stack header & body vertically
+    const chatDrawerMatch = mobileCss.match(
+      /\.is-mobile-chat-open \.osrs-chatbox \{([^}]*)\}/,
+    );
+    expect(chatDrawerMatch).not.toBeNull();
+    expect(chatDrawerMatch![1]).toContain('flex-direction: column;');
   });
 
   it('toggles mobile chat/emote drawer mutually exclusively with stone panel and hides mini-TV on <=760px', () => {
