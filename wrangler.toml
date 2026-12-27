@@ -36,10 +36,7 @@ new_sqlite_classes = ["LobbyRoom"]
 # ==============================================================================
 # Cloudflare Worker Previews (isolated per-branch PR environments, 100% Free)
 # Each Preview automatically provisions its own isolated Durable Object namespace
-# and SQLite storage for LobbyRoom. Point [[previews.d1_databases]] to a separate
-# staging/preview D1 database created via:
-#   npx wrangler d1 create sm-old-lobby-db-preview
-# Then replace the placeholder database_id below and in wrangler.preview-migrations.toml.
+# and SQLite storage for LobbyRoom, backed by the dedicated preview D1 database.
 # ==============================================================================
 [previews]
 
@@ -55,7 +52,7 @@ class_name = "LobbyRoom"
 
 [[previews.d1_databases]]
 binding = "DB"
-database_name = "sm-old-lobby-db-preview"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_name = "old_lobby_preview"
+database_id = "3464ded5-57fa-43a1-b6fa-cef7be002415"
 migrations_dir = "worker/migrations"
 

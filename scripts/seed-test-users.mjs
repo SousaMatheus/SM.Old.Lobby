@@ -11,7 +11,7 @@
  *   QA_TEST_PASSWORD="MyQaPassword123" node scripts/seed-test-users.mjs > scripts/seed-preview-users.sql
  *   npx wrangler d1 execute sm-old-lobby-db --local --file=scripts/seed-preview-users.sql
  *   # or for remote preview D1:
- *   npx wrangler d1 execute sm-old-lobby-db-preview --remote --config wrangler.preview-migrations.toml --file=scripts/seed-preview-users.sql
+ *   npx wrangler d1 execute old_lobby_preview --remote --config wrangler.preview-migrations.toml --file=scripts/seed-preview-users.sql
  */
 
 import { webcrypto } from 'node:crypto';

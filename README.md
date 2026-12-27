@@ -88,18 +88,14 @@ npx wrangler deploy
 Branch previews use Cloudflare **Worker Previews** (`[previews]` in `wrangler.toml`), which automatically provisions an isolated Durable Object namespace per branch while pointing D1 to a separate preview database:
 
 ```bash
-# 1. Create a separate free D1 database for Previews (one-time)
-npx wrangler d1 create sm-old-lobby-db-preview
-# Paste the returned database_id into wrangler.toml ([previews.d1_databases]) and wrangler.preview-migrations.toml
+# 1. Apply migrations to the Preview D1 database (old_lobby_preview)
+npx wrangler d1 migrations apply old_lobby_preview --remote --config wrangler.preview-migrations.toml
 
-# 2. Apply migrations to the Preview D1 database
-npx wrangler d1 migrations apply sm-old-lobby-db-preview --remote --config wrangler.preview-migrations.toml
-
-# 3. Generate & seed QA test accounts (qa_novato, qa_mid, qa_max) into Preview or Local D1
+# 2. Generate & seed QA test accounts (qa_novato, qa_mid, qa_max) into Preview or Local D1
 QA_TEST_PASSWORD="ChangeMe123" node scripts/seed-test-users.mjs > scripts/seed-preview-users.sql
-npx wrangler d1 execute sm-old-lobby-db-preview --remote --config wrangler.preview-migrations.toml --file=scripts/seed-preview-users.sql
+npx wrangler d1 execute old_lobby_preview --remote --config wrangler.preview-migrations.toml --file=scripts/seed-preview-users.sql
 
-# 4. In Cloudflare Workers Builds settings, set the non-production branch deploy command to:
+# 3. In Cloudflare Workers Builds settings, set the non-production branch deploy command to:
 #    npx wrangler preview
 ```
 
