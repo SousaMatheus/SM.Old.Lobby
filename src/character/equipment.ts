@@ -5,6 +5,7 @@ import type {
   CharacterBodyType,
   SkillcapeId,
 } from '../types/contracts';
+import { createGlowSprite } from '../world/glowTexture';
 import { AMULETS, ARMOR_SETS, SKILLCAPES, type ArmorSetSpec } from './catalog';
 
 export interface SkillcapeBuildResult {
@@ -753,6 +754,16 @@ export function createTorsoArmorMesh(
       );
       vent.position.set(side * (isFemale ? 0.1 : 0.12), -0.08, -0.23);
       group.add(vent);
+    }
+    if (isDom) {
+      const chestGlow = createGlowSprite(0x38bdf8, 0.48, 0.34);
+      chestGlow.position.set(0, 0.12, 0.16);
+      group.add(chestGlow);
+      for (const side of [-1, 1]) {
+        const shoulderGlow = createGlowSprite(0xfacc15, 0.38, 0.24);
+        shoulderGlow.position.set(side * heavyX, 0.25, 0.04);
+        group.add(shoulderGlow);
+      }
     }
   }
 

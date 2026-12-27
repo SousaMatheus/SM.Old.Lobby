@@ -531,6 +531,15 @@ export class AtmosphereController {
     };
   }
 
+  public getSunPosition(): THREE.Vector3 {
+    return this.sunLight.position;
+  }
+
+  public setLowDetail(low: boolean): void {
+    this.fireflies.geometry.setDrawRange(0, low ? 22 : 46);
+    this.rainLines.geometry.setDrawRange(0, low ? 260 : 520);
+  }
+
   public setTimeMode(mode: TimeOfDayMode): void {
     this.timeMode = mode;
     if (mode === 'auto') {

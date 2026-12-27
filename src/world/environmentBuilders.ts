@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WorldFire, WorldInteractableNode } from '../types/contracts';
+import { createGlowSprite } from './glowTexture';
 import { tagInteractable, type WorldMaterialPalette } from './materials';
 import {
   buildHoveringProbe,
@@ -21,7 +22,15 @@ import {
 export interface AnimatedEnvironmentHandles {
   root: THREE.Group;
   groundMesh: THREE.Mesh;
-  update: (elapsedSec: number, deltaSec: number) => void;
+  update: (
+    elapsedSec: number,
+    deltaSec: number,
+    daylight?: number,
+    sunPos?: THREE.Vector3,
+  ) => void;
+  triggerNodeHit: (nodeId: string) => void;
+  setGraphicsQuality: (tier: 'high' | 'low') => void;
+  dispose: () => void;
 }
 
 interface CampfireVisual {
@@ -32,6 +41,14 @@ interface CampfireVisual {
   /** Pooled light borrowed from CampfireManager; null when the light budget is exhausted. */
   light: THREE.PointLight | null;
   embers: Array<{ mesh: THREE.Mesh; phase: number; speed: number }>;
+}
+
+interface NodeHitState {
+  group: THREE.Object3D;
+  baseX: number;
+  baseZ: number;
+  baseScaleY: number;
+  shakeTimer: number;
 }
 
 /**
@@ -54,6 +71,8 @@ export function buildOakbridgeEnvironment(
   const bubbles: Array<{ mesh: THREE.Mesh; phase: number; baseY: number }> = [];
   const sc2Handles: StarCraftLandmarkHandle[] = [];
   const runiteVeins: THREE.Mesh[] = [];
+  const torchHalos: THREE.Sprite[] = [];
+  const nodeHitStates = new Map<string, NodeHitState>();
   let fountainJet: THREE.Mesh | null = null;
   let riverSurface: THREE.Mesh | null = null;
   let rangeEmberLight: THREE.PointLight | null = null;
@@ -236,6 +255,11 @@ export function buildOakbridgeEnvironment(
     );
     torch.position.set(-17.1, 3.6, tz);
     castleGroup.add(torch);
+
+    const torchHalo = createGlowSprite(0xff9f38, 2.1, 0.42);
+    torchHalo.position.set(-17.1, 3.65, tz);
+    castleGroup.add(torchHalo);
+    torchHalos.push(torchHalo);
   }
 
   // Recessed dark oak castle doors
@@ -538,9 +562,9 @@ export function buildOakbridgeEnvironment(
   // -------------------------------------------------------------------------
   const riverWidth = RIVER_OAK.maxX - RIVER_OAK.minX;
   const riverCenterX = (RIVER_OAK.minX + RIVER_OAK.maxX) * 0.5;
-  const riverGeo = new THREE.PlaneGeometry(riverWidth, 84, 8, 36);
+  const riverGeo = new THREE.PlaneGeometry(riverWidth, 84, 20, 56);
   riverGeo.rotateX(-Math.PI / 2);
-  riverSurface = new THREE.Mesh(riverGeo, palette.waterLum);
+  riverSurface = new THREE.Mesh(riverGeo, palette.waterShader);
   riverSurface.name = 'river-lum-water';
   riverSurface.position.set(riverCenterX, RIVER_OAK.waterY, 0);
   riverSurface.receiveShadow = true;
@@ -717,6 +741,13 @@ export function buildOakbridgeEnvironment(
     tagInteractable(tree.group, node.id);
     root.add(tree.group);
     swayCanopies.push({ group: tree.canopy, phase: i * 1.4 });
+    nodeHitStates.set(node.id, {
+      group: tree.group,
+      baseX: tree.group.position.x,
+      baseZ: tree.group.position.z,
+      baseScaleY: tree.group.scale.y,
+      shakeTimer: 0,
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -738,6 +769,13 @@ export function buildOakbridgeEnvironment(
     tagInteractable(rock.group, node.id);
     root.add(rock.group);
     runiteVeins.push(...rock.veins);
+    nodeHitStates.set(node.id, {
+      group: rock.group,
+      baseX: rock.group.position.x,
+      baseZ: rock.group.position.z,
+      baseScaleY: rock.group.scale.y,
+      shakeTimer: 0,
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -868,9 +906,210 @@ export function buildOakbridgeEnvironment(
   }
 
   // -------------------------------------------------------------------------
+  // 10b. Instanced Meadow Grass Tufts (1 draw call, wind-sway GLSL shader)
+  // -------------------------------------------------------------------------
+  const createSeededRandom = (seed: number): (() => number) => {
+    let a = seed >>> 0;
+    return () => {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  const isOnClearGrass = (x: number, z: number): boolean => {
+    // Keep clear of river channel + banks
+    if (x > RIVER_OAK.minX - 1.1 && x < RIVER_OAK.maxX + 1.1) return false;
+    // Keep clear of Castle & Courtyard
+    if (x < -5.2 && z > -10.5 && z < 10.5) return false;
+    if (x < -17.5) return false;
+    // Keep clear of Cindermaw scorched volcanic crag
+    if (x < -11.0 && z < -14.0) return false;
+    // Keep clear of Lofi Plaza cobble pad
+    if (x > -6.0 && x < 6.5 && z > -7.0 && z < 7.6) return false;
+    // Keep clear of East-West road
+    if (z > -2.3 && z < 2.3 && x > 5.0 && x < 31.5) return false;
+    // Keep clear of South footpath to Yew grove
+    if (x > -0.4 && x < 3.4 && z > 6.5 && z < 21.5) return false;
+    // Keep clear of North footpath to Mining outcrop
+    if (x > 2.6 && x < 6.4 && z < -6.0 && z > -19.0) return false;
+    // Keep clear of Fishing pier diagonal path
+    if (x > 4.8 && x < 12.6 && z > 7.4 && z < 12.2) return false;
+    // Keep clear of Dragon overlook path
+    if (x > -10.0 && x < -4.5 && z > -15.5 && z < -7.5) return false;
+    // Keep inside playable meadow radius
+    if (Math.hypot(x, z) > 31.5) return false;
+    return true;
+  };
+
+  const bladePos = new Float32Array([
+    // Blade 1 (tilted forward)
+    -0.09, 0.0, 0.0, 0.09, 0.0, 0.0, 0.0, 0.44, 0.06,
+    // Blade 2 (crossed rotated ~60 deg)
+    -0.05, 0.0, -0.08, 0.05, 0.0, 0.08, -0.05, 0.38, 0.05,
+    // Blade 3 (crossed rotated ~120 deg)
+    0.05, 0.0, -0.08, -0.05, 0.0, 0.08, 0.06, 0.34, -0.06,
+  ]);
+  const grassGeo = new THREE.BufferGeometry();
+  grassGeo.setAttribute('position', new THREE.BufferAttribute(bladePos, 3));
+  grassGeo.computeVertexNormals();
+
+  const grassMat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uDaylight: { value: 0.5 },
+      uBaseColor: { value: new THREE.Color(0x3f7126) },
+      uTipColor: { value: new THREE.Color(0x88c452) },
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying float vHeight;
+      varying float vTint;
+      void main() {
+        vHeight = clamp(position.y / 0.44, 0.0, 1.0);
+        vec4 worldBase = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        vTint = fract(sin(dot(worldBase.xz, vec2(12.9898, 78.233))) * 43758.5453);
+        vec3 displaced = position;
+        float sway = sin(uTime * 1.65 + worldBase.x * 0.42 + worldBase.z * 0.37) * 0.095;
+        displaced.x += sway * vHeight * vHeight;
+        displaced.z += cos(uTime * 1.3 + worldBase.z * 0.48) * 0.05 * vHeight * vHeight;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(displaced, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uDaylight;
+      uniform vec3 uBaseColor;
+      uniform vec3 uTipColor;
+      varying float vHeight;
+      varying float vTint;
+      void main() {
+        vec3 col = mix(uBaseColor, uTipColor, vHeight);
+        col *= 0.88 + vTint * 0.24;
+        float lightMul = mix(0.42, 1.08, clamp(uDaylight, 0.0, 1.0));
+        gl_FragColor = vec4(col * lightMul, 1.0);
+      }
+    `,
+  });
+
+  const maxGrassCount = 320;
+  const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, maxGrassCount);
+  grassMesh.name = 'meadow-instanced-grass';
+  grassMesh.castShadow = false;
+  grassMesh.receiveShadow = true;
+
+  const rng = createSeededRandom(20070222);
+  const dummy = new THREE.Object3D();
+  let placedGrass = 0;
+  let attempts = 0;
+  while (placedGrass < maxGrassCount && attempts < 2400) {
+    attempts++;
+    const gx = (rng() - 0.5) * 60;
+    const gz = (rng() - 0.5) * 60;
+    if (!isOnClearGrass(gx, gz)) continue;
+    const scale = 0.72 + rng() * 0.68;
+    dummy.position.set(gx, 0, gz);
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    dummy.scale.set(scale, 0.75 + rng() * 0.6, scale);
+    dummy.updateMatrix();
+    grassMesh.setMatrixAt(placedGrass, dummy.matrix);
+    placedGrass++;
+  }
+  grassMesh.count = placedGrass;
+  grassMesh.instanceMatrix.needsUpdate = true;
+  root.add(grassMesh);
+
+  // -------------------------------------------------------------------------
+  // 10c. Arcane & Mineral Ambient Motes (1 draw call around high-tier nodes)
+  // -------------------------------------------------------------------------
+  const moteSources = STATIC_WORLD_NODES.filter(
+    (n) =>
+      n.kind === 'magic_tree' ||
+      n.kind === 'runite_rock' ||
+      n.kind === 'rich_mineral_rock',
+  );
+  const motesPerSource = 8;
+  const totalMotes = moteSources.length * motesPerSource;
+  const motePositions = new Float32Array(Math.max(1, totalMotes) * 3);
+  const moteColors = new Float32Array(Math.max(1, totalMotes) * 3);
+  const moteMeta: Array<{
+    ox: number;
+    oz: number;
+    radius: number;
+    phase: number;
+    speed: number;
+    baseY: number;
+  }> = [];
+
+  for (let s = 0; s < moteSources.length; s++) {
+    const src = moteSources[s];
+    const color =
+      src.kind === 'magic_tree'
+        ? new THREE.Color(0xc084fc)
+        : src.kind === 'rich_mineral_rock'
+          ? new THREE.Color(0xfacc15)
+          : new THREE.Color(0x38bdf8);
+    for (let m = 0; m < motesPerSource; m++) {
+      const idx = s * motesPerSource + m;
+      const radius = 0.9 + rng() * 1.15;
+      const phase = rng() * Math.PI * 2;
+      const speed = 0.35 + rng() * 0.35;
+      const baseY = src.kind === 'magic_tree' ? 2.2 : 0.8;
+      moteMeta.push({
+        ox: src.position.x,
+        oz: src.position.z,
+        radius,
+        phase,
+        speed,
+        baseY,
+      });
+      motePositions[idx * 3] = src.position.x + Math.cos(phase) * radius;
+      motePositions[idx * 3 + 1] = baseY + rng() * 1.6;
+      motePositions[idx * 3 + 2] = src.position.z + Math.sin(phase) * radius;
+      moteColors[idx * 3] = color.r;
+      moteColors[idx * 3 + 1] = color.g;
+      moteColors[idx * 3 + 2] = color.b;
+    }
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+  moteGeo.setAttribute('color', new THREE.BufferAttribute(moteColors, 3));
+  const moteMat = new THREE.PointsMaterial({
+    size: 0.22,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const arcaneMotes = new THREE.Points(moteGeo, moteMat);
+  arcaneMotes.name = 'arcane-mineral-motes';
+  arcaneMotes.visible = totalMotes > 0;
+  root.add(arcaneMotes);
+
+  const triggerNodeHit = (nodeId: string): void => {
+    const entry = nodeHitStates.get(nodeId);
+    if (entry) {
+      entry.shakeTimer = 0.22;
+    }
+  };
+
+  const setGraphicsQuality = (tier: 'high' | 'low'): void => {
+    grassMesh.count = tier === 'low' ? Math.floor(placedGrass * 0.5) : placedGrass;
+    arcaneMotes.visible = totalMotes > 0 && tier === 'high';
+  };
+
+  // -------------------------------------------------------------------------
   // Per-frame environment animation update
   // -------------------------------------------------------------------------
-  const update = (elapsedSec: number, _deltaSec: number): void => {
+  const update = (
+    elapsedSec: number,
+    deltaSec: number,
+    daylight = 0.5,
+    sunPos?: THREE.Vector3,
+  ): void => {
     // Gentle wind sway on Yew tree canopies
     for (const item of swayCanopies) {
       item.group.rotation.z = Math.sin(elapsedSec * 1.15 + item.phase) * 0.035;
@@ -893,9 +1132,61 @@ export function buildOakbridgeEnvironment(
       rangeEmberLight.intensity = 1.75 + Math.sin(elapsedSec * 11.0) * 0.28;
     }
 
-    // River Oak subtle surface shimmer
+    // Castle torch additive glow halos boosted gently at dusk/night
+    const nightBoost = 1 - Math.max(0, Math.min(1, daylight));
+    for (let i = 0; i < torchHalos.length; i++) {
+      const mat = torchHalos[i].material as THREE.SpriteMaterial;
+      mat.opacity =
+        0.28 + nightBoost * 0.32 + Math.sin(elapsedSec * 8.5 + i * 2.1) * 0.06;
+    }
+
+    // Stylized River Oak GLSL water shader uniforms
+    palette.waterShader.uniforms.uTime.value = elapsedSec;
+    palette.waterShader.uniforms.uDaylight.value = daylight;
+    if (sunPos) {
+      palette.waterShader.uniforms.uSunDir.value.copy(sunPos).normalize();
+    }
     if (riverSurface) {
-      riverSurface.position.y = RIVER_OAK.waterY + Math.sin(elapsedSec * 1.8) * 0.025;
+      riverSurface.position.y = RIVER_OAK.waterY;
+    }
+
+    // Instanced meadow grass wind sway
+    grassMat.uniforms.uTime.value = elapsedSec;
+    grassMat.uniforms.uDaylight.value = daylight;
+
+    // Arcane & mineral ambient motes
+    if (arcaneMotes.visible && moteMeta.length > 0) {
+      const attr = moteGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < moteMeta.length; i++) {
+        const m = moteMeta[i];
+        const cycle = (((elapsedSec * m.speed + m.phase) % 1) + 1) % 1;
+        const a = elapsedSec * 0.65 + m.phase;
+        attr.setXYZ(
+          i,
+          m.ox + Math.cos(a) * m.radius,
+          m.baseY + cycle * 1.85,
+          m.oz + Math.sin(a) * m.radius,
+        );
+      }
+      attr.needsUpdate = true;
+      moteMat.opacity = 0.45 + nightBoost * 0.35;
+    }
+
+    // Resource node hit shake (damped spring returning to exact base transform)
+    for (const hit of nodeHitStates.values()) {
+      if (hit.shakeTimer <= 0) continue;
+      hit.shakeTimer = Math.max(0, hit.shakeTimer - deltaSec);
+      if (hit.shakeTimer === 0) {
+        hit.group.position.x = hit.baseX;
+        hit.group.position.z = hit.baseZ;
+        hit.group.scale.y = hit.baseScaleY;
+      } else {
+        const t = hit.shakeTimer / 0.22;
+        const wobble = Math.sin(t * Math.PI * 6) * 0.085 * t;
+        hit.group.position.x = hit.baseX + wobble;
+        hit.group.position.z = hit.baseZ - wobble * 0.6;
+        hit.group.scale.y = hit.baseScaleY * (1 - 0.045 * t);
+      }
     }
 
     // Fishing spot expanding ripples & rising bubbles
@@ -925,7 +1216,19 @@ export function buildOakbridgeEnvironment(
     }
   };
 
-  return { root, groundMesh, update };
+  const dispose = (): void => {
+    grassGeo.dispose();
+    grassMat.dispose();
+    moteGeo.dispose();
+    moteMat.dispose();
+    root.traverse((child) => {
+      if (child instanceof THREE.Sprite) {
+        child.material.dispose();
+      }
+    });
+  };
+
+  return { root, groundMesh, update, triggerNodeHit, setGraphicsQuality, dispose };
 }
 
 function buildTieredTree(
@@ -1122,6 +1425,13 @@ function buildTieredRock(
       group.add(spire);
       veins.push(spire);
     }
+    const crystalGlow = createGlowSprite(
+      node.kind === 'rich_mineral_rock' ? 0xfacc15 : 0x38bdf8,
+      2.9,
+      0.34,
+    );
+    crystalGlow.position.set(0, 1.55, 0);
+    group.add(crystalGlow);
     return { group, veins };
   }
 

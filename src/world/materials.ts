@@ -19,6 +19,7 @@ export interface WorldMaterialPalette {
   ironDark: THREE.MeshStandardMaterial;
   lanternGlow: THREE.MeshStandardMaterial;
   waterLum: THREE.MeshStandardMaterial;
+  waterShader: THREE.ShaderMaterial;
   waterRipple: THREE.MeshBasicMaterial;
   yewBark: THREE.MeshStandardMaterial;
   yewLeavesDark: THREE.MeshStandardMaterial;
@@ -176,6 +177,83 @@ export function createWorldMaterialPalette(): WorldMaterialPalette {
       transparent: true,
       opacity: 0.9,
       flatShading: true,
+    }),
+    waterShader: new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uDaylight: { value: 0.5 },
+        uSunDir: { value: new THREE.Vector3(-0.6, 0.5, 0.55).normalize() },
+        uDeepColor: { value: new THREE.Color(0x136a8a) },
+        uShallowColor: { value: new THREE.Color(0x3cb6cc) },
+        uFoamColor: { value: new THREE.Color(0xe6faff) },
+      },
+      vertexShader: `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec3 pos = position;
+          float wave =
+            sin(pos.z * 0.65 + uTime * 1.9 + pos.x * 0.45) * 0.032 +
+            cos(pos.x * 1.3 - uTime * 1.4 + pos.z * 0.35) * 0.018;
+          pos.y += wave;
+          vec4 wp = modelMatrix * vec4(pos, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uDaylight;
+        uniform vec3 uSunDir;
+        uniform vec3 uDeepColor;
+        uniform vec3 uShallowColor;
+        uniform vec3 uFoamColor;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+
+        void main() {
+          float edgeDist = min(vUv.x, 1.0 - vUv.x) * 2.0;
+          float shallowMask = 1.0 - smoothstep(0.0, 0.48, edgeDist);
+
+          // Flowing dual-layer procedural ripple shimmer
+          float r1 = sin(vWorldPos.z * 1.4 + uTime * 1.6 + sin(vWorldPos.x * 1.8) * 1.1);
+          float r2 = cos(vWorldPos.x * 2.3 - uTime * 1.1 + vWorldPos.z * 0.9);
+          float ripple = smoothstep(0.58, 0.92, (r1 + r2) * 0.5);
+
+          // Subtle night darkening while staying cozy and readable
+          float lightMul = mix(0.46, 1.05, clamp(uDaylight, 0.0, 1.0));
+          vec3 baseCol = mix(uDeepColor, uShallowColor, shallowMask) * lightMul;
+
+          // Shoreline foam bands
+          float shoreWave = sin(vWorldPos.z * 1.9 + uTime * 2.3) * 0.035;
+          float shoreFoam = 1.0 - smoothstep(0.04, 0.16 + shoreWave, edgeDist);
+
+          // Soft foam hugging bridge (z in [-2.6, 2.6]) and fishing pier edge (x < 16.5, z in [7, 13])
+          float bridgeBand =
+            (1.0 - smoothstep(0.0, 0.55, abs(abs(vWorldPos.z) - 2.45))) *
+            (0.45 + 0.55 * sin(vWorldPos.x * 3.1 + uTime * 2.4));
+          float pierBand =
+            smoothstep(12.2, 13.0, vWorldPos.x) *
+            (1.0 - smoothstep(15.9, 16.85, vWorldPos.x)) *
+            (1.0 - smoothstep(0.0, 0.65, abs(vWorldPos.z - 10.0) - 2.65));
+
+          float foam = clamp(shoreFoam * 0.72 + ripple * 0.24 + bridgeBand * 0.42 + pierBand * 0.4, 0.0, 1.0);
+          vec3 col = mix(baseCol, uFoamColor * mix(0.65, 1.0, uDaylight), foam * 0.78);
+
+          // Crisp stylized sun / twin-moon specular glint
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          vec3 halfVec = normalize(uSunDir + viewDir);
+          float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfVec), 0.0), 42.0);
+          vec3 glintColor = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.93, 0.72), clamp(uDaylight, 0.0, 1.0));
+          col += glintColor * spec * (0.35 + ripple * 0.45);
+
+          gl_FragColor = vec4(col, 0.92);
+        }
+      `,
     }),
     waterRipple: new THREE.MeshBasicMaterial({
       color: 0xdff6ff,

@@ -17,6 +17,7 @@ import {
   hasLineOfSight,
   isWalkable,
   PLAYER_SPAWN_POSITION,
+  resolveGraphicsQualityTier,
   SkillParticleSystem,
   STATIC_WORLD_NODES,
   WORLD_BOUNDS,
@@ -439,5 +440,120 @@ describe('Procedural 3D Environment & Cindermaw Dragon Rig', () => {
       events.some((e) => e.type === 'game_message' && e.category === 'warning'),
     ).toBe(true);
     expect(engine.getState().activeAction.type).toBe('idle');
+  });
+
+  it('uses a stylized GLSL water shader with animated uniforms on River Oak', () => {
+    const palette = createWorldMaterialPalette();
+    const env = buildOakbridgeEnvironment(palette);
+    const river = env.root.getObjectByName('river-lum-water') as THREE.Mesh | undefined;
+    expect(river).toBeDefined();
+    expect(river?.material).toBeInstanceOf(THREE.ShaderMaterial);
+    const mat = river?.material as THREE.ShaderMaterial;
+    expect(mat.uniforms.uTime).toBeDefined();
+    expect(mat.uniforms.uDaylight).toBeDefined();
+    expect(mat.uniforms.uSunDir).toBeDefined();
+
+    env.update(2.5, 0.05, 0.25, new THREE.Vector3(10, 20, 5));
+    expect(mat.uniforms.uTime.value).toBeCloseTo(2.5);
+    expect(mat.uniforms.uDaylight.value).toBeCloseTo(0.25);
+
+    env.dispose();
+    disposeMaterialPalette(palette);
+  });
+
+  it('adds instanced meadow grass tufts and scales density for low graphics preset', () => {
+    const palette = createWorldMaterialPalette();
+    const env = buildOakbridgeEnvironment(palette);
+    const grass = env.root.getObjectByName('meadow-instanced-grass') as
+      THREE.InstancedMesh | undefined;
+    expect(grass).toBeInstanceOf(THREE.InstancedMesh);
+    const fullCount = grass?.count ?? 0;
+    expect(fullCount).toBeGreaterThanOrEqual(200);
+
+    env.setGraphicsQuality('low');
+    expect(grass?.count).toBe(Math.floor(fullCount * 0.5));
+    const motes = env.root.getObjectByName('arcane-mineral-motes');
+    expect(motes?.visible).toBe(false);
+
+    env.setGraphicsQuality('high');
+    expect(grass?.count).toBe(fullCount);
+    expect(motes?.visible).toBe(true);
+
+    env.dispose();
+    disposeMaterialPalette(palette);
+  });
+
+  it('shakes a resource node on triggerNodeHit and settles back to base position', () => {
+    const palette = createWorldMaterialPalette();
+    const env = buildOakbridgeEnvironment(palette);
+    const treeNode = STATIC_WORLD_NODES.find((n) => n.kind === 'yew_tree');
+    expect(treeNode).toBeDefined();
+    const treeObj = env.root.getObjectByName(treeNode!.id);
+    expect(treeObj).toBeDefined();
+    const baseX = treeObj!.position.x;
+    const baseZ = treeObj!.position.z;
+
+    env.triggerNodeHit(treeNode!.id);
+    env.update(0.1, 0.03, 0.5);
+    expect(treeObj!.scale.y).toBeLessThan(1);
+
+    // Advance past 0.22s shake duration so node returns cleanly to exact base transform
+    env.update(0.5, 0.3, 0.5);
+    expect(treeObj!.position.x).toBe(baseX);
+    expect(treeObj!.position.z).toBe(baseZ);
+    expect(treeObj!.scale.y).toBe(1);
+
+    env.dispose();
+    disposeMaterialPalette(palette);
+  });
+
+  it('spawns tier-specific particles for all tree and rock node kinds without throwing', () => {
+    const particles = new SkillParticleSystem();
+    const prewarm = particles.createPrewarmGroup();
+    expect(prewarm.children.length).toBeGreaterThan(10);
+
+    const treeKinds = [
+      'normal_tree',
+      'oak_tree',
+      'willow_tree',
+      'yew_tree',
+      'magic_tree',
+      'redwood_tree',
+    ] as const;
+    for (const kind of treeKinds) {
+      expect(() => particles.spawn('woodcutting', { x: 0, z: 0 }, kind)).not.toThrow();
+    }
+
+    const rockKinds = [
+      'copper_rock',
+      'iron_rock',
+      'coal_rock',
+      'mithril_rock',
+      'adamantite_rock',
+      'runite_rock',
+      'rich_mineral_rock',
+    ] as const;
+    for (const kind of rockKinds) {
+      expect(() => particles.spawn('mining', { x: 0, z: 0 }, kind)).not.toThrow();
+    }
+
+    particles.dispose();
+  });
+
+  it('resolves GraphicsQualityMode tiers cleanly for explicit and auto modes', () => {
+    expect(resolveGraphicsQualityTier('high')).toBe('high');
+    expect(resolveGraphicsQualityTier('low')).toBe('low');
+    const origWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      expect(resolveGraphicsQualityTier('auto')).toBe('low');
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+      expect(resolveGraphicsQualityTier('auto')).toBe('high');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: origWidth,
+      });
+    }
   });
 });

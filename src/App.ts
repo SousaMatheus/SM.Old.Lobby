@@ -242,6 +242,7 @@ export class OldLobbyApp {
       initialAmbientLevels: this.ambient.getLevels(),
       initialTimeMode: initialAtmo.timeMode,
       initialIsRaining: initialAtmo.isRaining,
+      initialGraphicsQuality: this.world.getGraphicsQualityMode(),
       callbacks: {
         onLightFire: (logId) => this.handleLightFireAction(logId),
         onCookItem: (itemId) => this.handleCookFromInventory(itemId),
@@ -340,6 +341,10 @@ export class OldLobbyApp {
           const st = this.world.getAtmosphereState();
           this.hud.updateAmbientLevels(this.ambient.getLevels());
           this.hud.updateAtmosphereState(st.timeMode, nextRain);
+        },
+        onCycleGraphicsQuality: () => {
+          const nextMode = this.world.cycleGraphicsQualityMode();
+          this.hud.updateGraphicsQuality(nextMode);
         },
         onPlayUiClick: () => {
           this.sound.unlock();
@@ -1263,7 +1268,10 @@ export class OldLobbyApp {
     const targetId = state.activeAction.targetNodeId;
     const node = targetId ? this.world.getNodeById(targetId) : undefined;
     const pos = node ? node.position : state.position;
-    this.world.spawnSkillEffect(skill, pos);
+    if (node) {
+      this.world.triggerNodeHit(node.id);
+    }
+    this.world.spawnSkillEffect(skill, pos, node?.kind);
   }
 
   private readonly tick = (frameTime: number): void => {

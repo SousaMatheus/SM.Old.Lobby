@@ -4,6 +4,7 @@ import {
   createKiteshieldMesh,
   createTorsoArmorMesh,
 } from '../character/equipment';
+import { createGlowSprite } from './glowTexture';
 import type { WorldMaterialPalette } from './materials';
 
 export interface StarCraftLandmarkHandle {
@@ -125,6 +126,10 @@ export function buildProtossPylon(
     });
   }
 
+  const pylonGlow = createGlowSprite(0x38bdf8, 3.2, 0.42);
+  pylonGlow.position.set(0, 2.05, 0);
+  group.add(pylonGlow);
+
   const pylonLight = new THREE.PointLight(0x38bdf8, 1.65, 11, 1.6);
   pylonLight.position.set(0, 2.2, 0);
   group.add(pylonLight);
@@ -140,6 +145,8 @@ export function buildProtossPylon(
       powerField.scale.set(pulse, pulse, 1);
       palette.pylonPowerField.opacity = 0.16 + Math.sin(elapsedSec * 2.4) * 0.06;
       pylonLight.intensity = 1.45 + Math.sin(elapsedSec * 2.6) * 0.25;
+      (pylonGlow.material as THREE.SpriteMaterial).opacity =
+        0.34 + Math.sin(elapsedSec * 2.6) * 0.09;
       for (const mote of motes) {
         const a = elapsedSec * 1.35 + mote.phase;
         mote.mesh.position.set(

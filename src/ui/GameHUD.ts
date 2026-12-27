@@ -14,6 +14,7 @@ import { getGatherSuccessChance, type GatherNodeKind } from '../engine/recipes';
 import { RESOURCE_SELL_PRICES, formatGp } from '../engine/shopCatalog';
 import { getSkillTickDurationMs } from '../engine/xpTable';
 import type { TimeOfDayMode } from '../world/atmosphere';
+import type { GraphicsQualityMode } from '../world/OakbridgeLobbyWorld';
 import {
   EMOTE_LIST,
   type CharacterLoadout,
@@ -116,6 +117,7 @@ export interface GameHUDCallbacks {
   onPreviewLevelUp?: () => void;
   onCycleTimeMode?: () => void;
   onToggleRain?: () => void;
+  onCycleGraphicsQuality?: () => void;
   onPlayUiClick?: () => void;
   /** Optional custom icon provider (e.g. from src/character) for noted items */
   getItemIconSvg?: (itemId: ResourceItemId) => string;
@@ -130,6 +132,7 @@ export interface GameHUDOptions {
   initialAmbientLevels?: AmbientLevels;
   initialTimeMode?: TimeOfDayMode;
   initialIsRaining?: boolean;
+  initialGraphicsQuality?: GraphicsQualityMode;
 }
 
 /**
@@ -195,6 +198,7 @@ export class GameHUD {
   private ambientLevels: AmbientLevels;
   private timeMode: TimeOfDayMode;
   private isRaining: boolean;
+  private graphicsQualityMode: GraphicsQualityMode;
   private onlineCount = 1;
   private levelUpTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -212,6 +216,7 @@ export class GameHUD {
       : { rain: 0, campfire: 0.18, breeze: 0.12 };
     this.timeMode = options.initialTimeMode ?? 'golden';
     this.isRaining = options.initialIsRaining ?? false;
+    this.graphicsQualityMode = options.initialGraphicsQuality ?? 'auto';
     const defaultPanelCollapsed =
       typeof window !== 'undefined' && window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT;
     this.panelCollapsed = readBoolPref(STORAGE_PANEL_COLLAPSED, defaultPanelCollapsed);
@@ -319,6 +324,13 @@ export class GameHUD {
     this.timeMode = timeMode;
     this.isRaining = isRaining;
     this.syncTopControls();
+    if (this.activeTab === 'radio') {
+      this.renderActiveTab();
+    }
+  }
+
+  public updateGraphicsQuality(mode: GraphicsQualityMode): void {
+    this.graphicsQualityMode = mode;
     if (this.activeTab === 'radio') {
       this.renderActiveTab();
     }
@@ -1361,6 +1373,12 @@ export class GameHUD {
       night: '🌙 Noite',
     };
 
+    const qualityLabels: Record<GraphicsQualityMode, string> = {
+      auto: '🖥️ Gráficos: Auto',
+      high: '✨ Gráficos: Bonito',
+      low: '⚡ Gráficos: Leve',
+    };
+
     container.innerHTML = `
       <div class="osrs-panel-heading">
         <span>Old Lobby Radio</span>
@@ -1424,6 +1442,7 @@ export class GameHUD {
             <button type="button" class="osrs-btn osrs-btn-small" data-atmo="time">${timeLabels[this.timeMode]}</button>
             <button type="button" class="osrs-btn osrs-btn-small${this.isRaining ? ' is-active' : ''}" data-atmo="rain">${this.isRaining ? '🌧 Chuva ON' : '☀ Chuva OFF'}</button>
           </div>
+          <button type="button" class="osrs-btn osrs-btn-small" style="width:100%;margin-top:6px;" data-atmo="graphics">${qualityLabels[this.graphicsQualityMode]}</button>
           <button type="button" class="osrs-btn osrs-btn-small" style="width:100%;margin-top:6px;" data-radio="preview-lvl">✨ Testar Som de Level-Up</button>
         </div>
       </div>
@@ -1467,6 +1486,10 @@ export class GameHUD {
     container.querySelector('[data-atmo="rain"]')?.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();
       this.callbacks.onToggleRain?.();
+    });
+    container.querySelector('[data-atmo="graphics"]')?.addEventListener('click', () => {
+      this.callbacks.onPlayUiClick?.();
+      this.callbacks.onCycleGraphicsQuality?.();
     });
 
     const selectEl = container.querySelector<HTMLSelectElement>(
