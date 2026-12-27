@@ -2326,3 +2326,181 @@ body {
   opacity: 0.48;
   cursor: not-allowed;
 }
+
+/* =========================================================
+   PR C — 3D Popups, Live Rates, Pinned Goal & Mobile Drawer
+   ========================================================= */
+.osrs-world-popup {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 800;
+  font-family: 'Trebuchet MS', 'Segoe UI', sans-serif;
+  text-shadow:
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000,
+    1px 1px 0 #000,
+    0 2px 4px rgba(0, 0, 0, 0.75);
+  z-index: 8;
+}
+
+.osrs-world-popup.is-xp {
+  color: #fde047;
+}
+
+.osrs-world-popup.is-item {
+  color: #7dd3fc;
+}
+
+.osrs-world-popup.is-gp {
+  color: #facc15;
+  font-size: 13px;
+}
+
+.osrs-rates-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  background: rgba(18, 14, 10, 0.72);
+  border: 1px solid rgba(212, 164, 56, 0.35);
+  font-size: 11px;
+  font-weight: 700;
+  color: #f3e5c3;
+}
+
+.osrs-goal-card {
+  padding: 7px 9px;
+  margin-bottom: 7px;
+  border-radius: 6px;
+  background: rgba(34, 26, 18, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  font-size: 11px;
+  color: #f8e9c4;
+}
+
+.osrs-goal-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.osrs-goal-unpin {
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: #cbbba0;
+  font-size: 12px;
+  padding: 0 3px;
+}
+
+.osrs-goal-unpin:hover {
+  color: #fca5a5;
+}
+
+.osrs-goal-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(10, 8, 6, 0.75);
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+
+.osrs-goal-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #eab308, #fde047);
+  transition: width 0.25s ease;
+}
+
+.osrs-goal-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: #d6c5a3;
+}
+
+.osrs-goal-pin-btn.is-pinned {
+  border-color: #facc15;
+  background: rgba(138, 86, 20, 0.82);
+  color: #fff8e6;
+}
+
+.osrs-equip-logout-btn {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.osrs-mobile-chat-btn {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .osrs-mobile-chat-btn {
+    position: fixed;
+    left: 8px;
+    bottom: 66px;
+    z-index: 42;
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 1px solid rgba(212, 164, 56, 0.65);
+    background: rgba(24, 19, 14, 0.88);
+    color: #fde68a;
+    font-size: 17px;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  }
+
+  .osrs-mobile-chat-btn.is-open {
+    border-color: #38bdf8;
+    background: rgba(15, 23, 42, 0.92);
+  }
+
+  .is-mobile-chat-open .osrs-chatbox {
+    display: flex;
+    left: 8px;
+    right: 8px;
+    bottom: 112px;
+    width: auto;
+    max-width: none;
+    max-height: 44dvh;
+    z-index: 44;
+  }
+
+  .is-mobile-chat-open .osrs-emote-bar {
+    display: inline-flex;
+    left: 54px;
+    right: 8px;
+    bottom: 66px;
+    transform: none;
+    justify-content: space-around;
+    z-index: 43;
+    padding: 3px 6px;
+    gap: 4px;
+  }
+
+  .is-mobile-chat-open .osrs-emote-btn {
+    width: 30px;
+    height: 28px;
+    font-size: 14px;
+  }
+
+  .is-mobile-panel-open .osrs-mobile-chat-btn,
+  .is-zen-mode .osrs-mobile-chat-btn,
+  .is-mobile-panel-open .osrs-radio-tv,
+  .is-mobile-chat-open .osrs-radio-tv {
+    display: none !important;
+  }
+}

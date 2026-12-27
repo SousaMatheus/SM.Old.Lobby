@@ -591,6 +591,14 @@ export class OakbridgeLobbyWorld {
     this.skillParticles.spawnWarpInEffect(position);
   }
 
+  spawnFloatingPopup(
+    worldPos: { x: number; y: number; z: number },
+    text: string,
+    tone: 'xp' | 'item' | 'gp',
+  ): void {
+    this.overheadOverlay.spawnFloatingPopup(worldPos, text, tone);
+  }
+
   render(): void {
     this.renderer.render(this.scene, this.camera);
   }

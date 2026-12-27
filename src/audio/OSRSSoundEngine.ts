@@ -1,4 +1,4 @@
-import type { SkillId } from '../types/contracts';
+import type { SkillId, WorldInteractableKind } from '../types/contracts';
 
 type AudioContextConstructor = typeof AudioContext;
 
@@ -52,7 +52,11 @@ export class OSRSSoundEngine {
     return this.muted;
   }
 
-  public playSkillTick(skill: SkillId, obtained = false): void {
+  public playSkillTick(
+    skill: SkillId,
+    obtained = false,
+    nodeKind?: WorldInteractableKind,
+  ): void {
     switch (skill) {
       case 'woodcutting':
         this.playWoodcuttingChop();
@@ -61,9 +65,13 @@ export class OSRSSoundEngine {
         }
         break;
       case 'mining':
-        this.playMiningStrike();
-        if (obtained) {
-          this.playOreObtained();
+        if (nodeKind === 'runite_rock' || nodeKind === 'rich_mineral_rock') {
+          this.playCrystalMiningChime(obtained);
+        } else {
+          this.playMiningStrike();
+          if (obtained) {
+            this.playOreObtained();
+          }
         }
         break;
       case 'fishing':
@@ -187,6 +195,53 @@ export class OSRSSoundEngine {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0.18, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      osc.stop(start + 0.15);
+    });
+  }
+
+  /** Glassy crystalline harmonic shimmer when mining Runite or Rich Minerals */
+  public playCrystalMiningChime(obtained = false): void {
+    const ctx = this.ensureContext();
+    const master = this.masterGain;
+    if (!ctx || !master || this.muted || this.volume <= 0) return;
+
+    const now = ctx.currentTime;
+    const notes = obtained ? [1174.66, 1567.98, 2093.0] : [1396.91, 1864.66];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.015, start + 0.19);
+      gain.gain.setValueAtTime(0.16 / (idx * 0.35 + 1), start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    });
+  }
+
+  /** Bright metallic coin jingle arpeggio on Gideon shop trades */
+  public playCoinJingle(): void {
+    const ctx = this.ensureContext();
+    const master = this.masterGain;
+    if (!ctx || !master || this.muted || this.volume <= 0) return;
+
+    const now = ctx.currentTime;
+    const notes = [2400, 3200, 4100];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.04;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.17, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
       osc.connect(gain);
       gain.connect(master);

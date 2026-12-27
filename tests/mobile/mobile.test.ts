@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -377,8 +377,56 @@ describe('Mobile HTML & CSS Layout Contracts', () => {
       '.osrs-radio-tv',
       '.osrs-shop-panel',
       '.osrs-save-pill',
+      '.osrs-mobile-chat-btn',
+      '.is-mobile-chat-open .osrs-chatbox',
+      '.is-mobile-chat-open .osrs-emote-bar',
     ]) {
       expect(mobileCss, `Missing mobile rule for ${required}`).toContain(required);
     }
+
+    // Custom SVG favicon must exist and be linked in index.html
+    expect(existsSync(resolve(rootDir, 'public/favicon.svg'))).toBe(true);
+    expect(html).toContain('href="/favicon.svg"');
+  });
+
+  it('toggles mobile chat/emote drawer mutually exclusively with stone panel and hides mini-TV on <=760px', () => {
+    setViewport(390, 844);
+    const hud = new GameHUD({
+      container: document.body,
+      playlist: OSRS_RADIO_PLAYLIST,
+      callbacks: {
+        onLightFire: vi.fn(),
+        onCookItem: vi.fn(),
+        onOpenCharacterCreator: vi.fn(),
+        onSendChat: vi.fn(),
+        onRadioTogglePlay: vi.fn(),
+        onRadioToggleMute: vi.fn(),
+        onRadioSelectTrack: vi.fn(),
+        onRadioNextTrack: vi.fn(),
+        onRadioPrevTrack: vi.fn(),
+        onMusicVolumeChange: vi.fn(),
+        onSfxVolumeChange: vi.fn(),
+      },
+    });
+    const chatBtn = document.querySelector<HTMLButtonElement>(
+      '[data-action="toggle-mobile-chat"]',
+    );
+    const panel = document.querySelector<HTMLElement>('.osrs-stone-panel');
+    const miniTv = document.querySelector<HTMLElement>('[data-role="radio-mini-tv"]');
+    expect(chatBtn).not.toBeNull();
+
+    // Opening mobile chat drawer collapses stone panel and hides mini-TV
+    chatBtn?.click();
+    expect(hud.isMobileChatOpen()).toBe(true);
+    expect(panel?.classList.contains('is-collapsed')).toBe(true);
+    expect(miniTv?.classList.contains('is-visible')).toBe(false);
+
+    // Expanding stone panel (e.g. Radio tab) closes mobile chat drawer and keeps mini-TV hidden
+    hud.setActiveTab('radio');
+    expect(hud.isMobileChatOpen()).toBe(false);
+    expect(panel?.classList.contains('is-collapsed')).toBe(false);
+    expect(miniTv?.classList.contains('is-visible')).toBe(false);
+
+    hud.destroy();
   });
 });
