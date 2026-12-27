@@ -63,6 +63,10 @@ function getRadioSyncState() {
 }
 
 const EMOTE_COOLDOWN_MS = 600;
+const IDLE_LIMIT_MS = 35 * 60_000;
+const WS_CLOSE_SESSION_IDLE = 4010;
+const IDLE_EXPIRED_REASON =
+  'Sua sessão foi encerrada após 35 minutos de inatividade. Entre novamente para continuar sua aventura.';
 const VALID_EMOTES = new Set(['heart', 'vibe', 'sleepy', 'yay', 'coffee', 'pylon']);
 
 function sanitizeStatusText(raw) {
@@ -73,8 +77,33 @@ function sanitizeStatusText(raw) {
 
 /** @type {Map<WebSocket, string>} */
 const socketToPlayerId = new Map();
+/** @type {Set<string>} */
+const announcedEndgameKeys = new Set();
 /** @type {Map<WebSocket, number>} */
 const socketToLastEmoteAt = new Map();
+/** @type {Map<WebSocket, number>} */
+const socketToIdleExpiresAt = new Map();
+
+function expireSocketIfIdle(ws, now) {
+  const expiresAt = socketToIdleExpiresAt.get(ws);
+  if (typeof expiresAt !== 'number' || now < expiresAt) {
+    return false;
+  }
+  const playerId = socketToPlayerId.get(ws);
+  send(ws, { type: 'session_idle_expired', reason: IDLE_EXPIRED_REASON });
+  socketToPlayerId.delete(ws);
+  socketToLastEmoteAt.delete(ws);
+  socketToIdleExpiresAt.delete(ws);
+  try {
+    ws.close(WS_CLOSE_SESSION_IDLE, 'Session idle expired');
+  } catch {
+    // Ignore close errors
+  }
+  if (playerId && players.delete(playerId)) {
+    broadcast({ type: 'player_left', playerId }, ws);
+  }
+  return true;
+}
 
 function send(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) {
@@ -96,6 +125,7 @@ loadPersistedState();
 const wss = new WebSocketServer({ port: PORT });
 
 wss.on('connection', (ws) => {
+  socketToIdleExpiresAt.set(ws, Date.now() + IDLE_LIMIT_MS);
   ws.on('message', (raw) => {
     let msg;
     try {
@@ -108,6 +138,11 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    const now = Date.now();
+    if (expireSocketIfIdle(ws, now)) {
+      return;
+    }
+
     if (msg.type === 'join' && msg.player && typeof msg.player.id === 'string') {
       for (const [otherWs, otherId] of socketToPlayerId.entries()) {
         if (otherWs !== ws && otherId === msg.player.id) {
@@ -116,6 +151,7 @@ wss.on('connection', (ws) => {
             reason: 'Sua conta foi aberta em outra aba ou dispositivo.',
           });
           socketToPlayerId.delete(otherWs);
+          socketToIdleExpiresAt.delete(otherWs);
           try {
             otherWs.close(4009, 'Session replaced');
           } catch {
@@ -128,9 +164,10 @@ wss.on('connection', (ws) => {
         ...msg.player,
         combatLevel: 3,
         statusText: sanitizeStatusText(msg.player.statusText),
-        lastSeenAt: Date.now(),
+        lastSeenAt: now,
       };
       socketToPlayerId.set(ws, player.id);
+      socketToIdleExpiresAt.set(ws, now + IDLE_LIMIT_MS);
       players.set(player.id, player);
 
       send(ws, {
@@ -151,6 +188,11 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'activity') {
+      socketToIdleExpiresAt.set(ws, now + IDLE_LIMIT_MS);
+      return;
+    }
+
     if (msg.type === 'state_update') {
       const existing = players.get(playerId);
       if (!existing) {
@@ -166,7 +208,7 @@ wss.on('connection', (ws) => {
           ? sanitizeStatusText(msg.statusText)
           : existing.statusText,
         combatLevel: 3,
-        lastSeenAt: Date.now(),
+        lastSeenAt: now,
       };
       players.set(playerId, updated);
       broadcast({ type: 'player_updated', player: updated }, ws);
@@ -177,12 +219,12 @@ wss.on('connection', (ws) => {
       if (!VALID_EMOTES.has(msg.emoteId)) {
         return;
       }
-      const now = Date.now();
       const lastEmoteAt = socketToLastEmoteAt.get(ws) ?? 0;
       if (now - lastEmoteAt < EMOTE_COOLDOWN_MS) {
         return;
       }
       socketToLastEmoteAt.set(ws, now);
+      socketToIdleExpiresAt.set(ws, now + IDLE_LIMIT_MS);
       broadcast({
         type: 'player_emote',
         playerId,
@@ -198,13 +240,14 @@ wss.on('connection', (ws) => {
       if (!sender || !text) {
         return;
       }
+      socketToIdleExpiresAt.set(ws, now + IDLE_LIMIT_MS);
       const chatMessage = {
-        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: `msg-${now}-${Math.random().toString(36).slice(2, 7)}`,
         senderId: playerId,
         username: sender.loadout?.username ?? 'Skiller',
         combatLevel: 3,
         text,
-        timestamp: Date.now(),
+        timestamp: now,
       };
       recentChat.push(chatMessage);
       if (recentChat.length > MAX_CHAT_HISTORY) {
@@ -221,7 +264,7 @@ wss.on('connection', (ws) => {
       typeof msg.z === 'number'
     ) {
       const sender = players.get(playerId);
-      const now = Date.now();
+      socketToIdleExpiresAt.set(ws, now + IDLE_LIMIT_MS);
       const fire = {
         id: `fire-${now}-${Math.random().toString(36).slice(2, 6)}`,
         x: msg.x,
@@ -236,11 +279,37 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (
+      msg.type === 'endgame_equipped' &&
+      typeof msg.itemId === 'string' &&
+      (msg.itemId === 'forja_legacy' ||
+        msg.itemId === 'espora_legacy' ||
+        msg.itemId === 'prisma_legacy') &&
+      typeof msg.itemName === 'string' &&
+      (msg.family === 'forja' || msg.family === 'espora' || msg.family === 'prisma')
+    ) {
+      const sender = players.get(playerId);
+      const key = `${playerId}:${msg.itemId}`;
+      if (!announcedEndgameKeys.has(key)) {
+        announcedEndgameKeys.add(key);
+        broadcast({
+          type: 'endgame_announced',
+          playerId,
+          username: sender?.loadout?.username ?? 'Skiller',
+          itemId: msg.itemId,
+          itemName: msg.itemName.slice(0, 64),
+          family: msg.family,
+          timestamp: now,
+        });
+      }
+      return;
+    }
+
     if (msg.type === 'ping' && typeof msg.clientNowMs === 'number') {
       send(ws, {
         type: 'pong',
         clientNowMs: msg.clientNowMs,
-        serverNowMs: Date.now(),
+        serverNowMs: now,
       });
     }
   });
@@ -249,13 +318,14 @@ wss.on('connection', (ws) => {
     const playerId = socketToPlayerId.get(ws);
     socketToPlayerId.delete(ws);
     socketToLastEmoteAt.delete(ws);
+    socketToIdleExpiresAt.delete(ws);
     if (playerId && players.delete(playerId)) {
       broadcast({ type: 'player_left', playerId });
     }
   });
 });
 
-// Expire old fires and periodically broadcast radio clock sync
+// Expire old fires, sweep idle sockets, and periodically broadcast radio clock sync
 const maintenanceTimer = setInterval(() => {
   const now = Date.now();
   let changed = false;
@@ -268,6 +338,9 @@ const maintenanceTimer = setInterval(() => {
   }
   if (changed) {
     savePersistedState();
+  }
+  for (const client of wss.clients) {
+    expireSocketIfIdle(client, now);
   }
   broadcast({ type: 'radio_sync', radio: getRadioSyncState() });
 }, 15_000);

@@ -95,15 +95,23 @@ export const RESOURCE_ORDER: readonly ResourceItemId[] = [
   'logs',
   'oak_logs',
   'willow_logs',
+  'maple_logs',
   'yew_logs',
   'magic_logs',
   'redwood_logs',
   'copper_ore',
+  'tin_ore',
   'iron_ore',
   'coal_ore',
+  'gold_ore',
   'mithril_ore',
   'adamantite_ore',
   'runite_ore',
+  'blue_mineral_shard',
+  'vespene_canister',
+  'rich_mineral_shard',
+  'terrazine_canister',
+  'khaydarin_crystal',
   'rich_mineral_ore',
   'raw_shrimps',
   'raw_trout',
@@ -142,6 +150,8 @@ export function getResourceDisplayName(itemId: ResourceItemId): string {
       return 'Oak logs';
     case 'willow_logs':
       return 'Willow logs';
+    case 'maple_logs':
+      return 'Maple logs';
     case 'yew_logs':
       return 'Yew logs';
     case 'magic_logs':
@@ -150,16 +160,30 @@ export function getResourceDisplayName(itemId: ResourceItemId): string {
       return 'Redwood logs';
     case 'copper_ore':
       return 'Copper ore';
+    case 'tin_ore':
+      return 'Tin ore';
     case 'iron_ore':
       return 'Iron ore';
     case 'coal_ore':
       return 'Coal';
+    case 'gold_ore':
+      return 'Gold ore';
     case 'mithril_ore':
       return 'Mithril ore';
     case 'adamantite_ore':
       return 'Adamantite ore';
     case 'runite_ore':
       return 'Runite ore';
+    case 'blue_mineral_shard':
+      return 'Blue Mineral Shard';
+    case 'vespene_canister':
+      return 'Vespene Canister';
+    case 'rich_mineral_shard':
+      return 'Rich Mineral Shard';
+    case 'terrazine_canister':
+      return 'Terrazine Canister';
+    case 'khaydarin_crystal':
+      return 'Khaydarin Crystal';
     case 'rich_mineral_ore':
       return 'Rich Gold Mineral';
     case 'raw_shrimps':
@@ -199,6 +223,8 @@ export function getArmorTrimLabel(trim: ArmorTrim): string {
       return 'Iron';
     case 'steel':
       return 'Steel';
+    case 'black':
+      return 'Black';
     case 'mithril':
       return 'Mithril';
     case 'adamant':
@@ -217,6 +243,24 @@ export function getArmorTrimLabel(trim: ArmorTrim): string {
       return 'Zamorak';
     case 'guthix':
       return 'Guthix';
+    case 'forja_elite_i':
+      return 'Forja Elite I';
+    case 'espora_elite_i':
+      return 'Espora Elite I';
+    case 'prisma_elite_i':
+      return 'Prisma Elite I';
+    case 'forja_elite_ii':
+      return 'Forja Elite II';
+    case 'espora_elite_ii':
+      return 'Espora Elite II';
+    case 'prisma_elite_ii':
+      return 'Prisma Elite II';
+    case 'forja_legacy':
+      return 'Legado da Forja';
+    case 'espora_legacy':
+      return 'Legado da Espora';
+    case 'prisma_legacy':
+      return 'Legado do Prisma';
     case 'terran_marine':
       return 'Terran Marine';
     case 'dominion_sovereign':
@@ -238,6 +282,12 @@ export function getAmuletLabel(amulet: AmuletId): string {
       return 'Amulet of Strength';
     case 'amulet_of_torture':
       return 'Amulet of Torture';
+    case 'forja_seal':
+      return 'Selo da Forja';
+    case 'espora_seal':
+      return 'Selo da Espora';
+    case 'prisma_seal':
+      return 'Selo do Prisma';
   }
 }
 
@@ -259,6 +309,18 @@ export function getSkillcapeLabel(cape: SkillcapeId): string {
       return 'Fire Cape';
     case 'obsidian_cape':
       return 'Obsidian Cape';
+    case 'forja_mantle':
+      return 'Manto da Forja';
+    case 'espora_mantle':
+      return 'Manto da Espora';
+    case 'prisma_mantle':
+      return 'Manto do Prisma';
+    case 'forja_wings':
+      return 'Propulsores da Forja';
+    case 'espora_wings':
+      return 'Asas da Espora';
+    case 'prisma_wings':
+      return 'Aletas do Prisma';
     case 'max_cape':
       return 'Max Cape';
   }
@@ -296,14 +358,24 @@ export function getToolLabel(tool: ToolId): string {
       return 'Rune Pickaxe';
     case 'dragon_pickaxe':
       return 'Dragon Pickaxe';
+    case 'gas_siphon':
+      return 'Gas Siphon';
     case 'terran_cutter':
-      return 'Terran Cutter';
+      return 'Extrator Forja';
+    case 'zerg_drone_talons':
+      return 'Extrator Espora';
+    case 'protoss_probe_beam':
+      return 'Extrator Prisma';
     case 'small_net':
       return 'Small Net';
     case 'fly_fishing_rod':
       return 'Fly Rod';
     case 'harpoon':
       return 'Harpoon';
+    case 'dragon_harpoon':
+      return 'Dragon Harpoon';
+    case 'fishing_rod':
+      return 'Heavy Fishing Rod';
     case 'lobster_pot':
       return 'Lobster Pot';
     case 'tinderbox':
@@ -321,6 +393,8 @@ export function getArmorPalette(trim: ArmorTrim): { primary: string; accent: str
       return { primary: '#6b7280', accent: '#9ca3af' };
     case 'steel':
       return { primary: '#cbd5e1', accent: '#f1f5f9' };
+    case 'black':
+      return { primary: '#1f2937', accent: '#64748b' };
     case 'mithril':
       return { primary: '#3730a3', accent: '#818cf8' };
     case 'adamant':
@@ -339,6 +413,24 @@ export function getArmorPalette(trim: ArmorTrim): { primary: string; accent: str
       return { primary: '#2b2424', accent: '#c92a2a' };
     case 'guthix':
       return { primary: '#2d6a40', accent: '#d6dce0' };
+    case 'forja_elite_i':
+      return { primary: '#ea580c', accent: '#fbbf24' };
+    case 'espora_elite_i':
+      return { primary: '#6b21a8', accent: '#a3e635' };
+    case 'prisma_elite_i':
+      return { primary: '#312e81', accent: '#34d399' };
+    case 'forja_elite_ii':
+      return { primary: '#18181b', accent: '#22d3ee' };
+    case 'espora_elite_ii':
+      return { primary: '#581c87', accent: '#f59e0b' };
+    case 'prisma_elite_ii':
+      return { primary: '#ca8a04', accent: '#38bdf8' };
+    case 'forja_legacy':
+      return { primary: '#1d4ed8', accent: '#facc15' };
+    case 'espora_legacy':
+      return { primary: '#7e22ce', accent: '#f59e0b' };
+    case 'prisma_legacy':
+      return { primary: '#fef9c3', accent: '#22d3ee' };
     case 'terran_marine':
       return { primary: '#1d4ed8', accent: '#38bdf8' };
     case 'dominion_sovereign':
@@ -421,6 +513,8 @@ function getInnerResourceArtwork(itemId: ResourceItemId): string {
       return miniLogs('#6f4e2a', '#d0a76d');
     case 'willow_logs':
       return miniLogs('#58654b', '#c9d1a6');
+    case 'maple_logs':
+      return miniLogs('#9a3412', '#fb923c');
     case 'yew_logs':
       return miniLogs('#54371e', '#b8844c');
     case 'magic_logs':
@@ -429,16 +523,30 @@ function getInnerResourceArtwork(itemId: ResourceItemId): string {
       return miniLogs('#7f1d1d', '#fbbf24');
     case 'copper_ore':
       return miniOre('#6b7280', '#d97706');
+    case 'tin_ore':
+      return miniOre('#64748b', '#cbd5e1');
     case 'iron_ore':
       return miniOre('#57534e', '#9a3412');
     case 'coal_ore':
       return miniOre('#1f2937', '#374151');
+    case 'gold_ore':
+      return miniOre('#57534e', '#facc15');
     case 'mithril_ore':
       return miniOre('#334155', '#6366f1');
     case 'adamantite_ore':
       return miniOre('#334155', '#22c55e');
     case 'runite_ore':
       return miniOre('#4b5a61', '#46c2d6');
+    case 'blue_mineral_shard':
+      return miniOre('#0369a1', '#38bdf8');
+    case 'vespene_canister':
+      return miniOre('#065f46', '#10b981');
+    case 'rich_mineral_shard':
+      return miniOre('#92400e', '#f59e0b');
+    case 'terrazine_canister':
+      return miniOre('#581c87', '#a855f7');
+    case 'khaydarin_crystal':
+      return miniOre('#155e75', '#22d3ee');
     case 'rich_mineral_ore':
       return miniOre('#44403c', '#facc15');
     case 'raw_shrimps':

@@ -59,6 +59,15 @@ const POMODORO_BREAK_SEC = 5 * 60;
 const STORAGE_PANEL_COLLAPSED = 'sm-old-lobby:hud:panelCollapsed';
 const STORAGE_CHAT_COLLAPSED = 'sm-old-lobby:hud:chatCollapsed';
 export const MOBILE_VIEWPORT_BREAKPOINT = 760;
+function isCompactHud(): boolean {
+  return (
+    window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT ||
+    !!window.matchMedia?.('(orientation: landscape) and (max-height: 500px)').matches ||
+    !!window.matchMedia?.(
+      '(pointer: coarse) and (orientation: landscape) and (max-height: 600px)',
+    ).matches
+  );
+}
 
 function readBoolPref(key: string, fallback = false): boolean {
   try {
@@ -226,8 +235,7 @@ export class GameHUD {
     this.isRaining = options.initialIsRaining ?? false;
     this.graphicsQualityMode = options.initialGraphicsQuality ?? 'auto';
     this.pinnedGoalId = options.initialPinnedGoalId ?? null;
-    const defaultPanelCollapsed =
-      typeof window !== 'undefined' && window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT;
+    const defaultPanelCollapsed = typeof window !== 'undefined' && isCompactHud();
     this.panelCollapsed = readBoolPref(STORAGE_PANEL_COLLAPSED, defaultPanelCollapsed);
     this.chatCollapsed = readBoolPref(STORAGE_CHAT_COLLAPSED, false);
 
@@ -310,11 +318,7 @@ export class GameHUD {
   public togglePanelCollapsed(force?: boolean): boolean {
     this.panelCollapsed = force !== undefined ? force : !this.panelCollapsed;
     writeBoolPref(STORAGE_PANEL_COLLAPSED, this.panelCollapsed);
-    if (
-      !this.panelCollapsed &&
-      typeof window !== 'undefined' &&
-      window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT
-    ) {
+    if (!this.panelCollapsed && typeof window !== 'undefined' && isCompactHud()) {
       this.mobileChatOpen = false;
     }
     this.syncCollapseState();
@@ -420,6 +424,10 @@ export class GameHUD {
 
   public updateAccountStatus(label: string, isAuthenticated: boolean): void {
     if (!this.accountBtnEl) return;
+    const exit = this.rootEl?.querySelector<HTMLButtonElement>(
+      '[data-action="exit-session"]',
+    );
+    if (exit) exit.hidden = !isAuthenticated;
     this.accountBtnEl.textContent = label;
     this.accountBtnEl.classList.toggle('is-authenticated', isAuthenticated);
   }
@@ -474,10 +482,7 @@ export class GameHUD {
     if (this.panelCollapsed) {
       this.panelCollapsed = false;
       writeBoolPref(STORAGE_PANEL_COLLAPSED, false);
-      if (
-        typeof window !== 'undefined' &&
-        window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT
-      ) {
+      if (typeof window !== 'undefined' && isCompactHud()) {
         this.mobileChatOpen = false;
       }
       this.syncCollapseState();
@@ -712,6 +717,7 @@ export class GameHUD {
             <option value="AFK">AFK</option>
           </select>
           <button type="button" class="osrs-pill-btn osrs-zen-btn" data-action="toggle-zen" title="Modo Zen (Z)">Zen</button>
+          <button type="button" class="osrs-pill-btn exit-session" data-action="exit-session" aria-label="Sair da conta" hidden>Sair</button>
           <button type="button" class="osrs-gp-pill" data-role="gp-pill" title="Abrir Loja de Gideon">🪙 0 GP</button>
           <div class="osrs-total-xp-pill">
             <span class="osrs-total-xp-label">Total XP</span>
@@ -839,6 +845,11 @@ export class GameHUD {
       this.toggleMobileChat();
     });
 
+    root
+      .querySelector('[data-action="exit-session"]')
+      ?.addEventListener('click', () => {
+        this.callbacks.onLogoutAccount?.();
+      });
     this.accountBtnEl?.addEventListener('click', () => {
       this.callbacks.onPlayUiClick?.();
       this.callbacks.onOpenAuth?.();
@@ -930,7 +941,9 @@ export class GameHUD {
         const tab = btn.dataset.tab as HUDTabId | undefined;
         if (tab) {
           this.callbacks.onPlayUiClick?.();
-          this.setActiveTab(tab);
+          if (isCompactHud() && !this.panelCollapsed && this.activeTab === tab) {
+            this.togglePanelCollapsed(true);
+          } else this.setActiveTab(tab);
         }
       });
     });
@@ -957,8 +970,7 @@ export class GameHUD {
 
   private syncMiniTvVisibility(): void {
     if (!this.radioMiniTvEl) return;
-    const isMobile =
-      typeof window !== 'undefined' && window.innerWidth <= MOBILE_VIEWPORT_BREAKPOINT;
+    const isMobile = typeof window !== 'undefined' && isCompactHud();
     const blockedOnMobile = isMobile && (!this.panelCollapsed || this.mobileChatOpen);
     const showTv =
       !this.zenMode &&
@@ -1129,8 +1141,8 @@ export class GameHUD {
     const header = document.createElement('div');
     header.className = 'osrs-panel-heading';
     header.innerHTML = `
-      <span>Inventory (Noted)</span>
-      <span class="osrs-panel-sub">Hover item for time</span>
+      <span>Bolsa</span>
+      <strong data-role="bag-gp" role="status" aria-label="Saldo em moedas">${Math.max(0, Math.floor(this.playerState?.coins ?? 0)).toLocaleString('pt-BR')} GP</strong>
     `;
     container.appendChild(header);
 

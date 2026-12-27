@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import type { ToolId } from '../types/contracts';
 import { TOOLS } from './catalog';
-import { getGlbAssetClone, loadGlbAsset, type GlbAssetId } from './glbAssetCache';
+import {
+  getGlbAssetClone,
+  isGlbAssetId,
+  loadGlbAsset,
+  type GlbAssetId,
+} from './glbAssetCache';
 
 function makeFlatMaterial(
   color: string,
@@ -429,13 +434,27 @@ function buildProceduralToolMesh(toolId: ToolId): THREE.Group {
     case 'dragon_pickaxe':
       return buildPickaxe(toolId);
     case 'terran_cutter':
-      return buildTerranCutter();
+    case 'zerg_drone_talons':
+    case 'protoss_probe_beam':
+    case 'gas_siphon': {
+      const cutter = buildTerranCutter();
+      cutter.name = `tool_${toolId}`;
+      return cutter;
+    }
     case 'small_net':
       return buildSmallNet();
     case 'fly_fishing_rod':
-      return buildFlyFishingRod();
+    case 'fishing_rod': {
+      const rod = buildFlyFishingRod();
+      rod.name = `tool_${toolId}`;
+      return rod;
+    }
     case 'harpoon':
-      return buildHarpoon();
+    case 'dragon_harpoon': {
+      const harpoon = buildHarpoon();
+      harpoon.name = `tool_${toolId}`;
+      return harpoon;
+    }
     case 'lobster_pot':
       return buildLobsterPot();
     case 'tinderbox':
@@ -457,16 +476,18 @@ export function createToolMesh(toolId: ToolId): THREE.Group {
     return empty;
   }
 
-  const glbClone = getGlbAssetClone(toolId);
-  if (glbClone) {
-    const wrapper = new THREE.Group();
-    wrapper.name = `tool_${toolId}`;
-    wrapper.userData.isGlbTool = true;
-    wrapper.add(glbClone);
-    return wrapper;
-  }
+  if (isGlbAssetId(toolId)) {
+    const glbClone = getGlbAssetClone(toolId);
+    if (glbClone) {
+      const wrapper = new THREE.Group();
+      wrapper.name = `tool_${toolId}`;
+      wrapper.userData.isGlbTool = true;
+      wrapper.add(glbClone);
+      return wrapper;
+    }
 
-  void loadGlbAsset(toolId);
+    void loadGlbAsset(toolId);
+  }
   const fallback = buildProceduralToolMesh(toolId);
   fallback.userData.isGlbTool = false;
   return fallback;

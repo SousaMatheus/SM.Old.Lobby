@@ -17,6 +17,15 @@ export class SessionRevokedError extends Error {
   }
 }
 
+export class SessionIdleExpiredError extends Error {
+  public constructor(
+    message = 'Sua sessão foi encerrada após 35 minutos de inatividade. Entre novamente para continuar sua aventura.',
+  ) {
+    super(message);
+    this.name = 'SessionIdleExpiredError';
+  }
+}
+
 export class StateConflictError extends Error {
   public constructor(
     message = 'O progresso foi atualizado em outro dispositivo. Recarregue para sincronizar.',
@@ -38,6 +47,8 @@ export interface AuthResult {
   user?: AuthUser;
   state?: PlayerState;
   error?: string;
+  idleExpiresAt?: number;
+  serverNowMs?: number;
 }
 
 export interface GithubDeviceStartResult {
@@ -60,6 +71,7 @@ export interface GithubDevicePollResult {
 }
 
 const TOKEN_STORAGE_KEY = 'sm-old-lobby:session-token:v1';
+const PENDING_LOGOUT_STORAGE_KEY = 'sm-old-lobby:pending-logout:v1';
 
 class NonRetryableSaveError extends Error {}
 
@@ -166,7 +178,49 @@ export class CloudflarePlayerRepository implements PlayerRepository {
     return `${this.apiBaseUrl}${path}`;
   }
 
+  private hasPendingLogout(): boolean {
+    try {
+      return (
+        typeof window !== 'undefined' &&
+        Boolean(window.localStorage?.getItem(PENDING_LOGOUT_STORAGE_KEY))
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private setPendingLogout(pending: boolean): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        if (pending) {
+          window.localStorage.setItem(PENDING_LOGOUT_STORAGE_KEY, '1');
+        } else {
+          window.localStorage.removeItem(PENDING_LOGOUT_STORAGE_KEY);
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
   public async checkSession(): Promise<AuthUser | null> {
+    if (this.hasPendingLogout()) {
+      try {
+        const res = await fetch(this.apiUrl('/api/auth/logout'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: this.buildHeaders(),
+        });
+        if (res.ok) {
+          this.setPendingLogout(false);
+        }
+      } catch {
+        // Keep pending logout flag until server confirms or user explicitly logs in
+      }
+      this.storeToken(null);
+      this.currentUser = null;
+      return null;
+    }
     try {
       const res = await fetch(this.apiUrl('/api/auth/me'), {
         method: 'GET',
@@ -226,18 +280,27 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         token?: string;
         state?: PlayerState;
         error?: string;
+        idleExpiresAt?: number;
+        serverNowMs?: number;
       };
 
       if (!res.ok || !data.user) {
         return { ok: false, error: data.error ?? 'Failed to register account.' };
       }
 
+      this.setPendingLogout(false);
       if (data.token) {
         this.storeToken(data.token);
       }
       this.sessionEpoch += 1;
       this.currentUser = data.user;
-      return { ok: true, user: data.user, state: data.state };
+      return {
+        ok: true,
+        user: data.user,
+        state: data.state,
+        idleExpiresAt: data.idleExpiresAt,
+        serverNowMs: data.serverNowMs,
+      };
     } catch {
       this.backendReachable = false;
       return {
@@ -271,18 +334,26 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         user?: AuthUser;
         token?: string;
         error?: string;
+        idleExpiresAt?: number;
+        serverNowMs?: number;
       };
 
       if (!res.ok || !data.user) {
         return { ok: false, error: data.error ?? 'Invalid username or password.' };
       }
 
+      this.setPendingLogout(false);
       if (data.token) {
         this.storeToken(data.token);
       }
       this.sessionEpoch += 1;
       this.currentUser = data.user;
-      return { ok: true, user: data.user };
+      return {
+        ok: true,
+        user: data.user,
+        idleExpiresAt: data.idleExpiresAt,
+        serverNowMs: data.serverNowMs,
+      };
     } catch {
       this.backendReachable = false;
       return {
@@ -392,6 +463,7 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         };
       }
 
+      this.setPendingLogout(false);
       if (data.token) {
         this.storeToken(data.token);
       }
@@ -413,19 +485,69 @@ export class CloudflarePlayerRepository implements PlayerRepository {
     }
   }
 
+  public async reportActivity(): Promise<{
+    ok: boolean;
+    idleExpired?: boolean;
+    idleExpiresAt?: number;
+    serverNowMs?: number;
+  }> {
+    if (!this.currentUser || !this.backendReachable) {
+      return { ok: false };
+    }
+    try {
+      const res = await fetch(this.apiUrl('/api/session/activity'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: this.buildHeaders(),
+      });
+      if (res.status === 401) {
+        let code: string | undefined;
+        try {
+          const body = (await res.json()) as { code?: string };
+          code = body.code;
+        } catch {
+          // Ignore non-JSON body
+        }
+        return { ok: false, idleExpired: code === 'session_idle_expired' };
+      }
+      if (!res.ok) {
+        return { ok: false };
+      }
+      const data = (await res.json()) as {
+        idleExpiresAt?: number;
+        serverNowMs?: number;
+      };
+      return {
+        ok: true,
+        idleExpiresAt: data.idleExpiresAt,
+        serverNowMs: data.serverNowMs,
+      };
+    } catch {
+      return { ok: false };
+    }
+  }
+
   public async logout(): Promise<void> {
     this.sessionEpoch += 1;
+    let confirmedByServer = false;
     try {
       if (this.backendReachable) {
-        await fetch(this.apiUrl('/api/auth/logout'), {
+        const res = await fetch(this.apiUrl('/api/auth/logout'), {
+          signal: AbortSignal.timeout(5000),
           method: 'POST',
           credentials: 'include',
           headers: this.buildHeaders(),
         });
+        confirmedByServer = res.ok;
       }
     } catch {
-      // Ignore network errors on logout
+      // Network error on logout — record offline logout intent so reload cannot auto-restore
     } finally {
+      if (confirmedByServer) {
+        this.setPendingLogout(false);
+      } else if (this.currentUser || this.sessionToken) {
+        this.setPendingLogout(true);
+      }
       this.storeToken(null);
       this.currentUser = null;
     }
@@ -442,6 +564,21 @@ export class CloudflarePlayerRepository implements PlayerRepository {
       headers: this.buildHeaders(),
     });
     if (!res.ok) {
+      if (res.status === 401) {
+        let code: string | undefined;
+        let message = 'Session expired or invalid.';
+        try {
+          const errData = (await res.json()) as { error?: string; code?: string };
+          code = errData.code;
+          if (errData.error) message = errData.error;
+        } catch {
+          // Ignore non-JSON
+        }
+        if (code === 'session_idle_expired') {
+          throw new SessionIdleExpiredError(message);
+        }
+        throw new SessionRevokedError(message);
+      }
       throw new Error(`Failed to load account state (HTTP ${res.status}).`);
     }
     const data = (await res.json()) as { state?: PlayerState | null };
@@ -475,17 +612,22 @@ export class CloudflarePlayerRepository implements PlayerRepository {
         }
 
         let message = `Failed to save account state (HTTP ${res.status}).`;
+        let code: string | undefined;
         try {
-          const data = (await res.json()) as { error?: string };
+          const data = (await res.json()) as { error?: string; code?: string };
           if (data.error) {
             message = data.error;
           }
+          code = data.code;
         } catch {
           // Ignore non-JSON error body
         }
 
         // Do not retry deterministic 4xx client/validation rejections
         if (res.status === 401) {
+          if (code === 'session_idle_expired') {
+            throw new SessionIdleExpiredError(message);
+          }
           throw new SessionRevokedError(message);
         }
         if (res.status === 409) {
@@ -497,7 +639,11 @@ export class CloudflarePlayerRepository implements PlayerRepository {
 
         lastError = new Error(message);
       } catch (err) {
-        if (err instanceof SessionRevokedError || err instanceof StateConflictError) {
+        if (
+          err instanceof SessionIdleExpiredError ||
+          err instanceof SessionRevokedError ||
+          err instanceof StateConflictError
+        ) {
           throw err;
         }
         if (err instanceof NonRetryableSaveError) {

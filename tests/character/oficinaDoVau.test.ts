@@ -96,6 +96,7 @@ const ALL_LOGS: readonly LogItemId[] = [
   'logs',
   'oak_logs',
   'willow_logs',
+  'maple_logs',
   'yew_logs',
   'magic_logs',
   'redwood_logs',
@@ -121,22 +122,30 @@ const STATIC_SKILL_NODE_IDS: readonly string[] = [
   'fishing-harpoon-1',
   'fishing-shark-1',
   'fishing-angler-1',
-  // Trees (8)
+  // Trees (9)
   'normal-tree-1',
   'oak-tree-1',
   'willow-tree-1',
+  'maple-tree-1',
   'yew-tree-1',
   'yew-tree-2',
   'magic-tree-1',
   'magic-tree-2',
   'redwood-tree-1',
-  // Mining rocks (8)
+  // Mining rocks & industrial nodes (15)
   'copper-rock-1',
+  'tin-rock-1',
   'iron-rock-1',
   'coal-rock-1',
+  'gold-rock-1',
   'mithril-rock-1',
   'adamantite-rock-1',
   'runite-rock-1',
+  'blue-mineral-1',
+  'vespene-geyser',
+  'rich-mineral-shard-1',
+  'terrazine-vent-1',
+  'khaydarin-crystal-1',
   'rich-mineral-1',
   'rich-mineral-2',
 ];
@@ -145,11 +154,16 @@ const ALL_OWNED_TOOLS: ToolId[] = [
   'none',
   ...ALL_AXES,
   ...ALL_PICKAXES,
+  'gas_siphon',
   'terran_cutter',
+  'zerg_drone_talons',
+  'protoss_probe_beam',
   'small_net',
   'fly_fishing_rod',
   'lobster_pot',
   'harpoon',
+  'dragon_harpoon',
+  'fishing_rod',
   'tinderbox',
 ];
 
@@ -457,17 +471,17 @@ describe('Oficina-do-Vau: All 5 skills & all 13 clips', () => {
       },
       {
         nodeKind: 'fishing_spot_harpoon',
-        expectedTool: 'harpoon',
+        expectedTool: 'dragon_harpoon',
         expectedClip: 'arpao_espada',
       },
       {
         nodeKind: 'fishing_spot_shark',
-        expectedTool: 'harpoon',
+        expectedTool: 'dragon_harpoon',
         expectedClip: 'arpao_tubarao',
       },
       {
         nodeKind: 'fishing_spot_angler',
-        expectedTool: 'harpoon',
+        expectedTool: 'fishing_rod',
         expectedClip: 'arpao_abissal',
       },
     ];
@@ -574,8 +588,8 @@ describe('Oficina-do-Vau: All 24 static interaction nodes & all 19 gathering rec
     { label: '(0, 4)', x: 0, z: 4 },
   ] as const;
 
-  it('pathfinds from both (-2, 2) and (0, 4) to all 24 static nodes at a strictly walkable point within <= 2.6 units and starts the expected action', () => {
-    expect(STATIC_SKILL_NODE_IDS).toHaveLength(24);
+  it('pathfinds from both (-2, 2) and (0, 4) to all 32 static nodes at a strictly walkable point within <= 2.6 units and starts the expected action', () => {
+    expect(STATIC_SKILL_NODE_IDS).toHaveLength(32);
 
     for (const start of startPositions) {
       for (const nodeId of STATIC_SKILL_NODE_IDS) {
@@ -637,9 +651,9 @@ describe('Oficina-do-Vau: All 24 static interaction nodes & all 19 gathering rec
     }
   });
 
-  it('validates all 19 gathering recipes with injectable RNG (forced miss -> forced hit -> mid-activity level-up)', () => {
+  it('validates all 27 gathering recipes with injectable RNG (forced miss -> forced hit -> mid-activity level-up)', () => {
     const allRecipeKinds = Object.keys(GATHER_RECIPES) as GatherNodeKind[];
-    expect(allRecipeKinds).toHaveLength(19);
+    expect(allRecipeKinds).toHaveLength(27);
 
     for (const nodeKind of allRecipeKinds) {
       const recipe = GATHER_RECIPES[nodeKind];
@@ -751,8 +765,8 @@ describe('Oficina-do-Vau: All 15 gathering tools, 6 firemaking logs, and 6 fish 
     }
   });
 
-  it('burns all 6 log types in GameEngine firemaking: new fire, renewal within 1.5 units, and empty inventory stop', () => {
-    expect(ALL_LOGS).toHaveLength(6);
+  it('burns all 7 log types in GameEngine firemaking: new fire, renewal within 1.5 units, and empty inventory stop', () => {
+    expect(ALL_LOGS).toHaveLength(7);
 
     for (const logId of ALL_LOGS) {
       const recipe = FIREMAKING_RECIPES[logId];
@@ -1034,6 +1048,8 @@ describe('Oficina-do-Vau: 30/60/120 FPS determinism, AFK catchup, shield safety,
             expectedGripL,
           );
 
+          avatar.group.localToWorld(expectedGripR);
+          avatar.group.localToWorld(expectedGripL);
           const errR = wristWorldR.distanceTo(expectedGripR);
           expect(
             errR,

@@ -36,6 +36,7 @@ const ALL_ARMOR_TRIMS: ArmorTrim[] = [
   'bronze',
   'iron',
   'steel',
+  'black',
   'mithril',
   'adamant',
   'rune',
@@ -45,6 +46,15 @@ const ALL_ARMOR_TRIMS: ArmorTrim[] = [
   'zamorak',
   'saradomin',
   'dragon',
+  'forja_elite_i',
+  'espora_elite_i',
+  'prisma_elite_i',
+  'forja_elite_ii',
+  'espora_elite_ii',
+  'prisma_elite_ii',
+  'forja_legacy',
+  'espora_legacy',
+  'prisma_legacy',
   'terran_marine',
   'dominion_sovereign',
 ];
@@ -56,6 +66,9 @@ const ALL_AMULETS: AmuletId[] = [
   'amulet_of_glory',
   'amulet_of_fury',
   'amulet_of_torture',
+  'forja_seal',
+  'espora_seal',
+  'prisma_seal',
 ];
 
 const ALL_SKILLCAPES: SkillcapeId[] = [
@@ -67,6 +80,12 @@ const ALL_SKILLCAPES: SkillcapeId[] = [
   'fishing_cape',
   'mining_cape',
   'fire_cape',
+  'forja_mantle',
+  'espora_mantle',
+  'prisma_mantle',
+  'forja_wings',
+  'espora_wings',
+  'prisma_wings',
   'max_cape',
 ];
 
@@ -86,11 +105,16 @@ const ALL_TOOLS: ToolId[] = [
   'adamant_pickaxe',
   'rune_pickaxe',
   'dragon_pickaxe',
+  'gas_siphon',
   'terran_cutter',
+  'zerg_drone_talons',
+  'protoss_probe_beam',
   'small_net',
   'fly_fishing_rod',
   'lobster_pot',
   'harpoon',
+  'dragon_harpoon',
+  'fishing_rod',
   'tinderbox',
 ];
 
@@ -98,15 +122,23 @@ const ALL_RESOURCES: ResourceItemId[] = [
   'logs',
   'oak_logs',
   'willow_logs',
+  'maple_logs',
   'yew_logs',
   'magic_logs',
   'redwood_logs',
   'copper_ore',
+  'tin_ore',
   'iron_ore',
   'coal_ore',
+  'gold_ore',
   'mithril_ore',
   'adamantite_ore',
   'runite_ore',
+  'blue_mineral_shard',
+  'vespene_canister',
+  'rich_mineral_shard',
+  'terrazine_canister',
+  'khaydarin_crystal',
   'rich_mineral_ore',
   'raw_shrimps',
   'raw_trout',
@@ -148,7 +180,7 @@ function decodeSvgDataUrl(dataUrl: string): string {
 }
 
 describe('EQUIPMENT_CATALOG', () => {
-  it('registers all 15 armor trims, 6 amulets, 9 capes, 21 tools, and 25 resources', () => {
+  it('registers all armor trims, amulets, capes, tools, and resources', () => {
     expect(EQUIPMENT_CATALOG.armors).toHaveLength(ALL_ARMOR_TRIMS.length);
     expect(EQUIPMENT_CATALOG.amulets).toHaveLength(ALL_AMULETS.length);
     expect(EQUIPMENT_CATALOG.skillcapes).toHaveLength(ALL_SKILLCAPES.length);

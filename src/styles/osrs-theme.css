@@ -541,7 +541,8 @@ body {
   position: fixed;
   right: 14px;
   bottom: 14px;
-  width: 282px;
+  width: clamp(200px, 22vw, 282px);
+  max-height: calc(100dvh - 180px);
   z-index: 30;
   pointer-events: auto;
   background: linear-gradient(
@@ -1023,8 +1024,9 @@ body {
   position: fixed;
   left: 14px;
   bottom: 14px;
-  width: 450px;
-  max-width: calc(100vw - 320px);
+  width: clamp(240px, 32vw, 430px);
+  max-width: min(38vw, calc(100vw - 320px));
+  max-height: 28dvh;
   z-index: 30;
   pointer-events: auto;
   background: linear-gradient(180deg, #dfd0aa 0%, #cdb88c 65%, #bfa878 100%);
@@ -1355,6 +1357,9 @@ body {
 
 .osrs-auth-panel {
   width: min(440px, 95vw);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px 22px;
   border-radius: 8px;
   background: linear-gradient(180deg, #473d2f 0%, #342b20 100%);
@@ -1828,7 +1833,9 @@ body {
   border: 1px solid rgba(56, 189, 248, 0.45);
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px),
+  (orientation: landscape) and (max-height: 500px),
+  (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
   .osrs-creator-body {
     grid-template-columns: 1fr;
   }
@@ -2442,7 +2449,9 @@ body {
   display: none;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px),
+  (orientation: landscape) and (max-height: 500px),
+  (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
   .osrs-mobile-chat-btn {
     position: fixed;
     left: 8px;
@@ -2515,5 +2524,179 @@ body {
   .is-mobile-panel-open .osrs-radio-tv,
   .is-mobile-chat-open .osrs-radio-tv {
     display: none !important;
+  }
+}
+
+[data-role='bag-gp'] {
+  color: #ffda75;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.exit-session[hidden],
+.vau-preview [hidden] {
+  display: none !important;
+}
+.osrs-shop-actions {
+  flex-wrap: wrap;
+}
+.vau-preview {
+  width: min(92vw, 540px);
+  padding: 0;
+  border: 1px solid #b69151;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 50% 48%, #2e5053, #111c24 70%);
+  color: #ffdfa3;
+  box-shadow: 0 20px 80px #0009;
+  pointer-events: auto;
+  max-height: 95dvh;
+}
+.vau-preview::backdrop {
+  background: #070e17bf;
+}
+.vau-preview > div {
+  height: clamp(90px, calc(88dvh - 126px), 420px);
+  display: grid;
+  place-items: center;
+}
+.vau-preview canvas {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  min-height: 0;
+  cursor: grab;
+}
+.vau-preview header,
+.vau-preview footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px;
+  gap: 8px;
+}
+.vau-preview footer {
+  justify-content: center;
+}
+.vau-preview button,
+[data-preview] {
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (orientation: landscape) and (max-height: 500px),
+  (orientation: landscape) and (max-height: 600px) and (pointer: coarse),
+  (orientation: landscape) and (max-width: 760px) {
+  .osrs-stone-panel {
+    left: auto;
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(6px, env(safe-area-inset-bottom));
+    width: clamp(200px, 28vw, 270px);
+    max-height: calc(
+      100dvh - 115px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+    );
+    display: flex;
+    flex-direction: column;
+    pointer-events: auto;
+    z-index: 46;
+  }
+  .osrs-stone-panel .osrs-tab-content {
+    max-height: calc(
+      100dvh - 175px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+    );
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
+  .osrs-stone-panel .osrs-panel-heading {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #2f281f;
+  }
+  .osrs-tab-bar {
+    flex-shrink: 0;
+    display: flex;
+  }
+  .osrs-tab-bar button,
+  .osrs-mobile-chat-btn,
+  .osrs-shop-actions button,
+  .exit-session {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .osrs-tab-bar button {
+    flex: 1;
+    padding: 2px;
+  }
+  .osrs-tab-bar button span,
+  .osrs-radio-tv,
+  .osrs-shop-sub,
+  .osrs-focus-bar .osrs-total-xp-pill,
+  .is-mobile-panel-open .osrs-minimap-wrap {
+    display: none !important;
+  }
+  .osrs-mobile-chat-btn {
+    left: max(8px, env(safe-area-inset-left));
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .is-mobile-chat-open .osrs-chatbox {
+    left: max(8px, env(safe-area-inset-left));
+    right: auto;
+    width: clamp(200px, 34vw, 340px);
+    max-height: 36dvh;
+    bottom: 58px;
+    z-index: 49;
+  }
+  .is-mobile-chat-open .osrs-emote-bar {
+    left: 60px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    right: 265px;
+    overflow-x: auto;
+  }
+  .osrs-top-bar-left,
+  .osrs-xp-tracker {
+    left: max(8px, env(safe-area-inset-left));
+    max-width: calc(100vw - 275px - env(safe-area-inset-left));
+  }
+  .osrs-shop-overlay {
+    padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+  .osrs-shop-panel {
+    max-height: 100%;
+    max-width: 100%;
+  }
+  .osrs-shop-body {
+    min-height: 0;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
+  .osrs-shop-row {
+    flex-wrap: wrap;
+  }
+  .osrs-shop-header {
+    padding: 4px 10px;
+  }
+  .osrs-shop-header [data-action='close-shop'] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .osrs-top-bar-left [data-top-radio='tv'] {
+    display: none;
+  }
+  .osrs-shop-filters .osrs-station-pill {
+    min-height: 40px;
+  }
+  .osrs-shop-tabs,
+  .osrs-shop-header {
+    flex-shrink: 0;
+  }
+  .osrs-shop-list {
+    flex-shrink: 0;
+  }
+  .osrs-top-bar-left {
+    top: max(6px, env(safe-area-inset-top));
+  }
+  .osrs-xp-tracker {
+    top: calc(max(6px, env(safe-area-inset-top)) + 40px);
   }
 }

@@ -21,6 +21,7 @@ import {
   isLogItemId,
   type CookableFishId,
 } from './inventory';
+import { getCookBurnChance } from './progressionSimulator';
 import {
   COOKING_MESSAGES,
   COOKING_RECIPES,
@@ -28,7 +29,7 @@ import {
   FIREMAKING_RECIPES,
   GATHER_RECIPES,
   getGatherSuccessChance,
-  isGatherNodeKind,
+  resolveGatherNodeKind,
   resolveToolForSkill,
 } from './recipes';
 import { createStarterOwnedEquipment } from './shopCatalog';
@@ -63,6 +64,7 @@ interface PendingWalkTarget {
   z: number;
   waypoints: PathPoint[];
   waypointIndex: number;
+  stopDistance?: number;
   onArriveNodeId?: string;
   onArriveFireId?: string;
   preferredCookItem?: CookableFishId;
@@ -361,7 +363,7 @@ export class GameEngine {
   public interactWithNode(
     nodeId: string,
     now = Date.now(),
-    options?: { preferredCookItem?: CookableFishId },
+    options?: { preferredCookItem?: CookableFishId; stand?: PathPoint },
   ): EngineEvent[] {
     const node = this.nodes.get(nodeId);
     if (!node) {
@@ -415,13 +417,23 @@ export class GameEngine {
       ];
     }
 
-    const dist = this.distanceTo(node.position.x, node.position.z);
-    if (dist > this.interactRadius) {
+    const candidate = options?.stand;
+    const stand =
+      candidate &&
+      (node.kind.endsWith('_tree') || node.kind.endsWith('_rock')) &&
+      this.isWalkableFn(candidate.x, candidate.z) &&
+      Math.hypot(candidate.x - node.position.x, candidate.z - node.position.z) <=
+        this.interactRadius - 0.03
+        ? candidate
+        : undefined;
+    const goal = stand ?? node.position;
+    const dist = this.distanceTo(goal.x, goal.z);
+    if (dist > (stand ? 0.025 : this.interactRadius)) {
       const waypoints = findPath(
         this.player.position.x,
         this.player.position.z,
-        node.position.x,
-        node.position.z,
+        goal.x,
+        goal.z,
         { isWalkable: this.isWalkableFn },
       );
       if (waypoints.length === 0) {
@@ -436,11 +448,12 @@ export class GameEngine {
       }
       this.soundAccumulatorMs = 0;
       this.walkTarget = {
-        x: node.position.x,
-        z: node.position.z,
+        x: goal.x,
+        z: goal.z,
         waypoints,
         waypointIndex: 0,
         onArriveNodeId: node.id,
+        stopDistance: stand ? 0.015 : undefined,
         preferredCookItem: options?.preferredCookItem,
       };
       this.player.activeAction = {
@@ -734,8 +747,9 @@ export class GameEngine {
       return this.startCooking(node.id, preferredCookItem, now);
     }
 
-    if (isGatherNodeKind(node.kind)) {
-      const recipe = GATHER_RECIPES[node.kind];
+    const gatherKind = resolveGatherNodeKind(node);
+    if (gatherKind) {
+      const recipe = GATHER_RECIPES[gatherKind];
       const currentLevel = this.player.skills[recipe.skill].level;
       if (currentLevel < recipe.requiredLevel) {
         this.walkTarget = null;
@@ -750,10 +764,12 @@ export class GameEngine {
         ];
       }
 
-      if (
-        recipe.requiredTool &&
-        !this.player.ownedEquipment.tools.includes(recipe.requiredTool)
-      ) {
+      const hasRequiredTool =
+        !recipe.requiredTool ||
+        this.player.ownedEquipment.tools.includes(recipe.requiredTool) ||
+        (recipe.requiredTool === 'harpoon' &&
+          this.player.ownedEquipment.tools.includes('dragon_harpoon'));
+      if (!hasRequiredTool) {
         this.walkTarget = null;
         this.stopAction(now);
         const toolName = recipe.requiredToolLabel ?? recipe.requiredTool;
@@ -852,9 +868,10 @@ export class GameEngine {
     }
 
     const stopDist =
-      target.onArriveNodeId || target.onArriveFireId
+      target.stopDistance ??
+      (target.onArriveNodeId || target.onArriveFireId
         ? this.interactRadius * 0.85
-        : 0.05;
+        : 0.05);
 
     const completeArrival = (): void => {
       const arriveNodeId = target.onArriveNodeId;
@@ -941,7 +958,10 @@ export class GameEngine {
 
     if (target.waypointIndex >= target.waypoints.length) {
       if (target.onArriveNodeId || target.onArriveFireId) {
-        if (this.distanceTo(target.x, target.z) <= this.interactRadius) {
+        if (
+          this.distanceTo(target.x, target.z) <=
+          (target.stopDistance !== undefined ? 0.05 : this.interactRadius)
+        ) {
           completeArrival();
           return;
         }
@@ -1050,28 +1070,29 @@ export class GameEngine {
     now: number,
     events: EngineEvent[],
   ): boolean {
-    if (!node || !isGatherNodeKind(node.kind)) {
+    const gatherKind = node ? resolveGatherNodeKind(node) : null;
+    if (!node || !gatherKind) {
       this.stopAction(now);
       return false;
     }
 
-    const recipe = GATHER_RECIPES[node.kind];
+    const recipe = GATHER_RECIPES[gatherKind];
     this.accumulatedAttemptMs += unitAcquisitionMs;
     const currentLevel = this.player.skills[skill].level;
     const activeTool = resolveToolForSkill(
       skill,
       this.player.loadout,
-      node.kind,
+      gatherKind,
       this.player.ownedEquipment,
     );
-    const successChance = getGatherSuccessChance(node.kind, currentLevel, activeTool);
+    const successChance = getGatherSuccessChance(gatherKind, currentLevel, activeTool);
 
     if (this.rng() >= successChance) {
       events.push({
         type: 'skill_sound_tick',
         skill,
         tool: activeTool,
-        nodeKind: node.kind,
+        nodeKind: gatherKind,
         timestamp: now,
       });
       return true;
@@ -1270,39 +1291,54 @@ export class GameEngine {
     });
 
     const recipe = COOKING_RECIPES[rawFish];
-    const cookedStack = addNotedItem(
-      this.player.inventory,
-      recipe.cookedItem,
-      1,
-      unitAcquisitionMs,
-      now,
+    const burnChance = getCookBurnChance(
+      this.player.skills.cooking.level,
+      recipe.requiredLevel,
     );
+    const burned = burnChance > 0 && this.rng() > 1 - burnChance;
 
-    events.push({
-      type: 'item_acquired',
-      itemId: recipe.cookedItem,
-      quantityAdded: 1,
-      stack: { ...cookedStack },
-      skill: 'cooking',
-      timestamp: now,
-    });
+    if (burned) {
+      events.push({
+        type: 'game_message',
+        text: COOKING_MESSAGES.burnedFish,
+        category: 'warning',
+        timestamp: now,
+      });
+    } else {
+      const cookedStack = addNotedItem(
+        this.player.inventory,
+        recipe.cookedItem,
+        1,
+        unitAcquisitionMs,
+        now,
+      );
 
-    events.push({
-      type: 'fish_cooked',
-      rawItemId: rawFish,
-      cookedItemId: recipe.cookedItem,
-      stack: { ...cookedStack },
-      timestamp: now,
-    });
+      events.push({
+        type: 'item_acquired',
+        itemId: recipe.cookedItem,
+        quantityAdded: 1,
+        stack: { ...cookedStack },
+        skill: 'cooking',
+        timestamp: now,
+      });
 
-    this.grantXp('cooking', recipe.xp, now, events);
+      events.push({
+        type: 'fish_cooked',
+        rawItemId: rawFish,
+        cookedItemId: recipe.cookedItem,
+        stack: { ...cookedStack },
+        timestamp: now,
+      });
 
-    events.push({
-      type: 'game_message',
-      text: recipe.cookedMessage,
-      category: 'skill',
-      timestamp: now,
-    });
+      this.grantXp('cooking', recipe.xp, now, events);
+
+      events.push({
+        type: 'game_message',
+        text: recipe.cookedMessage,
+        category: 'skill',
+        timestamp: now,
+      });
+    }
 
     const nextFish = getCookableRawFish(
       this.player.inventory,

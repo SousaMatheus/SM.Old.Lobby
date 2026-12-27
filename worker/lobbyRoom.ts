@@ -16,6 +16,9 @@ const EMOTE_COOLDOWN_MS = 600;
 const CHAT_COOLDOWN_MS = 800;
 const STATE_UPDATE_MIN_MS = 80;
 export const WS_CLOSE_SESSION_REPLACED = 4009;
+export const WS_CLOSE_SESSION_IDLE = 4010;
+const IDLE_LIMIT_MS = 35 * 60_000;
+const IDLE_EXPIRED_REASON = 'Sessão encerrada após 35 minutos sem interação.';
 const VALID_EMOTES: ReadonlySet<string> = new Set<EmoteId>(EMOTE_LIST.map((e) => e.id));
 const RADIO_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 const RADIO_STATION_ID = 'oakbridge-lofi-fm';
@@ -67,6 +70,9 @@ interface SocketAttachment {
   player?: RemotePlayerPresence;
   authUserId?: string;
   authUsername?: string;
+  sessionTokenHash?: string;
+  lastActivityAt?: number;
+  idleExpiresAt?: number;
   lastEmoteAt?: number;
   lastChatAt?: number;
   lastStateUpdateAt?: number;
@@ -145,6 +151,7 @@ export class LobbyRoom {
   private loadingPromise: Promise<void> | null = null;
   private readonly fires = new Map<string, WorldFire>();
   private recentChat: LobbyChatMessage[] = [];
+  private readonly announcedEndgameKeys = new Set<string>();
 
   constructor(ctx: DurableObjectStateLike, _env?: unknown) {
     this.ctx = ctx;
@@ -153,9 +160,13 @@ export class LobbyRoom {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'POST' && url.pathname === '/internal/kick') {
-      let payload: { userId?: string; reason?: string } = {};
+      let payload: { userId?: string; reason?: string; tokenHash?: string } = {};
       try {
-        payload = (await request.json()) as { userId?: string; reason?: string };
+        payload = (await request.json()) as {
+          userId?: string;
+          reason?: string;
+          tokenHash?: string;
+        };
       } catch {
         return new Response(JSON.stringify({ ok: false, error: 'Invalid JSON.' }), {
           status: 400,
@@ -173,7 +184,11 @@ export class LobbyRoom {
         typeof payload.reason === 'string' && payload.reason.trim()
           ? payload.reason.trim()
           : 'Sua conta foi aberta em outro dispositivo.';
-      const kicked = this.kickUserSockets(userId, reason);
+      const tokenHash =
+        typeof payload.tokenHash === 'string' && payload.tokenHash.trim()
+          ? payload.tokenHash.trim()
+          : undefined;
+      const kicked = this.kickUserSockets(userId, reason, undefined, true, tokenHash);
       return new Response(JSON.stringify({ ok: true, kicked }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -194,16 +209,26 @@ export class LobbyRoom {
     const client = pair[0];
     const server = pair[1];
 
+    const now = Date.now();
     const authUserId = request.headers.get('X-Auth-User-Id')?.trim() || undefined;
     const authUsername = request.headers.get('X-Auth-Username')?.trim() || undefined;
+    const sessionTokenHash =
+      request.headers.get('X-Auth-Session-Hash')?.trim() || undefined;
+    const rawIdleExpiresAt = Number(request.headers.get('X-Auth-Idle-Expires-At'));
+    const idleExpiresAt =
+      Number.isFinite(rawIdleExpiresAt) && rawIdleExpiresAt > 0
+        ? rawIdleExpiresAt
+        : now + IDLE_LIMIT_MS;
 
     this.ctx.acceptWebSocket(server);
-    if (authUserId) {
-      server.serializeAttachment({
-        authUserId,
-        authUsername,
-      } satisfies SocketAttachment);
-    }
+    server.serializeAttachment({
+      ...(authUserId ? { authUserId } : {}),
+      ...(authUsername ? { authUsername } : {}),
+      ...(sessionTokenHash ? { sessionTokenHash } : {}),
+      lastActivityAt: now,
+      idleExpiresAt,
+    } satisfies SocketAttachment);
+    await this.scheduleNextAlarm();
 
     return new Response(null, {
       status: 101,
@@ -236,6 +261,10 @@ export class LobbyRoom {
     const now = Date.now();
     await this.pruneExpiredFires(now);
 
+    if (this.expireSocketIfIdle(ws, now)) {
+      return;
+    }
+
     if (msg.type === 'join' && msg.player && typeof msg.player.id === 'string') {
       const existingRaw = readRawAttachment(ws);
       const authoritativeId = existingRaw?.authUserId ?? msg.player.id;
@@ -264,7 +293,10 @@ export class LobbyRoom {
       ws.serializeAttachment({
         ...existingRaw,
         player,
+        lastActivityAt: existingRaw?.lastActivityAt ?? now,
+        idleExpiresAt: existingRaw?.idleExpiresAt ?? now + IDLE_LIMIT_MS,
       } satisfies SocketAttachment);
+      await this.scheduleNextAlarm();
 
       sendJson(ws, {
         type: 'welcome',
@@ -284,6 +316,16 @@ export class LobbyRoom {
       return;
     }
     const existing = attachment.player;
+
+    if (msg.type === 'activity') {
+      ws.serializeAttachment({
+        ...attachment,
+        lastActivityAt: now,
+        idleExpiresAt: now + IDLE_LIMIT_MS,
+      } satisfies SocketAttachment);
+      await this.scheduleNextAlarm();
+      return;
+    }
 
     if (msg.type === 'state_update') {
       const lastUpdateAt = attachment.lastStateUpdateAt ?? 0;
@@ -328,6 +370,8 @@ export class LobbyRoom {
       ws.serializeAttachment({
         ...attachment,
         lastEmoteAt: now,
+        lastActivityAt: now,
+        idleExpiresAt: now + IDLE_LIMIT_MS,
       } satisfies SocketAttachment);
       this.broadcast({
         type: 'player_emote',
@@ -350,6 +394,8 @@ export class LobbyRoom {
       ws.serializeAttachment({
         ...attachment,
         lastChatAt: now,
+        lastActivityAt: now,
+        idleExpiresAt: now + IDLE_LIMIT_MS,
       } satisfies SocketAttachment);
       const chatMessage: LobbyChatMessage = {
         id: `msg-${now}-${Math.random().toString(36).slice(2, 7)}`,
@@ -375,6 +421,11 @@ export class LobbyRoom {
       typeof msg.z === 'number' &&
       Number.isFinite(msg.z)
     ) {
+      ws.serializeAttachment({
+        ...attachment,
+        lastActivityAt: now,
+        idleExpiresAt: now + IDLE_LIMIT_MS,
+      } satisfies SocketAttachment);
       const fire: WorldFire = {
         id: `fire-${now}-${Math.random().toString(36).slice(2, 6)}`,
         x: msg.x,
@@ -393,8 +444,41 @@ export class LobbyRoom {
         this.broadcast({ type: 'fire_expired', fireId: oldestKey });
       }
       await this.ctx.storage.put(STORAGE_KEY_FIRES, Array.from(this.fires.values()));
-      await this.scheduleNextFireAlarm();
+      await this.scheduleNextAlarm();
       this.broadcast({ type: 'fire_lit', fire });
+      return;
+    }
+
+    if (
+      msg.type === 'endgame_equipped' &&
+      typeof msg.itemId === 'string' &&
+      (msg.itemId === 'forja_legacy' ||
+        msg.itemId === 'espora_legacy' ||
+        msg.itemId === 'prisma_legacy') &&
+      typeof msg.itemName === 'string' &&
+      (msg.family === 'forja' || msg.family === 'espora' || msg.family === 'prisma')
+    ) {
+      const persistedKeys =
+        (await this.ctx.storage.get<string[]>('announced_endgame_v1')) ?? [];
+      for (const k of persistedKeys) this.announcedEndgameKeys.add(k);
+      const idempotentKey = `${existing.id}:${msg.itemId}`;
+      if (this.announcedEndgameKeys.has(idempotentKey)) {
+        return;
+      }
+      this.announcedEndgameKeys.add(idempotentKey);
+      await this.ctx.storage.put(
+        'announced_endgame_v1',
+        Array.from(this.announcedEndgameKeys).slice(-500),
+      );
+      this.broadcast({
+        type: 'endgame_announced',
+        playerId: existing.id,
+        username: existing.loadout?.username ?? 'Skiller',
+        itemId: msg.itemId,
+        itemName: msg.itemName.slice(0, 64),
+        family: msg.family,
+        timestamp: now,
+      });
       return;
     }
 
@@ -434,8 +518,37 @@ export class LobbyRoom {
     await this.ensureLoaded();
     const now = Date.now();
     await this.pruneExpiredFires(now);
-    await this.scheduleNextFireAlarm();
+    this.expireIdleSockets(now);
+    await this.scheduleNextAlarm();
     this.broadcast({ type: 'radio_sync', radio: getRadioSyncState(now) });
+  }
+
+  private expireSocketIfIdle(ws: HibernatableWebSocketLike, now: number): boolean {
+    const raw = readRawAttachment(ws);
+    if (!raw || typeof raw.idleExpiresAt !== 'number') {
+      return false;
+    }
+    if (now < raw.idleExpiresAt) {
+      return false;
+    }
+    const playerId = raw.player?.id ?? raw.authUserId;
+    sendJson(ws, { type: 'session_idle_expired', reason: IDLE_EXPIRED_REASON });
+    ws.serializeAttachment(null);
+    try {
+      ws.close(WS_CLOSE_SESSION_IDLE, 'Session idle expired');
+    } catch {
+      // Socket may already be closed
+    }
+    if (playerId) {
+      this.broadcast({ type: 'player_left', playerId }, ws);
+    }
+    return true;
+  }
+
+  private expireIdleSockets(now: number): void {
+    for (const socket of this.ctx.getWebSockets()) {
+      this.expireSocketIfIdle(socket, now);
+    }
   }
 
   private kickUserSockets(
@@ -443,6 +556,7 @@ export class LobbyRoom {
     reason: string,
     excludeSocket?: HibernatableWebSocketLike,
     includePreAuth = true,
+    tokenHash?: string,
   ): number {
     let kicked = 0;
     for (const socket of this.ctx.getWebSockets()) {
@@ -450,9 +564,12 @@ export class LobbyRoom {
         continue;
       }
       const raw = readRawAttachment(socket);
-      const matches =
+      const matchesUser =
         raw?.player?.id === userId || (includePreAuth && raw?.authUserId === userId);
-      if (!matches) {
+      if (!matchesUser) {
+        continue;
+      }
+      if (tokenHash && raw?.sessionTokenHash !== tokenHash) {
         continue;
       }
       kicked += 1;
@@ -516,7 +633,7 @@ export class LobbyRoom {
     }
   }
 
-  private async scheduleNextFireAlarm(): Promise<void> {
+  private async scheduleNextAlarm(): Promise<void> {
     if (typeof this.ctx.storage.setAlarm !== 'function') {
       return;
     }
@@ -524,6 +641,18 @@ export class LobbyRoom {
     for (const fire of this.fires.values()) {
       if (nextExpiry === null || fire.expiresAt < nextExpiry) {
         nextExpiry = fire.expiresAt;
+      }
+    }
+    for (const ws of this.ctx.getWebSockets()) {
+      const raw = readRawAttachment(ws);
+      if (
+        raw &&
+        typeof raw.idleExpiresAt === 'number' &&
+        Number.isFinite(raw.idleExpiresAt)
+      ) {
+        if (nextExpiry === null || raw.idleExpiresAt < nextExpiry) {
+          nextExpiry = raw.idleExpiresAt;
+        }
       }
     }
     if (nextExpiry !== null) {

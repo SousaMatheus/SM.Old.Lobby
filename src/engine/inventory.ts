@@ -12,6 +12,7 @@ export const LOG_ORDER_HIGH_TO_LOW: readonly LogItemId[] = [
   'redwood_logs',
   'magic_logs',
   'yew_logs',
+  'maple_logs',
   'willow_logs',
   'oak_logs',
   'logs',
@@ -30,6 +31,7 @@ const LOG_REQUIRED_LEVEL: Record<LogItemId, number> = {
   logs: 1,
   oak_logs: 15,
   willow_logs: 30,
+  maple_logs: 45,
   yew_logs: 60,
   magic_logs: 75,
   redwood_logs: 90,
@@ -41,7 +43,7 @@ const FISH_COOK_REQUIRED_LEVEL: Record<CookableFishId, number> = {
   raw_lobster: 40,
   raw_swordfish: 45,
   raw_shark: 80,
-  raw_anglerfish: 82,
+  raw_anglerfish: 84,
 };
 
 export function isCookableFishId(itemId: ResourceItemId): itemId is CookableFishId {
@@ -60,6 +62,7 @@ export function isLogItemId(itemId: ResourceItemId): itemId is LogItemId {
     itemId === 'logs' ||
     itemId === 'oak_logs' ||
     itemId === 'willow_logs' ||
+    itemId === 'maple_logs' ||
     itemId === 'yew_logs' ||
     itemId === 'magic_logs' ||
     itemId === 'redwood_logs'

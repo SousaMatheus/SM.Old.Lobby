@@ -469,7 +469,7 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
       t0,
     );
 
-    // 1. Sell 4 yew_logs (4 * 85 = 340 GP)
+    // 1. Sell 4 yew_logs (4 * 70 = 280 GP)
     const sellSingle = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/shop/sell', {
         method: 'POST',
@@ -484,11 +484,11 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(sellSingle.status).toBe(200);
     const s1 = (await sellSingle.json()) as { gpDelta: number; state: PlayerState };
-    expect(s1.gpDelta).toBe(340);
-    expect(s1.state.coins).toBe(340);
+    expect(s1.gpDelta).toBe(280);
+    expect(s1.state.coins).toBe(280);
     expect(s1.state.inventory.yew_logs?.quantity).toBe(6);
 
-    // 2. Sell all remaining (6 * 85 + 2 * 245 = 510 + 490 = 1,000 GP)
+    // 2. Sell all remaining (6 * 70 + 2 * 245 = 420 + 490 = 910 GP)
     const sellAll = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/shop/sell', {
         method: 'POST',
@@ -503,11 +503,11 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(sellAll.status).toBe(200);
     const s2 = (await sellAll.json()) as { gpDelta: number; state: PlayerState };
-    expect(s2.gpDelta).toBe(1_000);
-    expect(s2.state.coins).toBe(1_340);
+    expect(s2.gpDelta).toBe(910);
+    expect(s2.state.coins).toBe(1_190);
     expect(s2.state.inventory).toEqual({});
 
-    // 3. Buy iron_axe (600 GP) succeeds and auto-equips
+    // 3. Buy iron_axe (150 GP) succeeds and auto-equips
     const buyOk = await handleApiRequest(
       new Request('https://lobby.workers.dev/api/shop/buy', {
         method: 'POST',
@@ -522,8 +522,8 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
     );
     expect(buyOk.status).toBe(200);
     const b1 = (await buyOk.json()) as { gpDelta: number; state: PlayerState };
-    expect(b1.gpDelta).toBe(-600);
-    expect(b1.state.coins).toBe(740);
+    expect(b1.gpDelta).toBe(-150);
+    expect(b1.state.coins).toBe(1_040);
     expect(b1.state.ownedEquipment.tools).toContain('iron_axe');
     expect(b1.state.loadout.heldTool).toBe('iron_axe');
 
@@ -1101,13 +1101,13 @@ describe('Cloudflare Worker Auth & D1 Persistence', () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${login2Data.token}`,
         },
-        body: JSON.stringify({ shopItemId: 'adamant_axe' }),
+        body: JSON.stringify({ shopItemId: 'mithril' }),
       }),
       env,
       t0 + 2_500,
     );
     expect(buyRes.status).toBe(200);
-    expect(store.snapshots.some((s) => s.reason === 'buy:adamant_axe')).toBe(true);
+    expect(store.snapshots.some((s) => s.reason === 'buy:mithril')).toBe(true);
 
     // 5. Auth rate limiter returns 429 after 25 attempts from same IP
     resetAuthRateLimiterForTests();

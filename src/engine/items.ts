@@ -27,6 +27,12 @@ export const RESOURCE_ITEMS: Record<ResourceItemId, ResourceItemMetadata> = {
     examineText: 'Flexible logs cut from a willow tree.',
     category: 'logs',
   },
+  maple_logs: {
+    id: 'maple_logs',
+    displayName: 'Maple logs',
+    examineText: 'Warm autumn logs cut from a maple tree.',
+    category: 'logs',
+  },
   yew_logs: {
     id: 'yew_logs',
     displayName: 'Yew logs',
@@ -46,11 +52,17 @@ export const RESOURCE_ITEMS: Record<ResourceItemId, ResourceItemMetadata> = {
     category: 'logs',
   },
 
-  // Ores & Minerals
+  // Ores & Minerals (8 classic + 5 industrial + 1 legacy)
   copper_ore: {
     id: 'copper_ore',
     displayName: 'Copper ore',
     examineText: 'This needs refining.',
+    category: 'ore',
+  },
+  tin_ore: {
+    id: 'tin_ore',
+    displayName: 'Tin ore',
+    examineText: 'Silvery tin ore that needs refining.',
     category: 'ore',
   },
   iron_ore: {
@@ -63,6 +75,12 @@ export const RESOURCE_ITEMS: Record<ResourceItemId, ResourceItemMetadata> = {
     id: 'coal_ore',
     displayName: 'Coal',
     examineText: 'Hmm, a non-renewable energy source.',
+    category: 'ore',
+  },
+  gold_ore: {
+    id: 'gold_ore',
+    displayName: 'Gold ore',
+    examineText: 'Lustrous gold ore from deep veins.',
     category: 'ore',
   },
   mithril_ore: {
@@ -83,10 +101,40 @@ export const RESOURCE_ITEMS: Record<ResourceItemId, ResourceItemMetadata> = {
     examineText: 'Luminous cyan crystal ore from Koprulu veins.',
     category: 'ore',
   },
+  blue_mineral_shard: {
+    id: 'blue_mineral_shard',
+    displayName: 'Blue Mineral Shard',
+    examineText: 'A crisp azure crystal shard from the northern field.',
+    category: 'ore',
+  },
+  vespene_canister: {
+    id: 'vespene_canister',
+    displayName: 'Vespene Canister',
+    examineText: 'Pressurized emerald gas collected with a Gas Siphon.',
+    category: 'ore',
+  },
+  rich_mineral_shard: {
+    id: 'rich_mineral_shard',
+    displayName: 'Rich Mineral Shard',
+    examineText: 'Dense amber crystal shard from a rich northern vein.',
+    category: 'ore',
+  },
+  terrazine_canister: {
+    id: 'terrazine_canister',
+    displayName: 'Terrazine Canister',
+    examineText: 'Violet psionic vapor sealed inside a reinforced canister.',
+    category: 'ore',
+  },
+  khaydarin_crystal: {
+    id: 'khaydarin_crystal',
+    displayName: 'Khaydarin Crystal',
+    examineText: 'Resonant cyan monolith crystal with gilded bands.',
+    category: 'ore',
+  },
   rich_mineral_ore: {
     id: 'rich_mineral_ore',
-    displayName: 'Rich Gold Mineral',
-    examineText: 'High-yield golden Koprulu mineral crystal.',
+    displayName: 'Rich Gold Mineral (Legacy)',
+    examineText: 'Legacy golden Koprulu mineral crystal.',
     category: 'ore',
   },
 

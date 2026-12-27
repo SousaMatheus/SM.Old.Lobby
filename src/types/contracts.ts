@@ -2,11 +2,14 @@ export const CURRENT_ECONOMY_VERSION = 2;
 
 export type SkillId = 'woodcutting' | 'fishing' | 'cooking' | 'firemaking' | 'mining';
 
+export type EndgameFamily = 'forja' | 'espora' | 'prisma';
+
 export type ArmorTrim =
   | 'none'
   | 'bronze'
   | 'iron'
   | 'steel'
+  | 'black'
   | 'mithril'
   | 'adamant'
   | 'rune'
@@ -16,6 +19,15 @@ export type ArmorTrim =
   | 'zamorak'
   | 'saradomin'
   | 'dragon'
+  | 'forja_elite_i'
+  | 'espora_elite_i'
+  | 'prisma_elite_i'
+  | 'forja_elite_ii'
+  | 'espora_elite_ii'
+  | 'prisma_elite_ii'
+  | 'forja_legacy'
+  | 'espora_legacy'
+  | 'prisma_legacy'
   | 'terran_marine'
   | 'dominion_sovereign';
 
@@ -25,7 +37,10 @@ export type AmuletId =
   | 'amulet_of_strength'
   | 'amulet_of_glory'
   | 'amulet_of_fury'
-  | 'amulet_of_torture';
+  | 'amulet_of_torture'
+  | 'forja_seal'
+  | 'espora_seal'
+  | 'prisma_seal';
 
 export type SkillcapeId =
   | 'none'
@@ -36,6 +51,12 @@ export type SkillcapeId =
   | 'mining_cape'
   | 'obsidian_cape'
   | 'fire_cape'
+  | 'forja_mantle'
+  | 'espora_mantle'
+  | 'prisma_mantle'
+  | 'forja_wings'
+  | 'espora_wings'
+  | 'prisma_wings'
   | 'max_cape';
 
 export type ToolId =
@@ -54,23 +75,41 @@ export type ToolId =
   | 'adamant_pickaxe'
   | 'rune_pickaxe'
   | 'dragon_pickaxe'
+  | 'gas_siphon'
   | 'terran_cutter'
+  | 'zerg_drone_talons'
+  | 'protoss_probe_beam'
   | 'small_net'
   | 'fly_fishing_rod'
   | 'lobster_pot'
   | 'harpoon'
+  | 'dragon_harpoon'
+  | 'fishing_rod'
   | 'tinderbox';
 
 export type LogItemId =
-  'logs' | 'oak_logs' | 'willow_logs' | 'yew_logs' | 'magic_logs' | 'redwood_logs';
+  | 'logs'
+  | 'oak_logs'
+  | 'willow_logs'
+  | 'maple_logs'
+  | 'yew_logs'
+  | 'magic_logs'
+  | 'redwood_logs';
 
 export type OreItemId =
   | 'copper_ore'
+  | 'tin_ore'
   | 'iron_ore'
   | 'coal_ore'
+  | 'gold_ore'
   | 'mithril_ore'
   | 'adamantite_ore'
   | 'runite_ore'
+  | 'blue_mineral_shard'
+  | 'vespene_canister'
+  | 'rich_mineral_shard'
+  | 'terrazine_canister'
+  | 'khaydarin_crystal'
   | 'rich_mineral_ore';
 
 export type RawFishItemId =
@@ -88,6 +127,81 @@ export type ResourceItemId = LogItemId | OreItemId | RawFishItemId | CookedFishI
 
 export type CharacterBodyType = 'male' | 'female';
 
+export type MaleHairStyle =
+  | 'bald'
+  | 'short'
+  | 'buzz'
+  | 'medium'
+  | 'long'
+  | 'spiky'
+  | 'mohawk'
+  | 'dreads'
+  | 'military'
+  | 'pilot'
+  | 'sidecut';
+
+export type FemaleHairStyle =
+  | 'bun'
+  | 'ponytail'
+  | 'long'
+  | 'bob'
+  | 'pigtails'
+  | 'braid'
+  | 'high_pony'
+  | 'undercut'
+  | 'colony_braid';
+
+export type HairStyleId = MaleHairStyle | FemaleHairStyle;
+
+export type BeardStyleId =
+  | 'none'
+  | 'moustache'
+  | 'goatee'
+  | 'short'
+  | 'medium'
+  | 'long'
+  | 'woodsman'
+  | 'stubble'
+  | 'sideburns';
+
+export type TopStyleId =
+  | 'simple'
+  | 'tunic'
+  | 'buttoned'
+  | 'leather'
+  | 'apron'
+  | 'torn'
+  | 'tied'
+  | 'colonist_tank'
+  | 'pilot_jacket'
+  | 'work_suit'
+  | 'hoodie';
+
+export type BottomStyleId =
+  | 'basic'
+  | 'flared'
+  | 'shorts'
+  | 'bermuda'
+  | 'torn'
+  | 'skirt'
+  | 'long_skirt'
+  | 'cargo'
+  | 'work_suit'
+  | 'bar_shorts';
+
+export type BootsStyleId = 'leather' | 'sandals' | 'combat';
+
+export interface CharacterAppearance {
+  hairStyle: HairStyleId;
+  beardStyle: BeardStyleId;
+  topStyle: TopStyleId;
+  topColor: string;
+  bottomStyle: BottomStyleId;
+  bottomColor: string;
+  bootsStyle: BootsStyleId;
+  bootsColor: string;
+}
+
 export interface OwnedEquipment {
   armors: ArmorTrim[];
   amulets: AmuletId[];
@@ -104,6 +218,7 @@ export interface CharacterLoadout {
   skinColor?: string;
   bodyType?: CharacterBodyType;
   hairColor?: string;
+  appearance?: CharacterAppearance;
 }
 
 export interface SkillProgress {
@@ -162,21 +277,33 @@ export interface PlayerState {
   activeAction: PlayerActiveAction;
   updatedAt: number;
   progressionBudgetMs?: number;
+  /** Server-accumulated active connected playtime in ms (no idle or double-counting). */
+  playtimeMs?: number;
+  /** Endgame item IDs already announced once in LobbyRoom (idempotency guard). */
+  announcedEndgameItems?: string[];
 }
 
 export type WorldInteractableKind =
   | 'normal_tree'
   | 'oak_tree'
   | 'willow_tree'
+  | 'maple_tree'
   | 'yew_tree'
   | 'magic_tree'
   | 'redwood_tree'
   | 'copper_rock'
+  | 'tin_rock'
   | 'iron_rock'
   | 'coal_rock'
+  | 'gold_rock'
   | 'mithril_rock'
   | 'adamantite_rock'
   | 'runite_rock'
+  | 'blue_mineral_rock'
+  | 'vespene_geyser'
+  | 'rich_mineral_shard_rock'
+  | 'terrazine_vent'
+  | 'khaydarin_crystal_rock'
   | 'rich_mineral_rock'
   | 'fishing_spot_net'
   | 'fishing_spot_fly'
@@ -185,16 +312,20 @@ export type WorldInteractableKind =
   | 'fishing_spot_shark'
   | 'fishing_spot_angler'
   | 'merchant_npc'
+  | 'barber_mirror'
   | 'campfire'
   | 'cooking_range'
   | 'bench'
   | 'radio_booth'
   | 'verdant_dragon'
-  | 'scenic_landmark';
+  | 'scenic_landmark'
+  | 'gather_node';
 
 export interface WorldInteractableNode {
   id: string;
   kind: WorldInteractableKind;
+  /** Canonical resource node kind when kind === 'gather_node' (or legacy alias). */
+  resourceNodeId?: WorldInteractableKind;
   label: string;
   position: { x: number; y: number; z: number };
   infinite: boolean;
@@ -261,6 +392,13 @@ export type LobbyClientMessage =
   | { type: 'chat'; text: string }
   | { type: 'emote'; emoteId: EmoteId }
   | { type: 'light_fire'; x: number; z: number }
+  | {
+      type: 'endgame_equipped';
+      itemId: string;
+      itemName: string;
+      family: EndgameFamily;
+    }
+  | { type: 'activity' }
   | { type: 'ping'; clientNowMs: number };
 
 export type LobbyServerMessage =
@@ -279,8 +417,18 @@ export type LobbyServerMessage =
   | { type: 'player_emote'; playerId: string; emoteId: EmoteId; timestamp: number }
   | { type: 'fire_lit'; fire: WorldFire }
   | { type: 'fire_expired'; fireId: string }
+  | {
+      type: 'endgame_announced';
+      playerId: string;
+      username: string;
+      itemId: string;
+      itemName: string;
+      family: EndgameFamily;
+      timestamp: number;
+    }
   | { type: 'radio_sync'; radio: RadioSyncState }
   | { type: 'pong'; clientNowMs: number; serverNowMs: number }
-  | { type: 'session_replaced'; reason: string };
+  | { type: 'session_replaced'; reason: string }
+  | { type: 'session_idle_expired'; reason: string };
 
 export type SaveSyncStatus = 'saved' | 'saving' | 'unsaved' | 'conflict';

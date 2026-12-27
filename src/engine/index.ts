@@ -44,6 +44,7 @@ export {
   GATHER_SUCCESS_BOUNDS,
   getGatherSuccessChance,
   isGatherNodeKind,
+  resolveGatherNodeKind,
   resolveToolForSkill,
   type CookingRecipe,
   type FiremakingRecipe,
@@ -52,6 +53,7 @@ export {
 } from './recipes';
 
 export {
+  ISSUE18_BUY_ITEMS,
   RESOURCE_SELL_PRICES,
   SHOP_ITEMS,
   STARTER_AMULETS,
@@ -64,11 +66,31 @@ export {
   getBestOwnedToolForSkill,
   getShopItemById,
   getShopItemForEquipment,
+  getTotalSkillLevel,
   isEquipmentOwned,
   meetsEquipmentRequirements,
   type ShopItemSpec,
   type ShopSlot,
 } from './shopCatalog';
+
+export {
+  ENDGAME_ITEM_PRICE_GP,
+  ENDGAME_MIN_PLAYTIME_MS,
+  ISSUE18_ATTEMPTS_PER_HOUR,
+  ISSUE18_MAX_CHANCE,
+  ISSUE18_MAX_UNITS_PER_HOUR,
+  ISSUE18_MIN_CHANCE,
+  ISSUE18_TRY_MS,
+  TARGET_HOURS_TO_99,
+  TARGET_TOLERANCE,
+  TOOL_MULTIPLIERS,
+  computeMultiplicativeChance,
+  getCookBurnChance,
+  getToolMultiplier,
+  runProgressionSimulation,
+  type MiningAlternativeReport,
+  type ProgressionSimulationReport,
+} from './progressionSimulator';
 
 export { type EngineEvent, type GameMessageCategory } from './events';
 

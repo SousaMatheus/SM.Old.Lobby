@@ -441,6 +441,9 @@ export class OakbridgeLobbyWorld {
       bounds.expandByObject(mesh);
     }
     const targetCenter = bounds.getCenter(new THREE.Vector3());
+    const center = nodeGroup.getWorldPosition(new THREE.Vector3());
+    targetCenter.x = center.x;
+    targetCenter.z = center.z;
 
     const originY = preferredHeightY ?? actorPos.y + 1.0;
     const origin = new THREE.Vector3(actorPos.x, originY, actorPos.z);
@@ -680,10 +683,6 @@ export class OakbridgeLobbyWorld {
     this.environment.setGraphicsQuality(tier);
     this.atmosphere.setLowDetail(tier === 'low');
     return tier;
-  }
-
-  triggerNodeHit(nodeId: string): void {
-    this.environment.triggerNodeHit(nodeId);
   }
 
   getCameraYaw(): number {

@@ -1,3 +1,4 @@
+import { IDLE_EXPIRED_MESSAGE, IdleSession } from './idleSession';
 import * as THREE from 'three';
 import {
   AmbientSoundscape,
@@ -31,6 +32,7 @@ import {
 } from './network';
 import {
   CloudflarePlayerRepository,
+  SessionIdleExpiredError,
   SessionRevokedError,
   StateConflictError,
 } from './persistence';
@@ -57,7 +59,6 @@ import {
   ShopModal,
   type ContextMenuOption,
 } from './ui';
-import { getResourceDisplayName } from './ui/icons';
 import {
   OakbridgeLobbyWorld,
   PLAYER_SPAWN_POSITION,
@@ -71,29 +72,39 @@ const ACTION_LABELS: Record<
   normal_tree: { action: 'Chop down', color: '#ffff00' },
   oak_tree: { action: 'Chop down', color: '#ffff00' },
   willow_tree: { action: 'Chop down', color: '#ffff00' },
+  maple_tree: { action: 'Chop down', color: '#fb923c' },
   yew_tree: { action: 'Chop down', color: '#ffff00' },
   magic_tree: { action: 'Chop down', color: '#38bdf8' },
   redwood_tree: { action: 'Chop down', color: '#f97316' },
   copper_rock: { action: 'Mine', color: '#f59e0b' },
+  tin_rock: { action: 'Mine', color: '#cbd5e1' },
   iron_rock: { action: 'Mine', color: '#e2e8f0' },
   coal_rock: { action: 'Mine', color: '#cbd5e1' },
+  gold_rock: { action: 'Mine', color: '#facc15' },
   mithril_rock: { action: 'Mine', color: '#818cf8' },
   adamantite_rock: { action: 'Mine', color: '#4ade80' },
   runite_rock: { action: 'Mine', color: '#00ffff' },
+  blue_mineral_rock: { action: 'Mine', color: '#38bdf8' },
+  vespene_geyser: { action: 'Siphon', color: '#10b981' },
+  rich_mineral_shard_rock: { action: 'Mine', color: '#f59e0b' },
+  terrazine_vent: { action: 'Siphon', color: '#a855f7' },
+  khaydarin_crystal_rock: { action: 'Mine', color: '#22d3ee' },
   rich_mineral_rock: { action: 'Mine', color: '#facc15' },
   fishing_spot_net: { action: 'Net', color: '#00ffff' },
   fishing_spot_fly: { action: 'Lure', color: '#00ffff' },
   fishing_spot_cage: { action: 'Cage', color: '#00ffff' },
   fishing_spot_harpoon: { action: 'Harpoon', color: '#00ffff' },
   fishing_spot_shark: { action: 'Harpoon', color: '#38bdf8' },
-  fishing_spot_angler: { action: 'Harpoon', color: '#facc15' },
+  fishing_spot_angler: { action: 'Cast-rod', color: '#facc15' },
   merchant_npc: { action: 'Trade', color: '#facc15' },
+  barber_mirror: { action: 'Customize', color: '#38bdf8' },
   campfire: { action: 'Cook-at', color: '#ff981f' },
   cooking_range: { action: 'Cook-at', color: '#ff981f' },
   bench: { action: 'Sit-on', color: '#00ff00' },
   radio_booth: { action: 'Tune', color: '#00ffff' },
   verdant_dragon: { action: 'Examine', color: '#ff3b30' },
   scenic_landmark: { action: 'Examine', color: '#38bdf8' },
+  gather_node: { action: 'Gather', color: '#ffff00' },
 };
 
 const SKILL_BADGE_LABELS: Record<SkillId, string> = {
@@ -112,7 +123,7 @@ const CLIP_DRIVEN_SKILLS = new Set<SkillId>([
   'cooking',
 ]);
 
-const MAX_CONTACT_OFFSET_MAGNITUDE = 0.45;
+const MAX_CONTACT_OFFSET_MAGNITUDE = 0.145;
 const REMOTE_SNAP_DISTANCE_SQ = 4.0 * 4.0;
 const REMOTE_SMOOTH_TAU_SEC = 0.08;
 const COOKED_READY_WINDOW_MS = 900;
@@ -354,16 +365,90 @@ export class OldLobbyApp {
     this.hud?.updateRates(xpTotal / hours, gpTotal / hours);
   }
 
-  private async performLogout(): Promise<void> {
-    let pending: Promise<void> | null = null;
-    if (this.saveTimer !== null) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-      pending = this.persistNowAsync();
-    } else if (this.inFlightSave) {
-      pending = this.inFlightSave.catch(() => {});
+  private readonly idle = new IdleSession();
+  private idleWarningShown = false;
+  private lastServerActivitySyncAt = 0;
+  private pendingActivityFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private logoutPending: Promise<void> | null = null;
+  private readonly inputEvents = [
+    'pointerdown',
+    'keydown',
+    'wheel',
+    'pointermove',
+  ] as const;
+  private flushServerActivity(): void {
+    if (this.pendingActivityFlushTimer !== null) {
+      clearTimeout(this.pendingActivityFlushTimer);
+      this.pendingActivityFlushTimer = null;
     }
-    if (pending) {
+    if (this.sessionDisplaced || this.isDisposed || this.logoutPending) return;
+    this.lastServerActivitySyncAt = Date.now();
+    this.network?.sendActivity();
+    void this.repository.reportActivity().then((res) => {
+      if (res.idleExpired && !this.sessionDisplaced) {
+        void this.performLogout(true);
+      }
+    });
+  }
+  private readonly trackInput = (event: Event): void => {
+    if (!event.isTrusted || this.sessionDisplaced) return;
+    if (event.type === 'pointermove' && !(event as PointerEvent).buttons) return;
+    if (event.type === 'keydown' && (event as KeyboardEvent).repeat) return;
+    if (this.checkIdle()) {
+      event.stopImmediatePropagation();
+      return;
+    }
+    const now = Date.now();
+    this.idle.touch(now);
+    this.idleWarningShown = false;
+    const elapsed = now - this.lastServerActivitySyncAt;
+    if (elapsed >= 30_000) {
+      this.flushServerActivity();
+    } else if (this.pendingActivityFlushTimer === null) {
+      this.pendingActivityFlushTimer = setTimeout(
+        () => this.flushServerActivity(),
+        Math.max(1_000, 30_000 - elapsed),
+      );
+    }
+  };
+
+  private checkIdle(): boolean {
+    const now = Date.now();
+    if (!this.sessionDisplaced && this.idle.expired(now)) {
+      void this.performLogout(true);
+    } else if (
+      !this.sessionDisplaced &&
+      !this.idleWarningShown &&
+      this.idle.warningDue(now)
+    ) {
+      this.idleWarningShown = true;
+      this.hud?.addGameMessage?.(
+        'Aviso: sua sessão será encerrada em 1 minuto por inatividade. Interaja para continuar.',
+        'warning',
+      );
+    }
+    return !!this.logoutPending;
+  }
+
+  private performLogout(expired = false): Promise<void> {
+    if (!this.logoutPending) {
+      this.idle.stop();
+      if (this.pendingActivityFlushTimer !== null) {
+        clearTimeout(this.pendingActivityFlushTimer);
+        this.pendingActivityFlushTimer = null;
+      }
+      this.idleWarningShown = false;
+      this.shopModal.close();
+      this.logoutPending = this.finishLogout(expired).finally(() => {
+        this.logoutPending = null;
+      });
+    }
+    return this.logoutPending;
+  }
+
+  private async finishLogout(expired: boolean): Promise<void> {
+    if (this.saveTimer !== null || this.inFlightSave || this.hasUnsavedProgress) {
+      const pending = this.flushPendingSave();
       let timedOut = false;
       await Promise.race([
         pending,
@@ -381,6 +466,7 @@ export class OldLobbyApp {
         );
       }
     }
+    this.saveQueued = false;
     this.accountSessionCounter += 1;
     this.failedSaveRevision = 0;
     await this.repository.logout();
@@ -406,7 +492,7 @@ export class OldLobbyApp {
     this.hud.updatePlayerState(this.engine.getState());
     this.hud.updateAccountStatus('Entrar / Login', false);
     this.creator.close();
-    this.authModal.open('login', null);
+    this.authModal.open('login', null, expired ? IDLE_EXPIRED_MESSAGE : undefined);
   }
 
   private hasSavedProgress(state: PlayerState): boolean {
@@ -433,11 +519,20 @@ export class OldLobbyApp {
 
   public async start(): Promise<void> {
     let existingUser = await this.repository.checkSession();
+    if (existingUser) {
+      this.idle.start(existingUser.id, Date.now(), true);
+      if (this.idle.expired(Date.now())) {
+        this.idle.stop();
+        await this.repository.logout();
+        existingUser = null;
+      }
+    }
     let saved: PlayerState | null = null;
     if (existingUser) {
       try {
         saved = await this.repository.loadPlayer();
       } catch {
+        this.idle.stop();
         await this.repository.logout();
         existingUser = null;
       }
@@ -752,6 +847,7 @@ export class OldLobbyApp {
             const cur = this.engine.getState();
             this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
             this.creator.setLoadout(cur.loadout);
+            this.idle.start(result.user.id, Date.now());
             this.claimSingleTabSession(result.user.id);
             this.reconnectNetwork(cur);
             if (!this.hasSavedProgress(cur)) {
@@ -803,6 +899,7 @@ export class OldLobbyApp {
             const cur = this.engine.getState();
             this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
             this.creator.setLoadout(cur.loadout);
+            this.idle.start(result.user.id, Date.now());
             this.claimSingleTabSession(result.user.id);
             this.reconnectNetwork(cur);
             this.creator.open(cur.loadout, cur.ownedEquipment, cur.skills);
@@ -848,6 +945,7 @@ export class OldLobbyApp {
           const cur = this.engine.getState();
           this.creator.setOwnershipContext(cur.ownedEquipment, cur.skills);
           this.creator.setLoadout(cur.loadout);
+          this.idle.start(result.user.id, Date.now());
           this.claimSingleTabSession(result.user.id);
           this.reconnectNetwork(cur);
           if (!this.hasSavedProgress(cur)) {
@@ -884,13 +982,15 @@ export class OldLobbyApp {
       },
     });
 
+    for (const type of this.inputEvents)
+      window.addEventListener(type, this.trackInput, true);
     window.addEventListener('beforeunload', this.handleBeforeUnload);
     window.addEventListener('pagehide', this.handlePageHide);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.lastFrameTime = performance.now();
     this.lastEngineTickMs = Date.now();
     this.afkHeartbeatId = window.setInterval(() => {
-      if (this.isDisposed) return;
+      if (this.isDisposed || this.checkIdle()) return;
       const now = Date.now();
       const elapsed = now - this.lastEngineTickMs;
       if (document.hidden || elapsed >= 300) {
@@ -966,6 +1066,9 @@ export class OldLobbyApp {
         },
         onSessionReplaced: (reason) => {
           this.handleSessionDisplaced(reason);
+        },
+        onSessionIdleExpired: () => {
+          void this.performLogout(true);
         },
       },
     });
@@ -1049,6 +1152,7 @@ export class OldLobbyApp {
       return;
     }
     this.sessionDisplaced = true;
+    this.idle.stop();
     if (this.saveTimer !== null) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -1176,6 +1280,24 @@ export class OldLobbyApp {
   private applyLoadout(loadout: CharacterLoadout): void {
     this.engine.updateLoadout(loadout, Date.now());
     this.localAvatar.setLoadout(loadout);
+    const state = this.engine.getState();
+    const endgameMeta: Record<
+      string,
+      { name: string; family: 'forja' | 'espora' | 'prisma' }
+    > = {
+      forja_legacy: { name: 'Forja — Legado', family: 'forja' },
+      espora_legacy: { name: 'Espora — Legado', family: 'espora' },
+      prisma_legacy: { name: 'Prisma — Legado', family: 'prisma' },
+    };
+    const meta = endgameMeta[loadout.armorTrim];
+    if (meta && !state.announcedEndgameItems?.includes(loadout.armorTrim)) {
+      const nextAnnounced = [...(state.announcedEndgameItems ?? []), loadout.armorTrim];
+      this.engine.replaceState({
+        ...state,
+        announcedEndgameItems: nextAnnounced,
+      });
+      this.network?.sendEndgameEquipped(loadout.armorTrim, meta.name, meta.family);
+    }
     this.hud.updatePlayerState(this.engine.getState());
     this.scheduleSave();
   }
@@ -1259,6 +1381,12 @@ export class OldLobbyApp {
       return;
     }
 
+    if (node.kind === 'barber_mirror') {
+      const state = this.engine.getState();
+      this.creator.open(state.loadout, state.ownedEquipment, state.skills);
+      return;
+    }
+
     if (node.kind === 'radio_booth') {
       this.hud.setActiveTab('radio');
       this.radio.togglePlay();
@@ -1291,7 +1419,40 @@ export class OldLobbyApp {
       return;
     }
 
-    const events = this.engine.interactWithNode(node.id, now);
+    const tree = node.kind.endsWith('_tree');
+    const rock = node.kind.endsWith('_rock');
+    let stand: { x: number; z: number } | undefined;
+    if (tree || rock) {
+      const pos = this.engine.getState().position;
+      const tip = IMPACT_REFERENCE_TIPS[tree ? 'talho' : 'veio'];
+      const direction = Math.atan2(pos.x - node.position.x, pos.z - node.position.z);
+      for (let i = 0; i < 16 && !stand; i++) {
+        const angle = direction + (Math.ceil(i / 2) * (i % 2 ? 1 : -1) * Math.PI) / 8;
+        const x = Math.sin(angle);
+        const z = Math.cos(angle);
+        const origin = new THREE.Vector3(
+          node.position.x + x * 3,
+          0,
+          node.position.z + z * 3,
+        );
+        const hit = this.world.resolveSkillContactPoint(
+          node.id,
+          origin,
+          node.position.y + tip.y,
+        );
+        if (!hit) continue;
+        for (let j = 0; j <= 3; j++) {
+          const reach = tip.z + j * 0.025;
+          const px = hit.point.x + x * reach;
+          const pz = hit.point.z + z * reach;
+          if (this.world.isWalkable(px, pz)) {
+            stand = { x: px, z: pz };
+            break;
+          }
+        }
+      }
+    }
+    const events = this.engine.interactWithNode(node.id, now, { stand });
     this.processEngineEvents(events);
   }
 
@@ -1299,15 +1460,18 @@ export class OldLobbyApp {
     this.shopModal.open(this.engine.getState(), tab);
   }
 
-  private async flushSaveBeforeShop(): Promise<void> {
+  private async flushPendingSave(): Promise<void> {
+    const session = this.accountSessionCounter;
+    const revision = this.saveRevision;
     if (this.saveTimer !== null) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    if (this.inFlightSave) {
+    while (this.inFlightSave) {
       await this.inFlightSave;
+      if (session !== this.accountSessionCounter || this.isDisposed) return;
     }
-    await this.persistNowAsync();
+    if (revision === this.saveRevision) await this.persistNowAsync();
   }
 
   private applyAuthoritativeShopState(nextState: PlayerState, message?: string): void {
@@ -1334,11 +1498,14 @@ export class OldLobbyApp {
     itemId: ResourceItemId,
     quantity: number | 'all',
   ): Promise<void> {
+    const session = this.accountSessionCounter;
     this.shopModal.setBusy(true);
     try {
-      await this.flushSaveBeforeShop();
+      await this.flushPendingSave();
+      if (session !== this.accountSessionCounter || this.logoutPending) return;
       const beforeCoins = this.engine.getState().coins ?? 0;
       const res = await this.repository.sellResource(itemId, quantity);
+      if (session !== this.accountSessionCounter || this.logoutPending) return;
       if (res.ok && res.state) {
         const delta = (res.state.coins ?? 0) - beforeCoins;
         this.sound.playCoinJingle();
@@ -1365,11 +1532,14 @@ export class OldLobbyApp {
   }
 
   private async handleSellAll(): Promise<void> {
+    const session = this.accountSessionCounter;
     this.shopModal.setBusy(true);
     try {
-      await this.flushSaveBeforeShop();
+      await this.flushPendingSave();
+      if (session !== this.accountSessionCounter || this.logoutPending) return;
       const beforeCoins = this.engine.getState().coins ?? 0;
       const res = await this.repository.sellAllResources();
+      if (session !== this.accountSessionCounter || this.logoutPending) return;
       if (res.ok && res.state) {
         const delta = (res.state.coins ?? 0) - beforeCoins;
         this.sound.playCoinJingle();
@@ -1396,11 +1566,14 @@ export class OldLobbyApp {
   }
 
   private async handleBuyItem(shopItemId: string): Promise<void> {
+    const session = this.accountSessionCounter;
     this.shopModal.setBusy(true);
     try {
-      await this.flushSaveBeforeShop();
+      await this.flushPendingSave();
+      if (session !== this.accountSessionCounter || this.logoutPending) return;
       const beforeCoins = this.engine.getState().coins ?? 0;
       const res = await this.repository.buyShopItem(shopItemId, true);
+      if (session !== this.accountSessionCounter || this.logoutPending) return;
       if (res.ok && res.state) {
         const delta = (res.state.coins ?? 0) - beforeCoins;
         this.sound.playCoinJingle();
@@ -1688,7 +1861,6 @@ export class OldLobbyApp {
   private handleLocalSkillMarkerEvents(
     frameResult: SkillAnimationFrameResult,
     actionType: CharacterActionType,
-    targetNodeId: string | null,
     nodeKind: WorldInteractableKind | null,
     contact: CachedContactResult | null,
     waterSurfaceY: number,
@@ -1705,7 +1877,7 @@ export class OldLobbyApp {
     const surfacePos = contact?.point ?? frameResult.contactWorldPos ?? fallbackPos;
     const surfaceNormal = contact?.normal ?? undefined;
     const toolPos = frameResult.contactWorldPos ?? contact?.point ?? fallbackPos;
-    const waterSrc = frameResult.contactWorldPos ?? contact?.point ?? fallbackPos;
+    const waterSrc = toolPos;
     const waterPos = this.tempWaterContactPos.set(
       waterSrc.x,
       waterSurfaceY,
@@ -1716,9 +1888,6 @@ export class OldLobbyApp {
     for (const marker of events) {
       switch (marker) {
         case 'corte':
-          if (targetNodeId) {
-            this.world.triggerNodeHit(targetNodeId);
-          }
           this.world.spawnContactEffect('wood_chips', surfacePos, {
             normal: surfaceNormal,
             nodeKind: resolvedNodeKind,
@@ -1727,9 +1896,6 @@ export class OldLobbyApp {
           this.sound.playSkillTick('woodcutting', false, resolvedNodeKind);
           break;
         case 'pedra':
-          if (targetNodeId) {
-            this.world.triggerNodeHit(targetNodeId);
-          }
           this.world.spawnContactEffect('ore_sparks', surfacePos, {
             normal: surfaceNormal,
             nodeKind: resolvedNodeKind,
@@ -1842,11 +2008,6 @@ export class OldLobbyApp {
           ) {
             this.sound.playSkillTick(ev.skill, true, effectiveNodeKind);
           }
-          this.world.spawnFloatingPopup(
-            { x: playerPos.x, y: playerPos.y + 2.55, z: playerPos.z },
-            `+1 ${getResourceDisplayName(ev.itemId)}`,
-            'item',
-          );
           shouldPersist = true;
           break;
         case 'item_consumed':
@@ -1910,6 +2071,10 @@ export class OldLobbyApp {
   private readonly tick = (frameTime: number): void => {
     if (this.isDisposed) return;
 
+    if (this.checkIdle()) {
+      this.rafId = window.requestAnimationFrame(this.tick);
+      return;
+    }
     const dtSec = Math.min(
       0.1,
       Math.max(0.001, (frameTime - this.lastFrameTime) / 1000),
@@ -1921,7 +2086,11 @@ export class OldLobbyApp {
     this.lastEngineTickMs = now;
 
     // WASD movement overrides click-to-walk smoothly
-    if (!this.creator.isOpen() && !this.authModal.isOpen()) {
+    if (
+      !this.creator.isOpen() &&
+      !this.authModal.isOpen() &&
+      !this.shopModal.isOpen()
+    ) {
       const move = this.world.getMovementInput();
       if (move.dx !== 0 || move.dz !== 0) {
         const state = this.engine.getState();
@@ -2045,7 +2214,6 @@ export class OldLobbyApp {
     this.handleLocalSkillMarkerEvents(
       localFrameResult,
       actionType,
-      targetNodeId,
       nodeKind,
       contact,
       waterSurfaceY,
@@ -2213,6 +2381,10 @@ export class OldLobbyApp {
       })
       .catch((err) => {
         if (this.isDisposed || this.accountSessionCounter !== sessionCounter) return;
+        if (err instanceof SessionIdleExpiredError) {
+          void this.performLogout(true);
+          return;
+        }
         if (err instanceof SessionRevokedError) {
           this.handleSessionDisplaced(err.message);
           return;
@@ -2301,7 +2473,12 @@ export class OldLobbyApp {
   }
 
   private flushKeepaliveSave(): void {
-    if (this.sessionDisplaced || !this.repository.isAuthenticated()) {
+    this.idle.persist();
+    if (
+      this.logoutPending ||
+      this.sessionDisplaced ||
+      !this.repository.isAuthenticated()
+    ) {
       return;
     }
     this.repository.savePlayerKeepalive(this.engine.getState());
@@ -2316,6 +2493,7 @@ export class OldLobbyApp {
   };
 
   private readonly handleVisibilityChange = (): void => {
+    if (this.checkIdle()) return;
     if (document.visibilityState === 'hidden') {
       this.flushKeepaliveSave();
     } else if (document.visibilityState === 'visible') {
@@ -2325,6 +2503,13 @@ export class OldLobbyApp {
 
   public dispose(): void {
     this.isDisposed = true;
+    this.idle.stop();
+    if (this.pendingActivityFlushTimer !== null) {
+      clearTimeout(this.pendingActivityFlushTimer);
+      this.pendingActivityFlushTimer = null;
+    }
+    for (const type of this.inputEvents)
+      window.removeEventListener(type, this.trackInput, true);
     this.versionWatcher?.stop();
     this.versionWatcher = null;
     this.dismissUpdateBanner();

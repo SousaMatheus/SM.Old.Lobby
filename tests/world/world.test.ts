@@ -67,7 +67,7 @@ describe('Oakbridge + Lofi Lobby 3D World Layout & Interactables', () => {
     expect(kinds.has('fishing_spot_angler')).toBe(true);
     expect(kinds.has('cooking_range')).toBe(true);
     expect(kinds.has('bench')).toBe(true);
-    expect(kinds.has('radio_booth')).toBe(true);
+    expect(kinds.has('radio_booth')).toBe(false);
     expect(kinds.has('verdant_dragon')).toBe(true);
     expect(kinds.has('scenic_landmark')).toBe(true);
 
@@ -483,26 +483,23 @@ describe('Procedural 3D Environment & Cindermaw Dragon Rig', () => {
     disposeMaterialPalette(palette);
   });
 
-  it('shakes a resource node on triggerNodeHit and settles back to base position', () => {
+  it('keeps trunks and rocks planted through repeated gathering cycles', () => {
     const palette = createWorldMaterialPalette();
     const env = buildOakbridgeEnvironment(palette);
-    const treeNode = STATIC_WORLD_NODES.find((n) => n.kind === 'yew_tree');
-    expect(treeNode).toBeDefined();
-    const treeObj = env.root.getObjectByName(treeNode!.id);
-    expect(treeObj).toBeDefined();
-    const baseX = treeObj!.position.x;
-    const baseZ = treeObj!.position.z;
-
-    env.triggerNodeHit(treeNode!.id);
-    env.update(0.1, 0.03, 0.5);
-    expect(treeObj!.scale.y).toBeLessThan(1);
-
-    // Advance past 0.22s shake duration so node returns cleanly to exact base transform
-    env.update(0.5, 0.3, 0.5);
-    expect(treeObj!.position.x).toBe(baseX);
-    expect(treeObj!.position.z).toBe(baseZ);
-    expect(treeObj!.scale.y).toBe(1);
-
+    const nodes = STATIC_WORLD_NODES.filter((n) => /_(tree|rock)$/.test(n.kind));
+    const objects = nodes.map((n) => env.root.getObjectByName(n.id)!);
+    expect(objects.length).toBeGreaterThan(1);
+    const before = objects.map((o) => {
+      o.updateMatrix();
+      return o.matrix.clone();
+    });
+    for (let step = 1; step <= 90; step++) {
+      env.update(step / 30, 1 / 30, 0.5);
+      objects.forEach((o, i) => {
+        o.updateMatrix();
+        expect(o.matrix.equals(before[i])).toBe(true);
+      });
+    }
     env.dispose();
     disposeMaterialPalette(palette);
   });

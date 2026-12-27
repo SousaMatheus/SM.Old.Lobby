@@ -9,6 +9,7 @@ import {
 } from './auth';
 import type { PlayerState } from '../src/types/contracts';
 import {
+  SESSION_IDLE_LIMIT_MS,
   countUsers,
   createGithubUser,
   createSession,
@@ -23,8 +24,10 @@ import {
   getPlayerStateRow,
   insertPlayerStateJsonIfAbsent,
   savePlayerSnapshot,
+  touchSessionActivity,
   upsertPlayerStateJson,
   upsertPlayerStateJsonIfUnchanged,
+  validateSessionStatus,
   type D1DatabaseLike,
 } from './db';
 import {
@@ -184,6 +187,7 @@ async function kickExistingLobbySession(
   env: WorkerEnv,
   userId: string,
   reason: string,
+  tokenHash?: string,
 ): Promise<void> {
   if (!env.LOBBY_ROOM) {
     return;
@@ -194,7 +198,7 @@ async function kickExistingLobbySession(
       new Request('https://lobby.internal/internal/kick', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, reason }),
+        body: JSON.stringify({ userId, reason, ...(tokenHash ? { tokenHash } : {}) }),
       }),
     );
   } catch {
@@ -317,6 +321,8 @@ export async function handleApiRequest(
         user: { id: userId, username: check.username },
         token: rawToken,
         state: cleanState,
+        serverNowMs: nowMs,
+        idleExpiresAt: nowMs + SESSION_IDLE_LIMIT_MS,
       },
       201,
       {
@@ -376,6 +382,8 @@ export async function handleApiRequest(
       {
         user: { id: user.id, username: user.username },
         token: rawToken,
+        serverNowMs: nowMs,
+        idleExpiresAt: nowMs + SESSION_IDLE_LIMIT_MS,
       },
       200,
       {
@@ -562,6 +570,8 @@ export async function handleApiRequest(
           avatarUrl: user.avatar_url ?? null,
         },
         state,
+        serverNowMs: nowMs,
+        idleExpiresAt: nowMs + SESSION_IDLE_LIMIT_MS,
       },
       200,
       {
@@ -578,7 +588,16 @@ export async function handleApiRequest(
     const rawToken = extractSessionToken(request);
     if (rawToken) {
       const tokenHash = await sha256Hex(rawToken);
+      const existingSession = await findValidSession(env.DB, tokenHash, nowMs);
       await deleteSession(env.DB, tokenHash);
+      if (existingSession) {
+        await kickExistingLobbySession(
+          env,
+          existingSession.user_id,
+          'Sessão encerrada.',
+          tokenHash,
+        );
+      }
     }
     return jsonResponse(request, { ok: true }, 200, {
       'Set-Cookie': makeSessionCookie(request, '', 0),
@@ -592,9 +611,38 @@ export async function handleApiRequest(
   }
 
   const tokenHash = await sha256Hex(rawToken);
-  const session = await findValidSession(env.DB, tokenHash, nowMs);
-  if (!session) {
+  const sessionCheck = await validateSessionStatus(env.DB, tokenHash, nowMs);
+  if (sessionCheck.status === 'idle_expired') {
+    await deleteSession(env.DB, tokenHash);
+    return jsonResponse(
+      request,
+      {
+        error: 'Sessão encerrada após 35 minutos sem interação.',
+        code: 'session_idle_expired',
+      },
+      401,
+      {
+        'Set-Cookie': makeSessionCookie(request, '', 0),
+      },
+    );
+  }
+  if (sessionCheck.status !== 'valid') {
     return jsonResponse(request, { error: 'Session expired or invalid.' }, 401);
+  }
+  const { session, idleExpiresAt } = sessionCheck;
+
+  if (path === '/api/session/activity' && request.method === 'POST') {
+    await touchSessionActivity(env.DB, tokenHash, nowMs);
+    const nextIdleExpiresAt = Math.min(
+      session.expires_at,
+      nowMs + SESSION_IDLE_LIMIT_MS,
+    );
+    return jsonResponse(request, {
+      ok: true,
+      serverNowMs: nowMs,
+      idleExpiresAt: nextIdleExpiresAt,
+      sessionExpiresAt: session.expires_at,
+    });
   }
 
   if (path === '/api/auth/me' && request.method === 'GET') {
@@ -605,6 +653,8 @@ export async function handleApiRequest(
         ...(session.github_login ? { githubLogin: session.github_login } : {}),
         ...(session.avatar_url ? { avatarUrl: session.avatar_url } : {}),
       },
+      serverNowMs: nowMs,
+      idleExpiresAt,
     });
   }
 
@@ -779,6 +829,7 @@ export async function handleApiRequest(
     return jsonResponse(request, {
       ok: true,
       state: tx.state,
+      revision: tx.state.updatedAt,
       gpDelta: tx.gpDelta,
       message: tx.message,
     });
@@ -834,6 +885,7 @@ export async function handleApiRequest(
     return jsonResponse(request, {
       ok: true,
       state: tx.state,
+      revision: tx.state.updatedAt,
       gpDelta: tx.gpDelta,
       message: tx.message,
     });
@@ -871,16 +923,30 @@ export default {
       const forwardedHeaders = new Headers(request.headers);
       forwardedHeaders.delete('X-Auth-User-Id');
       forwardedHeaders.delete('X-Auth-Username');
+      forwardedHeaders.delete('X-Auth-Session-Hash');
+      forwardedHeaders.delete('X-Auth-Idle-Expires-At');
 
       const wsToken = extractSessionToken(request, true);
       if (wsToken && env.DB) {
+        const nowMs = Date.now();
         const tokenHash = await sha256Hex(wsToken);
-        const session = await findValidSession(env.DB, tokenHash, Date.now());
-        if (!session) {
+        const sessionCheck = await validateSessionStatus(env.DB, tokenHash, nowMs);
+        if (sessionCheck.status === 'idle_expired') {
+          await deleteSession(env.DB, tokenHash);
+          return new Response('Sessão encerrada após 35 minutos sem interação.', {
+            status: 401,
+          });
+        }
+        if (sessionCheck.status !== 'valid') {
           return new Response('Session expired or invalid.', { status: 401 });
         }
-        forwardedHeaders.set('X-Auth-User-Id', session.user_id);
-        forwardedHeaders.set('X-Auth-Username', session.username);
+        forwardedHeaders.set('X-Auth-User-Id', sessionCheck.session.user_id);
+        forwardedHeaders.set('X-Auth-Username', sessionCheck.session.username);
+        forwardedHeaders.set('X-Auth-Session-Hash', tokenHash);
+        forwardedHeaders.set(
+          'X-Auth-Idle-Expires-At',
+          String(sessionCheck.idleExpiresAt),
+        );
       }
 
       const forwardedRequest = new Request(request, { headers: forwardedHeaders });

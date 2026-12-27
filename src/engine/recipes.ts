@@ -15,15 +15,23 @@ export type GatherNodeKind =
   | 'normal_tree'
   | 'oak_tree'
   | 'willow_tree'
+  | 'maple_tree'
   | 'yew_tree'
   | 'magic_tree'
   | 'redwood_tree'
   | 'copper_rock'
+  | 'tin_rock'
   | 'iron_rock'
   | 'coal_rock'
+  | 'gold_rock'
   | 'mithril_rock'
   | 'adamantite_rock'
   | 'runite_rock'
+  | 'blue_mineral_rock'
+  | 'vespene_geyser'
+  | 'rich_mineral_shard_rock'
+  | 'terrazine_vent'
+  | 'khaydarin_crystal_rock'
   | 'rich_mineral_rock'
   | 'fishing_spot_net'
   | 'fishing_spot_fly'
@@ -48,7 +56,7 @@ export interface GatherRecipe {
 }
 
 export const GATHER_RECIPES: Record<GatherNodeKind, GatherRecipe> = {
-  // Woodcutting (6 tiers)
+  // Woodcutting (7 tiers)
   normal_tree: {
     nodeKind: 'normal_tree',
     skill: 'woodcutting',
@@ -81,6 +89,17 @@ export const GATHER_RECIPES: Record<GatherNodeKind, GatherRecipe> = {
     maxSuccess: 0.6,
     startMessage: 'You swing your axe at the willow tree.',
     acquireMessage: 'You get some willow logs (Noted).',
+  },
+  maple_tree: {
+    nodeKind: 'maple_tree',
+    skill: 'woodcutting',
+    produces: 'maple_logs',
+    requiredLevel: 45,
+    xp: 100,
+    baseSuccess: 0.28,
+    maxSuccess: 0.52,
+    startMessage: 'You swing your axe at the autumn maple tree.',
+    acquireMessage: 'You get some maple logs (Noted).',
   },
   yew_tree: {
     nodeKind: 'yew_tree',
@@ -116,7 +135,7 @@ export const GATHER_RECIPES: Record<GatherNodeKind, GatherRecipe> = {
     acquireMessage: 'You get some redwood logs (Noted).',
   },
 
-  // Mining (7 tiers — OSRS + StarCraft II Minerals)
+  // Mining (8 classic + 5 industrial equivalents + 1 legacy)
   copper_rock: {
     nodeKind: 'copper_rock',
     skill: 'mining',
@@ -127,6 +146,17 @@ export const GATHER_RECIPES: Record<GatherNodeKind, GatherRecipe> = {
     maxSuccess: 0.66,
     startMessage: 'You swing your pick at the copper rock.',
     acquireMessage: 'You manage to mine some copper ore (Noted).',
+  },
+  tin_rock: {
+    nodeKind: 'tin_rock',
+    skill: 'mining',
+    produces: 'tin_ore',
+    requiredLevel: 1,
+    xp: 17.5,
+    baseSuccess: 0.4,
+    maxSuccess: 0.66,
+    startMessage: 'You swing your pick at the tin rock.',
+    acquireMessage: 'You manage to mine some tin ore (Noted).',
   },
   iron_rock: {
     nodeKind: 'iron_rock',
@@ -149,6 +179,17 @@ export const GATHER_RECIPES: Record<GatherNodeKind, GatherRecipe> = {
     maxSuccess: 0.56,
     startMessage: 'You swing your pick at the coal rock.',
     acquireMessage: 'You manage to mine some coal (Noted).',
+  },
+  gold_rock: {
+    nodeKind: 'gold_rock',
+    skill: 'mining',
+    produces: 'gold_ore',
+    requiredLevel: 40,
+    xp: 65,
+    baseSuccess: 0.27,
+    maxSuccess: 0.5,
+    startMessage: 'You swing your pick at the gold rock.',
+    acquireMessage: 'You manage to mine some gold ore (Noted).',
   },
   mithril_rock: {
     nodeKind: 'mithril_rock',
@@ -183,6 +224,66 @@ export const GATHER_RECIPES: Record<GatherNodeKind, GatherRecipe> = {
     maxSuccessCap: 0.42,
     startMessage: 'You swing your pick at the runite mineral crystal.',
     acquireMessage: 'You manage to mine some runite ore (Noted).',
+  },
+  blue_mineral_rock: {
+    nodeKind: 'blue_mineral_rock',
+    skill: 'mining',
+    produces: 'blue_mineral_shard',
+    requiredLevel: 1,
+    xp: 17.5,
+    baseSuccess: 0.4,
+    maxSuccess: 0.66,
+    startMessage: 'You chip at the blue mineral crystal.',
+    acquireMessage: 'You harvest a Blue Mineral Shard (Noted).',
+  },
+  vespene_geyser: {
+    nodeKind: 'vespene_geyser',
+    skill: 'mining',
+    produces: 'vespene_canister',
+    requiredLevel: 40,
+    requiredTool: 'gas_siphon',
+    requiredToolLabel: 'Gas Siphon',
+    xp: 65,
+    baseSuccess: 0.27,
+    maxSuccess: 0.5,
+    startMessage: 'You connect your Gas Siphon to the emerald vespene geyser.',
+    acquireMessage: 'You seal a Vespene Canister (Noted).',
+  },
+  rich_mineral_shard_rock: {
+    nodeKind: 'rich_mineral_shard_rock',
+    skill: 'mining',
+    produces: 'rich_mineral_shard',
+    requiredLevel: 55,
+    xp: 80,
+    baseSuccess: 0.24,
+    maxSuccess: 0.45,
+    startMessage: 'You strike the amber rich mineral vein.',
+    acquireMessage: 'You harvest a Rich Mineral Shard (Noted).',
+  },
+  terrazine_vent: {
+    nodeKind: 'terrazine_vent',
+    skill: 'mining',
+    produces: 'terrazine_canister',
+    requiredLevel: 70,
+    requiredTool: 'gas_siphon',
+    requiredToolLabel: 'Gas Siphon',
+    xp: 95,
+    baseSuccess: 0.2,
+    maxSuccess: 0.38,
+    startMessage: 'You siphon violet vapor from the terrazine fissure.',
+    acquireMessage: 'You seal a Terrazine Canister (Noted).',
+  },
+  khaydarin_crystal_rock: {
+    nodeKind: 'khaydarin_crystal_rock',
+    skill: 'mining',
+    produces: 'khaydarin_crystal',
+    requiredLevel: 85,
+    xp: 125,
+    baseSuccess: 0.16,
+    maxSuccess: 0.28,
+    maxSuccessCap: 0.42,
+    startMessage: 'You strike the resonant Khaydarin monolith.',
+    acquireMessage: 'You harvest a Khaydarin Crystal (Noted).',
   },
   rich_mineral_rock: {
     nodeKind: 'rich_mineral_rock',
@@ -268,12 +369,12 @@ export const GATHER_RECIPES: Record<GatherNodeKind, GatherRecipe> = {
     skill: 'fishing',
     produces: 'raw_anglerfish',
     requiredLevel: 82,
-    requiredTool: 'harpoon',
-    requiredToolLabel: 'Harpoon',
-    xp: 135,
+    requiredTool: 'fishing_rod',
+    requiredToolLabel: 'Heavy Fishing Rod',
+    xp: 120,
     baseSuccess: 0.18,
     maxSuccess: 0.38,
-    startMessage: 'You cast into the bioluminescent river current.',
+    startMessage: 'You cast your heavy rod into the bioluminescent river current.',
     acquireMessage: 'You haul up a raw anglerfish (Noted).',
   },
 };
@@ -331,7 +432,7 @@ export const COOKING_RECIPES: Record<CookableFishId, CookingRecipe> = {
   raw_anglerfish: {
     rawItem: 'raw_anglerfish',
     cookedItem: 'anglerfish',
-    requiredLevel: 82,
+    requiredLevel: 84,
     xp: 230,
     startMessage: 'You begin cooking your raw anglerfish...',
     cookedMessage: 'You successfully cook an anglerfish (Noted).',
@@ -371,6 +472,14 @@ export const FIREMAKING_RECIPES: Record<LogItemId, FiremakingRecipe> = {
     fireDurationMs: 80_000,
     startMessage: 'You attempt to light the willow logs.',
     litMessage: 'The fire catches and the willow logs begin to burn.',
+  },
+  maple_logs: {
+    consumes: 'maple_logs',
+    requiredLevel: 45,
+    xp: 135,
+    fireDurationMs: 85_000,
+    startMessage: 'You attempt to light the maple logs.',
+    litMessage: 'Warm amber flames crackle across the maple logs.',
   },
   yew_logs: {
     consumes: 'yew_logs',
@@ -412,6 +521,7 @@ export const COOKING_MESSAGES = {
   noHeatSource: 'You need an active campfire or cooking range to cook fish.',
   fireExpired: 'The fire has gone out.',
   outOfFish: 'You have run out of cookable raw fish.',
+  burnedFish: 'Oops! You accidentally burnt the fish.',
 } as const;
 
 export const GATHER_SUCCESS_BOUNDS: Record<
@@ -439,7 +549,11 @@ export function getGatherSuccessChance(
   const progress = Math.max(0, Math.min(1, (clamped - recipe.requiredLevel) / span));
   let chance = recipe.baseSuccess + (recipe.maxSuccess - recipe.baseSuccess) * progress;
 
-  if (recipe.skill === 'woodcutting' || recipe.skill === 'mining') {
+  if (
+    recipe.skill === 'woodcutting' ||
+    recipe.skill === 'mining' ||
+    recipe.skill === 'fishing'
+  ) {
     const bonus = heldTool ? (TOOL_GATHER_BONUS[heldTool] ?? 0) : 0;
     chance += bonus;
   }
@@ -452,6 +566,19 @@ export function isGatherNodeKind(
   kind: WorldInteractableNode['kind'],
 ): kind is GatherNodeKind {
   return kind in GATHER_RECIPES;
+}
+
+export function resolveGatherNodeKind(
+  node: Pick<WorldInteractableNode, 'kind' | 'resourceNodeId'>,
+): GatherNodeKind | null {
+  if (
+    node.kind === 'gather_node' &&
+    node.resourceNodeId &&
+    isGatherNodeKind(node.resourceNodeId)
+  ) {
+    return node.resourceNodeId;
+  }
+  return isGatherNodeKind(node.kind) ? node.kind : null;
 }
 
 /**

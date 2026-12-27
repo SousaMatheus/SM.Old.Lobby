@@ -249,7 +249,7 @@ export class AmbientSoundscape {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 1, now, 0.08);
     }
     if (this.rainGain) {
-      this.rainGain.gain.setTargetAtTime(this.levels.rain * 0.22, now, 0.12);
+      this.rainGain.gain.setTargetAtTime(this.levels.rain * 0.22, now, 1.45);
     }
     if (this.campfireGain) {
       this.campfireGain.gain.setTargetAtTime(this.levels.campfire * 0.28, now, 0.12);

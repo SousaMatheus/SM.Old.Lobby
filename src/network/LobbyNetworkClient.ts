@@ -36,9 +36,11 @@ export interface LobbyNetworkCallbacks {
   onFireExpired?: (fireId: string) => void;
   onRadioSync?: (radio: RadioSyncState) => void;
   onSessionReplaced?: (reason: string) => void;
+  onSessionIdleExpired?: (reason: string) => void;
 }
 
 export const WS_CLOSE_SESSION_REPLACED = 4009;
+export const WS_CLOSE_SESSION_IDLE = 4010;
 
 export interface LobbyNetworkClientOptions {
   url?: string;
@@ -236,6 +238,22 @@ export class LobbyNetworkClient {
     return fire;
   }
 
+  sendActivity(): void {
+    if (this.status === 'connected') {
+      this.sendMessage({ type: 'activity' });
+    }
+  }
+
+  sendEndgameEquipped(
+    itemId: string,
+    itemName: string,
+    family: 'forja' | 'espora' | 'prisma',
+  ): void {
+    if (this.status === 'connected') {
+      this.sendMessage({ type: 'endgame_equipped', itemId, itemName, family });
+    }
+  }
+
   private buildSocketUrl(): string {
     if (!this.sessionToken) {
       return this.url;
@@ -250,6 +268,15 @@ export class LobbyNetworkClient {
     if (!this.sessionReplacedNotified) {
       this.sessionReplacedNotified = true;
       this.callbacks.onSessionReplaced?.(reason);
+    }
+  }
+
+  private notifySessionIdleExpired(reason: string): void {
+    this.manuallyDisconnected = true;
+    this.clearReconnectTimer();
+    if (!this.sessionReplacedNotified) {
+      this.sessionReplacedNotified = true;
+      this.callbacks.onSessionIdleExpired?.(reason);
     }
   }
 
@@ -288,6 +315,14 @@ export class LobbyNetworkClient {
       ws.addEventListener('close', (event) => {
         this.socket = null;
         this.remotePlayers.clear();
+        if (event && event.code === WS_CLOSE_SESSION_IDLE) {
+          this.setStatus('offline');
+          this.notifySessionIdleExpired(
+            event.reason ||
+              'Sua sessão foi encerrada após 35 minutos de inatividade. Entre novamente para continuar sua aventura.',
+          );
+          return;
+        }
         if (event && event.code === WS_CLOSE_SESSION_REPLACED) {
           this.setStatus('offline');
           this.notifySessionReplaced(
@@ -418,6 +453,30 @@ export class LobbyNetworkClient {
         }
         this.remotePlayers.clear();
         this.setStatus('offline');
+        break;
+      }
+      case 'session_idle_expired': {
+        this.notifySessionIdleExpired(
+          msg.reason ||
+            'Sua sessão foi encerrada após 35 minutos de inatividade. Entre novamente para continuar sua aventura.',
+        );
+        if (this.socket) {
+          this.socket.close();
+          this.socket = null;
+        }
+        this.remotePlayers.clear();
+        this.setStatus('offline');
+        break;
+      }
+      case 'endgame_announced': {
+        this.callbacks.onChatMessage?.({
+          id: `endgame-${msg.timestamp}-${msg.playerId}`,
+          senderId: msg.playerId,
+          username: 'Oakbridge',
+          combatLevel: 3,
+          text: `🏆 ${msg.username} equipou ${msg.itemName}!`,
+          timestamp: msg.timestamp,
+        });
         break;
       }
       case 'pong':
