@@ -1,5 +1,7 @@
 export {
   OakbridgeLobbyWorld,
+  resolveGraphicsQualityTier,
+  type GraphicsQualityMode,
   type OakbridgeLobbyWorldCallbacks,
   type WorldRaycastHit,
 } from './OakbridgeLobbyWorld';

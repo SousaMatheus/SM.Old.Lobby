@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { SkillId } from '../types/contracts';
+import type { SkillId, WorldInteractableKind } from '../types/contracts';
 
 interface ParticleItem {
   mesh: THREE.Mesh;
@@ -27,12 +27,28 @@ const PARTICLE_COLORS: Record<SkillId, number[]> = {
   cooking: [0xf1f5f9, 0xe2e8f0, 0xfef3c7],
 };
 
+const TIER_PARTICLE_COLORS: Partial<Record<WorldInteractableKind, number[]>> = {
+  normal_tree: [0x8b5a2b, 0x65a30d, 0xa16207],
+  oak_tree: [0x7c4a1d, 0x4d7c0f, 0x9a6434],
+  willow_tree: [0x6b5b43, 0x84cc16, 0x4d7c0f],
+  yew_tree: [0x5c3a1f, 0x3f6212, 0x784f2c],
+  magic_tree: [0xc084fc, 0x38bdf8, 0xe879f9],
+  redwood_tree: [0xdc2626, 0xf59e0b, 0x991b1b],
+  copper_rock: [0xd97706, 0xf59e0b, 0x92400e],
+  iron_rock: [0x94a3b8, 0x64748b, 0xcbd5e1],
+  coal_rock: [0x334155, 0x475569, 0x1e293b],
+  mithril_rock: [0x4f46e5, 0x818cf8, 0x3730a3],
+  adamantite_rock: [0x16a34a, 0x4ade80, 0x15803d],
+  runite_rock: [0x38bdf8, 0x7dd3fc, 0x0ea5e9],
+  rich_mineral_rock: [0xfacc15, 0xfde047, 0x38bdf8],
+};
+
 const LEVEL_UP_COLORS = [0xfacc15, 0x38bdf8, 0xfde047, 0x7dd3fc, 0xffffff];
 
 /**
  * Lightweight pooled-geometry 3D skilling impact & feedback particles:
- * - woodcutting: flying wood chips
- * - mining: cyan & gold mineral crystal shards
+ * - woodcutting: flying wood chips (tier-colored for Magic/Redwood/Oak/etc.)
+ * - mining: mineral & ore shards matching rock tier
  * - fishing: water splash droplets
  * - firemaking: orange flint sparks
  * - cooking: rising steam puffs
@@ -74,20 +90,33 @@ export class SkillParticleSystem {
         group.add(new THREE.Mesh(this.sparkGeo, this.getMaterial(color)));
       }
     }
+    for (const palette of Object.values(TIER_PARTICLE_COLORS)) {
+      if (!palette) continue;
+      for (const color of palette) {
+        group.add(new THREE.Mesh(this.chipGeo, this.getMaterial(color)));
+      }
+    }
     for (const color of LEVEL_UP_COLORS) {
       group.add(new THREE.Mesh(this.crystalShardGeo, this.getMaterial(color)));
     }
     return group;
   }
 
-  public spawn(skill: SkillId, origin: { x: number; y?: number; z: number }): void {
-    const palette = PARTICLE_COLORS[skill];
+  public spawn(
+    skill: SkillId,
+    origin: { x: number; y?: number; z: number },
+    nodeKind?: WorldInteractableKind,
+  ): void {
+    const palette =
+      (nodeKind ? TIER_PARTICLE_COLORS[nodeKind] : undefined) ?? PARTICLE_COLORS[skill];
     const count = skill === 'mining' ? 9 : skill === 'cooking' ? 5 : 6;
     const baseY = (origin.y ?? 0) + (skill === 'firemaking' ? 0.35 : 0.95);
 
     const geo =
       skill === 'woodcutting'
-        ? this.chipGeo
+        ? nodeKind === 'magic_tree'
+          ? this.sparkGeo
+          : this.chipGeo
         : skill === 'mining'
           ? this.crystalShardGeo
           : skill === 'fishing' || skill === 'cooking'

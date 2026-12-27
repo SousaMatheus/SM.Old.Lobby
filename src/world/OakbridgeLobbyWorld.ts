@@ -4,6 +4,7 @@ import type {
   PlayerState,
   SkillId,
   WorldFire,
+  WorldInteractableKind,
   WorldInteractableNode,
 } from '../types/contracts';
 import {
@@ -36,6 +37,46 @@ import {
   type BenchSeatTransform,
 } from './worldLayout';
 
+export type GraphicsQualityMode = 'auto' | 'high' | 'low';
+
+const GRAPHICS_QUALITY_STORAGE_KEY = 'sm-old-lobby:graphics-quality:v1';
+const GRAPHICS_QUALITY_ORDER: readonly GraphicsQualityMode[] = ['auto', 'high', 'low'];
+
+export function resolveGraphicsQualityTier(mode: GraphicsQualityMode): 'high' | 'low' {
+  if (mode === 'high' || mode === 'low') {
+    return mode;
+  }
+  if (typeof window === 'undefined') {
+    return 'high';
+  }
+  const smallViewport = window.innerWidth > 0 && window.innerWidth <= 760;
+  const coarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  return smallViewport || coarsePointer ? 'low' : 'high';
+}
+
+function loadGraphicsQualityMode(): GraphicsQualityMode {
+  try {
+    if (typeof localStorage === 'undefined') return 'auto';
+    const raw = localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY);
+    if (raw === 'auto' || raw === 'high' || raw === 'low') return raw;
+  } catch {
+    // Ignore storage failures
+  }
+  return 'auto';
+}
+
+function saveGraphicsQualityMode(mode: GraphicsQualityMode): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(GRAPHICS_QUALITY_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
+
 export interface WorldRaycastHit {
   node: WorldInteractableNode | null;
   groundPoint: { x: number; z: number } | null;
@@ -67,6 +108,7 @@ export class OakbridgeLobbyWorld {
   readonly renderer: THREE.WebGLRenderer;
 
   private readonly container: HTMLElement;
+  private readonly sunLight: THREE.DirectionalLight;
   private readonly palette: WorldMaterialPalette;
   private readonly atmosphere: AtmosphereController;
   private readonly environment: AnimatedEnvironmentHandles;
@@ -75,6 +117,7 @@ export class OakbridgeLobbyWorld {
   private readonly cameraController: OSRSCameraController;
   private readonly overheadOverlay: OverheadOverlayManager;
   private readonly skillParticles = new SkillParticleSystem();
+  private graphicsQualityMode: GraphicsQualityMode = loadGraphicsQualityMode();
 
   private readonly playersGroup = new THREE.Group();
   private readonly markersGroup = new THREE.Group();
@@ -147,6 +190,7 @@ export class OakbridgeLobbyWorld {
     sunLight.shadow.camera.top = shadowBound;
     sunLight.shadow.camera.bottom = -shadowBound;
     sunLight.shadow.bias = -0.0005;
+    this.sunLight = sunLight;
     this.scene.add(sunLight);
 
     this.atmosphere = new AtmosphereController(
@@ -160,6 +204,7 @@ export class OakbridgeLobbyWorld {
     this.palette = createWorldMaterialPalette();
     this.environment = buildOakbridgeEnvironment(this.palette);
     this.scene.add(this.environment.root);
+    this.applyGraphicsQuality();
 
     // Build Cindermaw (the SOLE animal/creature in the entire world)
     const cindermawNode = STATIC_WORLD_NODES.find((n) => n.kind === 'verdant_dragon');
@@ -422,7 +467,12 @@ export class OakbridgeLobbyWorld {
     this.elapsedSec += dt;
 
     this.atmosphere.update(this.elapsedSec, dt);
-    this.environment.update(this.elapsedSec, dt);
+    this.environment.update(
+      this.elapsedSec,
+      dt,
+      this.atmosphere.getState().daylight,
+      this.atmosphere.getSunPosition(),
+    );
     this.cindermawRig.update(this.elapsedSec, dt);
     this.campfires.update(this.elapsedSec);
     this.skillParticles.update(dt);
@@ -478,6 +528,45 @@ export class OakbridgeLobbyWorld {
     return this.atmosphere.getState();
   }
 
+  getGraphicsQualityMode(): GraphicsQualityMode {
+    return this.graphicsQualityMode;
+  }
+
+  setGraphicsQualityMode(mode: GraphicsQualityMode): 'high' | 'low' {
+    this.graphicsQualityMode = mode;
+    saveGraphicsQualityMode(mode);
+    return this.applyGraphicsQuality();
+  }
+
+  cycleGraphicsQualityMode(): GraphicsQualityMode {
+    const idx = GRAPHICS_QUALITY_ORDER.indexOf(this.graphicsQualityMode);
+    const next = GRAPHICS_QUALITY_ORDER[(idx + 1) % GRAPHICS_QUALITY_ORDER.length];
+    this.setGraphicsQualityMode(next);
+    return next;
+  }
+
+  private applyGraphicsQuality(): 'high' | 'low' {
+    const tier = resolveGraphicsQualityTier(this.graphicsQualityMode);
+    const maxDpr = tier === 'low' ? 1.25 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+
+    const targetShadowSize = tier === 'low' ? 1024 : 2048;
+    if (this.sunLight.shadow.mapSize.width !== targetShadowSize) {
+      this.sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+      this.sunLight.shadow.needsUpdate = true;
+    }
+
+    this.environment.setGraphicsQuality(tier);
+    this.atmosphere.setLowDetail(tier === 'low');
+    return tier;
+  }
+
+  triggerNodeHit(nodeId: string): void {
+    this.environment.triggerNodeHit(nodeId);
+  }
+
   getCameraYaw(): number {
     return this.cameraController.getYaw();
   }
@@ -489,8 +578,9 @@ export class OakbridgeLobbyWorld {
   spawnSkillEffect(
     skill: SkillId,
     position: { x: number; y?: number; z: number },
+    nodeKind?: WorldInteractableKind,
   ): void {
-    this.skillParticles.spawn(skill, position);
+    this.skillParticles.spawn(skill, position, nodeKind);
   }
 
   spawnLevelUpBurst(position: { x: number; y?: number; z: number }): void {
@@ -511,6 +601,9 @@ export class OakbridgeLobbyWorld {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    if (this.graphicsQualityMode === 'auto') {
+      this.applyGraphicsQuality();
+    }
   }
 
   dispose(): void {
@@ -519,6 +612,7 @@ export class OakbridgeLobbyWorld {
     this.overheadOverlay.dispose();
     this.skillParticles.dispose();
     this.campfires.dispose();
+    this.environment.dispose();
     this.atmosphere.dispose();
     disposeMaterialPalette(this.palette);
     this.renderer.dispose();
