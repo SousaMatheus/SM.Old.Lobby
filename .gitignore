@@ -5,8 +5,9 @@ node_modules/
 dist/
 coverage/
 
-# Local server runtime data
+# Local server runtime data & generated QA seed SQL
 server/data/*.json
+scripts/seed-*.sql
 
 # Logs
 npm-debug.log*

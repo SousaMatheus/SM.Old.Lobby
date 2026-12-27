@@ -32,3 +32,30 @@ new_sqlite_classes = ["LobbyRoom"]
 #    (Leaving GITHUB_CLIENT_ID = "" uncommented would overwrite dashboard values on deploy.)
 # [vars]
 # GITHUB_CLIENT_ID = "Ov23li..."
+
+# ==============================================================================
+# Cloudflare Worker Previews (isolated per-branch PR environments, 100% Free)
+# Each Preview automatically provisions its own isolated Durable Object namespace
+# and SQLite storage for LobbyRoom. Point [[previews.d1_databases]] to a separate
+# staging/preview D1 database created via:
+#   npx wrangler d1 create sm-old-lobby-db-preview
+# Then replace the placeholder database_id below and in wrangler.preview-migrations.toml.
+# ==============================================================================
+[previews]
+
+[previews.vars]
+ENVIRONMENT = "preview"
+
+[previews.version_metadata]
+binding = "VERSION"
+
+[[previews.durable_objects.bindings]]
+name = "LOBBY_ROOM"
+class_name = "LobbyRoom"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "sm-old-lobby-db-preview"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "worker/migrations"
+
