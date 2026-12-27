@@ -2540,7 +2540,7 @@ body {
   flex-wrap: wrap;
 }
 .vau-preview {
-  width: min(92vw, 540px);
+  width: min(94vw, 620px);
   padding: 0;
   border: 1px solid #b69151;
   border-radius: 14px;
@@ -2548,15 +2548,34 @@ body {
   color: #ffdfa3;
   box-shadow: 0 20px 80px #0009;
   pointer-events: auto;
-  max-height: 95dvh;
+  max-height: 94dvh;
+  overflow: hidden;
+  text-align: center;
+}
+.vau-preview[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .vau-preview::backdrop {
   background: #070e17bf;
 }
-.vau-preview > div {
-  height: clamp(90px, calc(88dvh - 126px), 420px);
+.vau-preview > .vau-preview-meta {
+  width: 100%;
+  padding: 2px 14px 6px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffda75;
+  text-align: center;
+  flex-shrink: 0;
+}
+.vau-preview > .vau-preview-stage {
+  width: 100%;
+  height: clamp(260px, 64dvh, 560px);
   display: grid;
   place-items: center;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .vau-preview canvas {
   width: 100%;
@@ -2567,14 +2586,32 @@ body {
 }
 .vau-preview header,
 .vau-preview footer {
+  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 14px;
+  justify-content: center;
+  padding: 8px 14px;
   gap: 8px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.vau-preview header {
+  position: relative;
+  min-height: 52px;
+}
+.vau-preview header strong {
+  font-size: 18px;
+  text-align: center;
+  padding: 0 74px;
+}
+.vau-preview header button {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 .vau-preview footer {
-  justify-content: center;
+  flex-wrap: wrap;
 }
 .vau-preview button,
 [data-preview] {

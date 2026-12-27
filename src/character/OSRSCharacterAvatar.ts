@@ -597,6 +597,13 @@ export class OSRSCharacterAvatar {
     clearGroup(pivot);
     const mesh = createGlbPropOrResourceMesh(assetId);
     if (mesh) {
+      if (mesh.userData.isGlbAsset) {
+        // GLB gloves are authored with cuff along -Z and fingers along +Z;
+        // rotate +90° around X so cuff (+Y) joins seamlessly into the forearm (-Y)
+        // and fingers hang naturally downward (-Y) with thumb forward (+Z).
+        mesh.rotation.x = Math.PI / 2;
+        mesh.position.y = -0.024;
+      }
       pivot.add(mesh);
       const fingers = mesh.getObjectByName('fingers') ?? null;
       const thumb = mesh.getObjectByName('thumb') ?? null;
@@ -1570,12 +1577,27 @@ export class OSRSCharacterAvatar {
     this.leftArmPivot.quaternion.copy(this.ikArmL.upperLocalQuat);
     this.leftForearmPivot.quaternion.copy(this.ikArmL.lowerLocalQuat);
 
-    // Wrist orientation (follow tool handle + Oficina-do-Vau §4 adjustments)
+    // Wrist orientation: keep the glove cuff aligned along the forearm (+Y) while
+    // rolling smoothly around Y so the thumb/palm wraps naturally around the tool handle.
+    const alignWristToHandle = (
+      wristPivot: THREE.Group,
+      lowerWorldQuat: THREE.Quaternion,
+      targetQuat: THREE.Quaternion,
+    ): void => {
+      _gripDelta.set(0, 1, 0).applyQuaternion(targetQuat);
+      wristPivot.quaternion.copy(lowerWorldQuat).invert();
+      _gripDelta.applyQuaternion(wristPivot.quaternion);
+      const horizLen = Math.hypot(_gripDelta.x, _gripDelta.z);
+      const rollY = horizLen > 0.05 ? Math.atan2(_gripDelta.x, _gripDelta.z) : 0;
+      const flexX = Math.max(-0.28, Math.min(0.28, -_gripDelta.y * 0.3));
+      _strikeEuler.set(flexX, rollY, 0, 'YXZ');
+      wristPivot.quaternion.setFromEuler(_strikeEuler);
+    };
+
     if (isCovoRopePhase) {
       this.rightWristPivot.quaternion.identity();
       this.leftWristPivot.quaternion.identity();
     } else {
-      // Right wrist follows object quaternion
       _wristTargetQuat.copy(_objQuat);
       if (clipId === 'covo') {
         _wristTargetQuat.multiply(COVO_WRIST_OFFSET_R);
@@ -1586,21 +1608,22 @@ export class OSRSCharacterAvatar {
       ) {
         _wristTargetQuat.multiply(FLAT_HANDLE_WRIST_OFFSET_R);
       }
-      this.rightWristPivot.quaternion
-        .copy(this.ikArmR.lowerWorldQuat)
-        .invert()
-        .multiply(_wristTargetQuat);
+      alignWristToHandle(
+        this.rightWristPivot,
+        this.ikArmR.lowerWorldQuat,
+        _wristTargetQuat,
+      );
 
-      // Left wrist follows object quaternion on rigid two-handed clips, neutral otherwise
       if (isRigidTwoHand) {
         _wristTargetQuat.copy(_objQuat);
         if (clipId === 'covo') {
           _wristTargetQuat.multiply(COVO_WRIST_OFFSET_L);
         }
-        this.leftWristPivot.quaternion
-          .copy(this.ikArmL.lowerWorldQuat)
-          .invert()
-          .multiply(_wristTargetQuat);
+        alignWristToHandle(
+          this.leftWristPivot,
+          this.ikArmL.lowerWorldQuat,
+          _wristTargetQuat,
+        );
       } else {
         this.leftWristPivot.quaternion.identity();
       }

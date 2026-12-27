@@ -98,22 +98,9 @@ export class ItemPreview {
     const view = dialog.querySelector<HTMLDivElement>('.vau-preview-stage')!;
     dialog.querySelector('strong')!.textContent = label;
 
-    const infoParts: string[] = [];
-    if (meta?.category) infoParts.push(meta.category);
     if (typeof meta?.price === 'number') {
-      infoParts.push(`${meta.price.toLocaleString('pt-BR')} GP`);
-      if (typeof meta.currentCoins === 'number' && meta.price > meta.currentCoins) {
-        const missing = meta.price - meta.currentCoins;
-        infoParts.push(`Faltam ${missing.toLocaleString('pt-BR')} GP`);
-      }
-    }
-    if (meta?.estimatedHours) infoParts.push(meta.estimatedHours);
-    if (meta?.requirementText) infoParts.push(meta.requirementText);
-    if (infoParts.length > 0 || meta?.description) {
       metaEl.hidden = false;
-      metaEl.textContent = [infoParts.join(' • '), meta?.description]
-        .filter(Boolean)
-        .join(' — ');
+      metaEl.textContent = `${meta.price.toLocaleString('pt-BR')} GP`;
     }
 
     back.onclick = () => this.close();
@@ -200,7 +187,8 @@ export class ItemPreview {
         pause.textContent = spin ? 'Pausar' : 'Girar';
       };
       const applyCamera = () => {
-        cam.position.set(0, 0.36, (3.95 * zoomFactor) / Math.min(1, cam.aspect));
+        const aspectScale = Math.max(0.75, Math.min(1, cam.aspect));
+        cam.position.set(0, 0.1, (2.35 * zoomFactor) / aspectScale);
         cam.lookAt(0, 0, 0);
         cam.updateProjectionMatrix();
       };
