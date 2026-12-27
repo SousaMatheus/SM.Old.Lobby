@@ -1,0 +1,17 @@
+# Dedicated Wrangler config for applying D1 migrations and QA test-user seeds
+# strictly against the Preview D1 database (never touches production D1).
+#
+# 1. Apply migrations:
+#      npx wrangler d1 migrations apply old_lobby_preview --remote --config wrangler.preview-migrations.toml
+# 2. Seed QA test accounts (optional, preview/local only):
+#      QA_TEST_PASSWORD="your-test-password" node scripts/seed-test-users.mjs > scripts/seed-preview-users.sql
+#      npx wrangler d1 execute old_lobby_preview --remote --config wrangler.preview-migrations.toml --file=scripts/seed-preview-users.sql
+
+name = "sm-old-lobby-preview-migrations"
+compatibility_date = "2025-03-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "old_lobby_preview"
+database_id = "3464ded5-57fa-43a1-b6fa-cef7be002415"
+migrations_dir = "worker/migrations"

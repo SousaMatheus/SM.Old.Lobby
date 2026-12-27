@@ -32,3 +32,27 @@ new_sqlite_classes = ["LobbyRoom"]
 #    (Leaving GITHUB_CLIENT_ID = "" uncommented would overwrite dashboard values on deploy.)
 # [vars]
 # GITHUB_CLIENT_ID = "Ov23li..."
+
+# ==============================================================================
+# Cloudflare Worker Previews (isolated per-branch PR environments, 100% Free)
+# Each Preview automatically provisions its own isolated Durable Object namespace
+# and SQLite storage for LobbyRoom, backed by the dedicated preview D1 database.
+# ==============================================================================
+[previews]
+
+[previews.vars]
+ENVIRONMENT = "preview"
+
+[previews.version_metadata]
+binding = "VERSION"
+
+[[previews.durable_objects.bindings]]
+name = "LOBBY_ROOM"
+class_name = "LobbyRoom"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "old_lobby_preview"
+database_id = "3464ded5-57fa-43a1-b6fa-cef7be002415"
+migrations_dir = "worker/migrations"
+
